@@ -1596,6 +1596,23 @@
             </div>
           </template>
         </div>
+        <!-- Gom mail khách (lẻ + CTV) đang báo lỗi ở fam ĐÃ XOÁ NHÓM → copy 1 lần để mời -->
+        <div class="card" x-show="cmdDeleted().length" style="padding:10px 12px;margin-bottom:12px;border:2px solid var(--bad, #c0392b)">
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <b x-text="'🗑 Khách ở fam đã xoá nhóm — cần mời (' + cmdDeleted().length + ')'"></b>
+            <span class="grow"></span>
+            <button class="btn pri sm" @click="copy(cmdDeleted().map(x => x.email).join('\n'), 'Đã copy ' + cmdDeleted().length + ' mail')" x-text="'Copy ' + cmdDeleted().length + ' mail'"></button>
+            <button class="btn sm" x-show="cmdDeleted().some(x => x.mailPhu)" @click="copy(cmdDeleted().flatMap(x => x.mailPhu ? [x.email, x.mailPhu] : [x.email]).join('\n'), 'Đã copy kèm mail phụ')">Copy kèm mail phụ</button>
+          </div>
+          <template x-for="x in cmdDeleted()" :key="x.email">
+            <div class="row" style="gap:8px;padding:5px 0;border-top:1px solid var(--line);font-size:14px;flex-wrap:wrap">
+              <span class="mono cp" @click="copy(x.email, 'Đã copy ' + x.email)" x-text="x.email"></span>
+              <span x-show="x.mailPhu" class="mute">· phụ <span class="mono cp" @click="copy(x.mailPhu, 'Đã copy mail phụ')" x-text="x.mailPhu"></span></span>
+              <span class="mute" x-text="'· ' + x.rn + ' · ' + (x.le ? 'Khách lẻ' : 'CTV ' + (x.ctv || '—'))"></span>
+            </div>
+          </template>
+          <div class="mute" style="font-size:12px;margin-top:6px">Mời xong thì bấm <b>Xong</b> ở từng thẻ bên dưới (hoặc Chuyển fam khác + mời để ghi khách vào fam mới).</div>
+        </div>
         <template x-for="g in cmdGroups()" :key="g.key">
           <div class="card" style="padding:10px 12px;margin-bottom:12px" :class="g.cards.some(c => cmdDead(c)) && 'dead-card'" :style="g.cards.some(c => cmdDead(c)) ? 'border:2px solid var(--bad, #c0392b);background:#fdf0ee' : ''">
             <div class="row" style="gap:8px;font-size:13px">
@@ -2486,6 +2503,17 @@ function app() {
       });
       const fin = g => g.cards.every(c => ['done', 'skip'].includes(c.st)) ? 1 : 0;
       return gs.sort((a, b) => fin(a) - fin(b) || (a.qid ? 1 : 0) - (b.qid ? 1 : 0));
+    },
+    // khách (lẻ + CTV) đang báo lỗi mà fam đã đánh dấu "Đã xoá nhóm" — gom để copy mời 1 lần
+    cmdDeleted() {
+      const seen = new Set(), out = [];
+      for (const c of this.cmdCards) {
+        const k = c.st === 'ready' && c.type === 'loi' && c.cus;
+        if (!k || k.arch || k.famState !== 'Đã xoá nhóm') continue;
+        const e = String(k.email || '').toLowerCase(); if (!e || seen.has(e)) continue; seen.add(e);
+        out.push({ email: k.email, mailPhu: k.mailPhu || '', rn: k.rn, ctv: k.ctv || '', le: ['', 'dnc'].includes(String(k.ctv || '').trim().toLowerCase()) });
+      }
+      return out.sort((a, b) => String(a.rn).localeCompare(String(b.rn)));
     },
     cmdTs(c) { const m = /(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\s+(\d{1,2}):(\d{2})/.exec(c.at || ''); if (!m) return 0; const y = +(m[3] || new Date().getFullYear()); return Date.UTC(y, +m[2] - 1, +m[1], +m[4], +m[5]); },
     // thẻ báo lỗi khác đang chờ cùng mail (báo trùng)

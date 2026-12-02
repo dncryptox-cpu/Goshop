@@ -590,6 +590,9 @@ async function tuanGroup(): Promise<string> {
 }
 async function tuanSay(text: string, extra: Record<string, unknown> = {}) {
   const chat = await tuanGroup(); if (!chat) throw new Error("chưa nối nhóm Tuấn (gõ /ketnoi trong nhóm)");
+  // tin DNC tự gõ ở chat riêng → không có tin gốc trong nhóm để trả lời → gửi thường
+  const rp = extra.reply_parameters as { message_id?: number } | undefined;
+  if (rp && !rp.message_id) { extra = { ...extra }; delete extra.reply_parameters; }
   return ttg("sendMessage", { chat_id: chat, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...extra });
 }
 /* "10/11 14:20", "10/11/2026", "2026-11-10…" → số ngày đã qua (null nếu không đọc được) */
@@ -2066,9 +2069,12 @@ async function renewCards(body: string, from: string) {
     try { r = await tfFind(k.email); } catch (e) { out.push({ text: `⚠️ <b>${esc(k.email)}</b>: không tra được (${esc((e as Error).message)})`, kb: null }); continue; }
     if (r?.phuOf) r = { phuOf: true, c: r.c };
     if (r?.c?.hsd) p.hsd0 = r.c.hsd;
+    // khách của Tuấn mà DNC tự gõ ở chat riêng → duyệt xong vẫn cộng công nợ + báo nhóm Tuấn như khi Tuấn gõ trong nhóm
+    if (r?.c && !r.arch && !r.phuOf && normCtv(r.c.ctv) === "Tuấn") p.tuan = { mid: 0, price: TUAN_PRICE[k.months] || 0 };
     // khách hết hạn mà ngày mua ghi trong tin ≈ hôm nay → mua lại, tính từ hôm nay (giống web)
     // mặc định nối HSD cũ; muốn tính từ hôm nay thì bấm nút "Tính từ hôm nay"
     const cd = renewCard(p, r);
+    if (p.tuan && cd.kb) cd.text = `👥 <b>Khách Tuấn</b> · ${p.tuan.price ? money(p.tuan.price) : "⚠️ chưa có giá gói " + p.months + "th"} — Duyệt xong bot cộng công nợ + báo nhóm Tuấn.\n\n` + cd.text;
     if (cd.kb) {
       const id = Date.now().toString(36) + w.i; store[id] = p;
       cd.kb[0].callback_data = `g:ok:${id}`; if (cd.kb[1]) cd.kb[1].callback_data = `g:base:${id}`;
@@ -2089,6 +2095,7 @@ async function renewCallback(q: any, a: string, id: string) {
     p.base = p.base === "today" ? "old" : "today"; await renewPut(store);
     await tg("answerCallbackQuery", { callback_query_id: q.id, text: p.base === "today" ? "Tính từ hôm nay" : "Nối tiếp HSD cũ" });
     const cd = renewCard(p, await tfFind(p.email));
+    if (p.tuan && !p.tuan.mid && cd.kb) cd.text = `👥 <b>Khách Tuấn</b> · ${p.tuan.price ? money(p.tuan.price) : "⚠️ chưa có giá gói " + p.months + "th"} — Duyệt xong bot cộng công nợ + báo nhóm Tuấn.\n\n` + cd.text;
     if (cd.kb) { cd.kb[0].callback_data = `g:ok:${id}`; if (cd.kb[1]) cd.kb[1].callback_data = `g:base:${id}`; }
     return edit(cd.text, cd.kb ? { inline_keyboard: [cd.kb, [{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } : undefined);
   }
