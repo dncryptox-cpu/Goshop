@@ -1596,22 +1596,28 @@
             </div>
           </template>
         </div>
-        <!-- Gom mail khách (lẻ + CTV) đang báo lỗi ở fam ĐÃ XOÁ NHÓM → copy 1 lần để mời -->
+        <!-- Gom mail khách (lẻ + CTV) đang báo lỗi ở fam ĐÃ XOÁ NHÓM → tick chọn rồi copy để mời; mail đã copy thì ghi chú -->
         <div class="card" x-show="cmdDeleted().length" style="padding:10px 12px;margin-bottom:12px;border:2px solid var(--bad, #c0392b)">
           <div class="row" style="gap:8px;flex-wrap:wrap">
             <b x-text="'🗑 Khách ở fam đã xoá nhóm — cần mời (' + cmdDeleted().length + ')'"></b>
             <span class="grow"></span>
-            <button class="btn pri sm" @click="copy(cmdDeleted().map(x => x.email).join('\n'), 'Đã copy ' + cmdDeleted().length + ' mail')" x-text="'Copy ' + cmdDeleted().length + ' mail'"></button>
-            <button class="btn sm" x-show="cmdDeleted().some(x => x.mailPhu)" @click="copy(cmdDeleted().flatMap(x => x.mailPhu ? [x.email, x.mailPhu] : [x.email]).join('\n'), 'Đã copy kèm mail phụ')">Copy kèm mail phụ</button>
+            <button class="btn sm" @click="dlPick(cmdDeleted().filter(x => !dlCopied[x.email.toLowerCase()]))">Chọn mail chưa copy</button>
+            <button class="btn sm" x-show="dlSelList().length" @click="dlSel = {}">Bỏ chọn</button>
+            <button class="btn pri sm" :disabled="!dlSelList().length" @click="dlCopy(dlSelList())" x-text="'Copy ' + dlSelList().length + ' mail đã chọn'"></button>
           </div>
           <template x-for="x in cmdDeleted()" :key="x.email">
-            <div class="row" style="gap:8px;padding:5px 0;border-top:1px solid var(--line);font-size:14px;flex-wrap:wrap">
-              <span class="mono cp" @click="copy(x.email, 'Đã copy ' + x.email)" x-text="x.email"></span>
-              <span x-show="x.mailPhu" class="mute">· phụ <span class="mono cp" @click="copy(x.mailPhu, 'Đã copy mail phụ')" x-text="x.mailPhu"></span></span>
+            <label class="row" style="gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:14px;flex-wrap:wrap;cursor:pointer">
+              <input type="checkbox" :checked="!!dlSel[x.email.toLowerCase()]" @change="dlSel = { ...dlSel, [x.email.toLowerCase()]: $event.target.checked }">
+              <span class="mono" x-text="x.email"></span>
+              <span x-show="x.mailPhu" class="mute" x-text="'· phụ ' + x.mailPhu"></span>
               <span class="mute" x-text="'· ' + x.rn + ' · ' + (x.le ? 'Khách lẻ' : 'CTV ' + (x.ctv || '—'))"></span>
-            </div>
+              <span x-show="dlCopied[x.email.toLowerCase()]" style="background:#fff3cd;border-radius:6px;padding:1px 8px;font-size:12px" x-text="'đã copy ' + (dlCopied[x.email.toLowerCase()] || '')"></span>
+              <span class="grow"></span>
+              <button class="btn xs" @click.prevent="dlCopy([x])">Copy</button>
+              <button class="btn xs" x-show="x.mailPhu" @click.prevent="dlCopy([x], true)">Copy + phụ</button>
+            </label>
           </template>
-          <div class="mute" style="font-size:12px;margin-top:6px">Mời xong thì bấm <b>Xong</b> ở từng thẻ bên dưới (hoặc Chuyển fam khác + mời để ghi khách vào fam mới).</div>
+          <div class="mute" style="font-size:12px;margin-top:6px">"Đã copy" chỉ là ghi chú. Khách chỉ rời khung khi thẻ bên dưới được xử lý (Chuyển fam khác + mời / Xong).</div>
         </div>
         <template x-for="g in cmdGroups()" :key="g.key">
           <div class="card" style="padding:10px 12px;margin-bottom:12px" :class="g.cards.some(c => cmdDead(c)) && 'dead-card'" :style="g.cards.some(c => cmdDead(c)) ? 'border:2px solid var(--bad, #c0392b);background:#fdf0ee' : ''">
@@ -2119,6 +2125,7 @@ function app() {
     bot: { d: null, loading: false, saving: false, err: '', msg: '', txtOpen: false, txtEdit: '', khoOpen: '', khoLines: '', khoTimes: 1, khoMsg: '', uq: '', uBuy: false, chatOpen: null, chatLog: [], chatLoading: false },
     askQ: '', askBusy: false, askErr: '', askLog: (() => { try { return JSON.parse(sessionStorage.getItem('tf_ask') || '[]'); } catch (e) { return []; } })(),
     askSamples: ['Hôm nay cần thay fam nào?', 'Fam nào đang bị chặn mời, bao giờ mời lại được?', 'Khách Tuấn hết hạn trong 3 ngày tới', 'Fam nào còn slot trống?', 'Khách nào đã mời mà chưa vào nhóm?', 'Có bao nhiêu khách đang chờ xếp fam?'],
+    dlSel: {}, dlCopied: (() => { try { return JSON.parse(localStorage.getItem('tf_dlCopied') || '{}'); } catch (_) { return {}; } })(),
     cmdText: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
@@ -2514,6 +2521,18 @@ function app() {
         out.push({ email: k.email, mailPhu: k.mailPhu || '', rn: k.rn, ctv: k.ctv || '', le: ['', 'dnc'].includes(String(k.ctv || '').trim().toLowerCase()) });
       }
       return out.sort((a, b) => String(a.rn).localeCompare(String(b.rn)));
+    },
+    dlSelList() { return this.cmdDeleted().filter(x => this.dlSel[x.email.toLowerCase()]); },
+    dlPick(xs) { const m = {}; xs.forEach(x => m[x.email.toLowerCase()] = true); this.dlSel = m; },
+    dlCopy(xs, phu) {
+      if (!xs.length) return;
+      this.copy(xs.flatMap(x => phu && x.mailPhu ? [x.email, x.mailPhu] : [x.email]).join('\n'), 'Đã copy ' + xs.length + ' mail');
+      const d = new Date(Date.now() + 7 * 3600e3), at = String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0') + ' ' + String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0');
+      const m = { ...this.dlCopied }; xs.forEach(x => m[x.email.toLowerCase()] = at);
+      // dọn ghi chú của mail không còn trong khung để khỏi phình
+      const live = new Set(this.cmdDeleted().map(x => x.email.toLowerCase())); Object.keys(m).forEach(k => { if (!live.has(k)) delete m[k]; });
+      this.dlCopied = m; this.dlSel = {};
+      try { localStorage.setItem('tf_dlCopied', JSON.stringify(m)); } catch (_) { /* bỏ qua */ }
     },
     cmdTs(c) { const m = /(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\s+(\d{1,2}):(\d{2})/.exec(c.at || ''); if (!m) return 0; const y = +(m[3] || new Date().getFullYear()); return Date.UTC(y, +m[2] - 1, +m[1], +m[4], +m[5]); },
     // thẻ báo lỗi khác đang chờ cùng mail (báo trùng)
