@@ -200,6 +200,8 @@
   .botk .pv{border-top:1px dashed var(--line);padding-top:6px;margin-top:6px}
   .botk .bta{width:100%;margin-top:6px;font:inherit;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--card);color:var(--ink)}
   .botsave{position:sticky;bottom:0;background:var(--bg);padding:10px 0;display:flex;gap:10px;justify-content:flex-end;align-items:center}
+.gm-k{font-size:11px;font-weight:700;border-radius:6px;padding:1px 7px;white-space:nowrap}
+.gm-ok{background:#e3f4e8;color:#1e7a3c}.gm-lock{background:#c0392b;color:#fff}.gm-bad{background:#f6dcd8;color:#a3271b}.gm-sent{background:#e6eefc;color:#1d4fa8}
 </style>
 <script src="/appnav.js" defer></script>
 </head>
@@ -1581,8 +1583,80 @@
         <div class="row" style="gap:8px;margin:6px 0 14px">
           <button class="btn pri sm" @click="cmdParse()" :disabled="!cmdText.trim()">Đọc lệnh</button>
           <button class="btn sm" x-show="cmdText" @click="cmdText=''">Xoá</button>
+          <button class="btn sm" x-show="can('complete')" @click="gm.open = !gm.open" :class="gm.open && 'pri'">📦 Gom mời</button>
           <span class="grow"></span>
           <button class="btn sm" @click="loadQueue()" x-text="qLoading ? 'Đang tải…' : 'Tải hàng chờ bot'"></button>
+        </div>
+        <!-- GOM MỜI: lô mail rải rác → mời 1 lần vào fam mới (≤5/fam), data khách đi theo; khoá khách đang chờ join ở fam khác -->
+        <div id="gmBox" class="card" x-show="gm.open" style="padding:10px 12px;margin-bottom:12px;border:2px solid var(--acc)">
+          <div class="row" style="gap:8px"><b>📦 Gom mời vào fam mới</b><span class="grow"></span><button class="btn xs" @click="gm.open = false">Đóng</button></div>
+          <div class="mute" style="font-size:12px;margin:4px 0 6px">Dán mail (dán nguyên tin cũng được). Mỗi fam mới nhận tối đa 5 khách, không nhét slot lẻ. HSD, CTV, mail phụ của khách đi theo; dòng cũ thành trống. Khách đã được mời ở fam khác chưa đủ 5 ngày sẽ bị <b>khoá</b>.</div>
+          <textarea x-model="gm.text" rows="4" style="width:100%;font-family:inherit;font-size:13px;padding:8px;border:1px solid var(--line);border-radius:8px" placeholder="luonghuunhon2001@gmail.com&#10;hong922398555@gmail.com&#10;…"></textarea>
+          <div class="row" style="gap:8px;margin:6px 0">
+            <button class="btn pri sm" @click="gmScan()" :disabled="gm.busy || !gm.text.trim()" x-text="gm.busy ? 'Đang soát Kho TK…' : 'Soát'"></button>
+            <span class="mute" style="font-size:13px" x-show="gm.items.length" x-text="gmCounts().ok + ' sẵn sàng · ' + gmCounts().lock + ' khoá · ' + gmCounts().bad + ' loại' + (gmCounts().sent ? ' · ' + gmCounts().sent + ' đã mời' : '')"></span>
+          </div>
+          <div class="err" x-show="gm.err" x-text="gm.err"></div>
+          <template x-for="(x, xi) in gm.items" :key="xi + x.key">
+            <div class="row" style="gap:8px;padding:5px 0;border-top:1px solid var(--line);font-size:13px;flex-wrap:wrap">
+              <span class="gm-k" :class="'gm-' + x.kind" x-text="({ ok: 'Sẵn sàng', lock: 'Khoá', bad: 'Loại', sent: 'Đã mời' })[x.kind]"></span>
+              <span class="mono cp" @click="copy(x.input, 'Đã copy ' + x.input)" x-text="x.input"></span>
+              <span class="mute" x-show="x.info" x-text="'· ' + x.info"></span>
+              <span :style="x.kind === 'bad' || x.kind === 'lock' ? 'color:var(--bad, #c0392b)' : ''" class="grow" x-text="x.why"></span>
+              <button class="btn xs" x-show="x.kind === 'lock'" @click="q = x.cus.email; doSearch(); window.scrollTo({ top: 0, behavior: 'smooth' })" x-text="'Mở ' + (x.lock || {}).rn"></button>
+              <button class="btn xs" x-show="x.kind === 'lock'" @click="gmUnlock(x)" x-text="x.cf ? 'Bấm lần nữa: đã hủy lời mời ở ' + x.lock.rn : 'Hủy lời mời cũ'" title="Vào fam cũ hủy lời mời / kick khách trước, rồi mới mở khoá"></button>
+            </div>
+          </template>
+          <template x-for="(g, gi) in gm.groups" :key="g.key">
+            <div class="card" style="margin:10px 0 0;padding:10px 12px" :style="g.done ? 'opacity:.7' : ''">
+              <div class="row" style="gap:6px;flex-wrap:wrap;font-size:13px">
+                <b x-text="'Fam mới ' + (gi + 1) + ' · ' + g.members.filter(m => m.ok).length + ' khách'"></b>
+                <span class="mute">vào</span>
+                <select x-model="g.rn" @change="g.cf = false" :disabled="!!g.done || !!g.busy || !!g.frDone || g.members.some(m => m.sent)" style="max-width:260px">
+                  <option value="">— chọn fam trống —</option>
+                  <template x-for="o in gmFamOpts(g)" :key="o.rn"><option :value="o.rn" :selected="o.rn === g.rn" x-text="o.label"></option></template>
+                </select>
+                <template x-if="g.rn && (!gmOwn(g) || g.frDone)"><span class="row" style="gap:6px;flex-wrap:wrap">
+                  <span class="mute">FR</span>
+                  <select :value="g.frRow" @change="gmPickFr(g, $event.target.value)" :disabled="!!g.done || !!g.busy || !!g.frDone">
+                    <option value="">— chọn FR —</option>
+                    <template x-for="r in gmFrOpts(g)" :key="r.row"><option :value="String(r.row)" :selected="String(r.row) === String(g.frRow)" x-text="r.fr + ' · ' + r.email"></option></template>
+                  </select>
+                  <span class="mute">renew</span><input type="date" x-model="g.renew" :disabled="!!g.done" style="padding:2px 6px;font-size:13px">
+                </span></template>
+              </div>
+              <div class="err" x-show="!gmFamOpts(g).length && !g.rn && !g.done" style="margin-top:4px">Không còn fam trống (0 khách, đủ 5 slot). Thêm dòng fam vào Kho TK trước.</div>
+              <div class="err" x-show="g.rn && !gmOwn(g) && !gmFrOpts(g).length && !g.frRow && !g.done" style="margin-top:4px">Hết FR sẵn sàng. Nhập FR vào Kho TK trước.</div>
+              <template x-if="gmLogin(g)">
+                <div style="font-size:13px;margin:6px 0;padding:6px 8px;background:var(--soft, #f3f1ec);border-radius:6px">
+                  <b>1. Đăng nhập: </b>
+                  <span class="mono cp" @click="copy(gmLogin(g).email, 'Đã copy email chủ fam')" x-text="gmLogin(g).email"></span>
+                  · Pass <span class="mono cp" @click="copy(gmLogin(g).pass, 'Đã copy pass')" x-text="gmLogin(g).pass || '—'"></span>
+                  <span x-show="gmLogin(g).mkp"> · MKP <span class="mono cp" @click="copy(gmLogin(g).mkp, 'Đã copy MKP')" x-text="gmLogin(g).mkp"></span></span>
+                  · 2FA <b class="mono" :class="gmLogin(g).twofa && 'cp'" @click="gmCode(g)" x-text="gmLogin(g).twofa ? (g.code || 'bấm lấy mã') : 'không'"></b>
+                  · <a href="https://myaccount.google.com/family/details" target="_blank" rel="noopener">Trang Gia đình ↗</a>
+                </div>
+              </template>
+              <div class="row" style="gap:8px;margin:4px 0;font-size:13px"><b>2. Mời cả lô:</b><button class="btn xs pri" @click="gmCopy(g)" :disabled="!!g.done" x-text="'Copy ' + g.members.filter(m => m.ok).length + ' mail'"></button><span class="mute">dán 1 lần vào ô mời của Google. Ai Google không cho mời thì bỏ tick.</span></div>
+              <template x-for="m in g.members" :key="m.email">
+                <label class="row" style="gap:8px;padding:3px 0;font-size:13px;flex-wrap:wrap;cursor:pointer">
+                  <input type="checkbox" x-model="m.ok" :disabled="!!g.done || !!g.busy || !!m.sent" @change="g.cf = false">
+                  <span class="mono" x-text="m.email"></span>
+                  <span x-show="m.sent" style="color:var(--ok);font-size:12px">✓ đã ghi</span>
+                  <span class="mute" x-show="m.via" x-text="'(khách nhắn ' + m.via + ')'"></span>
+                  <span class="mute" x-text="'· từ ' + (m.cus.arch ? 'vùng lưu' : m.cus.rn) + ' · ' + (m.cus.ctv || '—') + ' · HSD ' + (m.cus.hsd || '—') + (m.cus.mailPhu ? ' · phụ ' + m.cus.mailPhu : '')"></span>
+                </label>
+              </template>
+              <div class="row" style="gap:8px;margin-top:6px;flex-wrap:wrap">
+                <button class="btn pri sm" x-show="!g.done" @click="gmRun(g)" :disabled="!gmCan(g)" x-text="g.busy ? (typeof g.busy === 'string' ? g.busy : 'Đang ghi…') : (g.cf ? 'Bấm lần nữa để ghi' : '3. ✓ Đã mời → chuyển data vào ' + (g.rn || '…'))"></button>
+                <span class="mute" style="font-size:12px" x-show="!g.done && g.rn && !gmOwn(g)">Ghi = gắn FR vào fam, chuyển từng khách sang (trạng thái Chờ join), dòng cũ thành trống.</span>
+              </div>
+              <div x-show="g.done" style="color:var(--ok);font-size:13px;margin-top:4px" x-text="g.done"></div>
+              <div x-show="!g.done && g.part" style="color:var(--warn);font-size:13px;margin-top:4px" x-text="'Mới xong một phần: ' + g.part"></div>
+              <div class="err" x-show="g.err" x-text="g.err" style="margin-top:4px"></div>
+            </div>
+          </template>
+          <div class="mute" style="font-size:12px;margin-top:8px" x-show="gm.groups.length">Sau khi ghi: khách ở trạng thái <b>Chờ join</b> và bị khoá 5 ngày ở mọi nơi (Gom mời, Chuyển fam khác + mời). Kiểm tra ai đã vào ở tab Còn slot → Kiểm tra fam.</div>
         </div>
         <div class="card" x-show="me.role==='admin' && ta.items.some(a => a.st==='wait')" style="padding:10px 12px;margin-bottom:12px;border:2px solid var(--acc)">
           <div class="row"><b>👥 Tuấn tự làm — chờ duyệt (<span x-text="ta.items.filter(a => a.st==='wait').length"></span>)</b><span class="grow"></span>
@@ -1604,6 +1678,7 @@
             <button class="btn sm" @click="dlPick(cmdDeleted().filter(x => !dlCopied[x.email.toLowerCase()]))">Chọn mail chưa copy</button>
             <button class="btn sm" x-show="dlSelList().length" @click="dlSel = {}">Bỏ chọn</button>
             <button class="btn pri sm" :disabled="!dlSelList().length" @click="dlCopy(dlSelList())" x-text="'Copy ' + dlSelList().length + ' mail đã chọn'"></button>
+            <button class="btn sm" x-show="can('complete')" @click="gmFromDeleted()" x-text="'📦 Gom mời ' + (dlSelList().length || cmdDeleted().length) + ' mail'"></button>
           </div>
           <template x-for="x in cmdDeleted()" :key="x.email">
             <label class="row" style="gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:14px;flex-wrap:wrap;cursor:pointer">
@@ -2125,6 +2200,8 @@ function app() {
     bot: { d: null, loading: false, saving: false, err: '', msg: '', txtOpen: false, txtEdit: '', khoOpen: '', khoLines: '', khoTimes: 1, khoMsg: '', uq: '', uBuy: false, chatOpen: null, chatLog: [], chatLoading: false },
     askQ: '', askBusy: false, askErr: '', askLog: (() => { try { return JSON.parse(sessionStorage.getItem('tf_ask') || '[]'); } catch (e) { return []; } })(),
     askSamples: ['Hôm nay cần thay fam nào?', 'Fam nào đang bị chặn mời, bao giờ mời lại được?', 'Khách Tuấn hết hạn trong 3 ngày tới', 'Fam nào còn slot trống?', 'Khách nào đã mời mà chưa vào nhóm?', 'Có bao nhiêu khách đang chờ xếp fam?'],
+    gm: { open: false, text: '', busy: false, err: '', items: [], groups: [] },
+    gmUnlocked: (() => { try { const m = JSON.parse(localStorage.getItem('tf_gmUnlock') || '{}'), now = Date.now(); Object.keys(m).forEach(k => { if (now - m[k] > 5 * 864e5) delete m[k]; }); return m; } catch (_) { return {}; } })(),
     dlSel: {}, dlCopied: (() => { try { return JSON.parse(localStorage.getItem('tf_dlCopied') || '{}'); } catch (_) { return {}; } })(),
     cmdText: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
@@ -2534,6 +2611,156 @@ function app() {
       this.dlCopied = m; this.dlSel = {};
       try { localStorage.setItem('tf_dlCopied', JSON.stringify(m)); } catch (_) { /* bỏ qua */ }
     },
+    // ===== Khoá mời trùng: khách đã được mời (chưa đủ 5 ngày, chưa ghi "chưa vào", chưa tick "đã vào") thì không mời thêm ở fam khác =====
+    inviteLock(k) {
+      if (!k || k.arch || !k.invitedAt || k.nojoin || k.invited === false) return null;
+      const t = this.cmdTs(k.invitedAt); if (!t) return null;
+      const h = (Date.now() + 7 * 3600e3 - t) / 3600e3; if (h < 0 || h >= 120) return null;
+      const sr = (this.slots || []).flatMap(f => f.rows || []).find(r => r.row === k.row);
+      if (sr && ['joined', 'ok'].includes(sr.state)) return null;
+      if (this.gmUnlocked[String(k.email || '').toLowerCase()]) return null;
+      return { rn: k.rn, at: k.invitedAt, h: Math.floor(h) };
+    },
+    lockText(L) { return '⛔ Đang chờ join ở ' + L.rn + ' (mời ' + L.at + ', ' + (L.h < 24 ? L.h + ' giờ' : Math.floor(L.h / 24) + ' ngày') + ' trước)'; },
+    unlockInvite(email) {
+      const m = { ...this.gmUnlocked, [String(email).toLowerCase()]: Date.now() }; this.gmUnlocked = m;
+      try { localStorage.setItem('tf_gmUnlock', JSON.stringify(m)); } catch (_) { /* bỏ qua */ }
+    },
+    // ===== Gom mời: lô mail rải rác → mời 1 lần vào fam mới (tối đa 5/fam), data khách đi theo =====
+    gmFromDeleted() {
+      const xs = this.dlSelList().length ? this.dlSelList() : this.cmdDeleted();
+      this.gm.text = xs.map(x => x.email).join('\n'); this.gm.open = true; this.gmScan();
+      this.$nextTick(() => { const el = document.getElementById('gmBox'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    },
+    async gmScan() {
+      const g = this.gm; g.err = ''; g.busy = true;
+      try {
+        await Promise.all([this.loadAll(), this.loadSlots()]);
+        if (!this.allFams) throw new Error('Chưa tải được Kho TK (cần quyền xem tất cả).');
+        const lc = x => String(x || '').trim().toLowerCase(), mails = s => (String(s || '').match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map(lc);
+        const byEmail = {}, byPhu = {};
+        this.allFams.forEach(f => (f.customers || []).forEach(c => {
+          const e = lc(c.email); if (!e) return;
+          const k = { rn: f.rn, row: c.row, email: c.email, hsd: c.hsd, daysLeft: c.daysLeft, ctv: c.ctv, mailPhu: c.mailPhu || '', invited: c.invited, invitedAt: c.invitedAt || '', nojoin: c.nojoin || '', famState: f.famState ? f.famState.state : '' };
+          (byEmail[e] = byEmail[e] || []).push(k);
+          mails(c.mailPhu).forEach(p => { if (p !== e) byPhu[p] = k; });
+        }));
+        (this.allArch || []).forEach(a => {
+          const e = lc(a.email); if (!e) return;
+          const k = { rn: 'Vùng lưu', arch: true, row: a.row, email: a.email, hsd: a.hsd, daysLeft: hsdDays(a.hsd), ctv: a.ctv, mailPhu: a.mailPhu || '' };
+          (byEmail[e] = byEmail[e] || []).push(k);
+          mails(a.mailPhu).forEach(p => { if (p !== e && !byPhu[p]) byPhu[p] = k; });
+        });
+        const seenIn = {}, seenCus = {}, items = [];
+        mails(g.text).forEach(e => {
+          const x = { key: e, input: e, kind: 'ok', why: '', info: '', cus: null, via: '' };
+          items.push(x);
+          if (seenIn[e]) { x.kind = 'bad'; x.why = 'Trùng trong lô'; return; }
+          seenIn[e] = 1;
+          let hits = byEmail[e] || [];
+          if (hits.length > 1) { x.kind = 'bad'; x.why = 'Có ở ' + hits.length + ' dòng (' + hits.map(h => h.rn + ' dòng ' + h.row).join(', ') + ') → dọn trùng trước'; return; }
+          let k = hits[0];
+          if (!k && byPhu[e]) { k = byPhu[e]; x.via = e; x.why = 'là mail phụ của ' + k.email + ' → mời mail chính'; }
+          if (!k) { x.kind = 'bad'; x.why = 'Không có trong Kho TK (khách mới → dùng Đơn mới)'; return; }
+          x.cus = k;
+          x.info = (k.arch ? 'vùng lưu' : k.rn + ' dòng ' + k.row) + ' · CTV ' + (k.ctv || '—') + ' · HSD ' + (k.hsd || '—');
+          const ck = lc(k.email);
+          if (seenCus[ck]) { x.kind = 'bad'; x.why = 'Cùng khách với ' + seenCus[ck] + ' (mail chính/phụ)'; return; }
+          seenCus[ck] = e;
+          if (/h[uủ]y/i.test(k.mailPhu)) { x.kind = 'bad'; x.why = 'Đã ghi hủy'; return; }
+          if (k.daysLeft != null && k.daysLeft < 0) { x.kind = 'bad'; x.why = 'Hết hạn ' + (-k.daysLeft) + ' ngày → gia hạn trước'; return; }
+          const L = this.inviteLock(k);
+          if (L) { x.kind = 'lock'; x.lock = L; x.why = this.lockText(L); }
+        });
+        g.items = items; this.gmPlan();
+      } catch (e) { g.err = e.message; }
+      g.busy = false;
+    },
+    gmUnlock(x) {
+      if (!x.cf) { x.cf = true; setTimeout(() => { x.cf = false; }, 5000); return; }
+      this.unlockInvite(x.cus.email); x.kind = 'ok'; x.why = 'Đã mở khoá (bạn xác nhận đã hủy lời mời ở ' + x.lock.rn + ')'; x.cf = false;
+      this.gmPlan();
+    },
+    gmCounts() { const n = { ok: 0, lock: 0, bad: 0, sent: 0 }; this.gm.items.forEach(x => n[x.kind]++); return n; },
+    // fam đích: fam chưa có khách nào. Có chủ + renew còn ≥7 ngày → dùng luôn; không thì gắn 1 FR mới vào
+    gmFamOpts(g) {
+      const used = new Set(this.gm.groups.filter(o => o !== g).map(o => o.rn));
+      return (this.allFams || []).filter(f => !(f.customers || []).length && !f.famState && ['Trống', 'Còn slot', ''].includes(f.status || '') && (f.slots || []).filter(s => !s.email).length >= 5 && !used.has(f.rn) && !f.blockedUntil)
+        .map(f => ({ rn: f.rn, own: !!f.email && f.daysToRenew != null && f.daysToRenew >= 7, label: f.rn + (f.email && f.daysToRenew != null && f.daysToRenew >= 7 ? ' · có chủ, renew còn ' + f.daysToRenew + ' ngày' : ' · trống, gắn FR mới') }))
+        .sort((a, b) => (b.own - a.own) || (+((a.rn.match(/\d+/) || [0])[0]) - +((b.rn.match(/\d+/) || [0])[0])));
+    },
+    gmFrOpts(g) { const used = new Set(this.gm.groups.filter(o => o !== g && !o.frDone).map(o => String(o.frRow))); return this.frs.filter(x => !used.has(String(x.row))); },
+    gmFam(g) { return (this.allFams || []).find(f => f.rn === g.rn) || null; },
+    gmFr(g) { return this.frsAll.find(x => String(x.row) === String(g.frRow)) || null; },
+    gmOwn(g) { if (g.frDone) return false; const f = this.gmFam(g); return !!(f && f.email && f.daysToRenew != null && f.daysToRenew >= 7); },
+    gmLogin(g) { if (this.gmOwn(g)) { const f = this.gmFam(g); return { email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa }; } const r = this.gmFr(g); return r ? { email: r.email, pass: r.pass, mkp: r.mkp, twofa: r.twofa || r.ccTwofa || '' } : null; },
+    gmNextMonth(fr) {
+      const p = fr && fr.renew ? fr.renew.split('/') : null; if (p && p.length === 3) return p[2] + '-' + p[1].padStart(2, '0') + '-' + p[0].padStart(2, '0');
+      const t = new Date(Date.now() + 7 * 3600e3), y = t.getUTCFullYear(), m = t.getUTCMonth() + 1, d = t.getUTCDate(), ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
+      return ny + '-' + String(nm).padStart(2, '0') + '-' + String(Math.min(d, new Date(ny, nm, 0).getDate())).padStart(2, '0');
+    },
+    gmPlan() {
+      const g = this.gm, keep = g.groups.filter(o => o.done || o.busy);
+      const taken = new Set(keep.flatMap(o => o.members.map(m => m.email.toLowerCase())));
+      const ready = g.items.filter(x => x.kind === 'ok' && !taken.has(String(x.cus.email).toLowerCase()));
+      g.groups = keep;
+      for (let i = 0; i < ready.length; i += 5) {
+        const o = { key: 'g' + Date.now() + i, rn: '', frRow: '', renew: '', members: ready.slice(i, i + 5).map(x => ({ email: x.cus.email, ok: true, cus: x.cus, via: x.via })), busy: false, cf: false, done: '', err: '', code: '' };
+        g.groups.push(o);
+        const fo = this.gmFamOpts(o)[0]; o.rn = fo ? fo.rn : '';
+        const fr = this.gmFrOpts(o)[0]; o.frRow = fr ? String(fr.row) : ''; o.renew = this.gmNextMonth(fr);
+      }
+    },
+    gmPickFr(g, row) { g.frRow = row; g.renew = this.gmNextMonth(this.gmFr(g)); g.cf = false; },
+    async gmCode(g) { const L = this.gmLogin(g); if (!L || !L.twofa) return; g.code = await totp(L.twofa); this.copy(g.code, 'Đã copy mã 2FA ' + g.code); },
+    gmCopy(g) { const xs = g.members.filter(m => m.ok).map(m => m.email); this.copy(xs.join(', '), 'Đã copy ' + xs.length + ' mail — dán vào ô mời của Google'); },
+    gmCan(g) { return !!g.rn && g.members.some(m => m.ok && !m.sent) && (this.gmOwn(g) || !!g.frRow) && !g.busy && !g.done; },
+    async gmRun(g) {
+      if (!this.gmCan(g)) return;
+      if (!g.cf) { g.cf = true; setTimeout(() => { g.cf = false; }, 4000); return; }
+      g.cf = false; g.busy = true; g.err = ''; this.error = '';
+      const f = this.gmFam(g), own = this.gmOwn(g), fr = this.gmFr(g);
+      const mem = g.members.filter(m => m.ok && !m.sent);
+      const usedRows = new Set(g.members.filter(m => m.sent).map(m => m.toRow));
+      const free = (f.slots || []).filter(s => !s.email && !usedRows.has(s.row)).map(s => s.row);
+      // chốt khoá lần cuối (có thể vừa có người mời ở máy khác)
+      const lk = mem.map(m => [m, this.inviteLock(m.cus)]).filter(x => x[1]);
+      if (lk.length) { g.err = 'Vừa bị khoá: ' + lk.map(x => x[0].email + ' ' + this.lockText(x[1])).join('; '); g.busy = false; return; }
+      if (free.length < mem.length) { g.err = f.rn + ' chỉ còn ' + free.length + ' slot trống.'; g.busy = false; return; }
+      const done = [], fail = [];
+      try {
+        if (!own && !g.frDone) {
+          const p = g.renew.split('-');
+          const r = await this.api({ action: 'complete', rn: f.rn, stockRow: f.stockRow, oldEmail: f.email || '', fr: fr.fr, frRow: fr.row, frEmail: fr.email, invited: [], archive: [], renew: p[2] + '/' + p[1] + '/' + p[0], twofa: fr.twofa ? '' : (fr.ccTwofa || ''), note: 'Gom mời ' + mem.length + ' khách' });
+          this.lastActionId = r.actionId || '';
+          g.frDone = true; this.frs = this.frs.filter(x => String(x.row) !== String(fr.row));
+          g.step = 'Đã gắn ' + fr.fr + ' vào ' + f.rn + '.';
+        }
+        for (let k = 0; k < mem.length; k++) {
+          g.busy = 'Chuyển ' + (k + 1) + '/' + mem.length + '…';
+          try {
+            const m = await this.api({ action: 'move', email: mem[k].email, toRow: free[k], invited: true });
+            mem[k].sent = true; mem[k].toRow = free[k]; mem[k].from = m.from;
+            await this.autoSyncAfter(m);
+            done.push(m);
+          } catch (e) { fail.push(mem[k].email + ': ' + e.message); }
+        }
+      } catch (e) { g.err = e.message; }
+      g.busy = false;
+      const sent = g.members.filter(m => m.sent);
+      if (sent.length) {
+        const msg = (g.step ? g.step + ' ' : '') + 'Đã chuyển + ghi mời ' + sent.length + ' khách vào ' + f.rn + ': ' + sent.map(m => m.email + ' (từ ' + m.from + ')').join(', ') + '. Hoàn tác ở tab Lịch sử.';
+        this.lastDone = '✓ ' + msg;
+        if (!g.members.some(m => m.ok && !m.sent)) g.done = '✓ ' + msg; else g.part = msg;
+      }
+      if (done.length) {
+        const ems = done.map(m => m.email);
+        this.cmdCloseInvited(ems, 'Gom mời vào ' + f.rn, { cus: true, tuanMsg: '✅ Đã chuyển sang ' + f.rn + ' và gửi lời mời mới: ' + ems.join(', ') + '.\nBáo khách vào https://myaccount.google.com/family/details → Rời nhóm cũ nếu "không hoạt động" → đợi 30s → Chấp nhận lời mời.' });
+        this.gm.items.forEach(x => { if (x.cus && ems.some(e => e.toLowerCase() === String(x.cus.email).toLowerCase())) { x.kind = 'sent'; x.why = 'Đã mời ở ' + f.rn; } });
+      }
+      if (fail.length) g.err = (g.err ? g.err + ' · ' : '') + 'LỖI: ' + fail.join('; ') + ' → sửa rồi bấm ghi lại (chỉ ghi khách chưa xong), hoặc bỏ tick.';
+      this.allStale = true; this.bg(() => this.loadAll()); this.bg(() => this.loadSlots());
+    },
     cmdTs(c) { const m = /(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\s+(\d{1,2}):(\d{2})/.exec(c.at || ''); if (!m) return 0; const y = +(m[3] || new Date().getFullYear()); return Date.UTC(y, +m[2] - 1, +m[1], +m[4], +m[5]); },
     // thẻ báo lỗi khác đang chờ cùng mail (báo trùng)
     cmdDups(c) { const e = c.emails[0]; return e && c.type === 'loi' ? this.cmdCards.filter(d => d !== c && d.type === 'loi' && d.emails[0] === e && !['done', 'skip'].includes(d.st)) : []; },
@@ -2633,6 +2860,7 @@ function app() {
               if (k.famState) why.push('Fam ' + k.rn + ' đã đánh dấu: ' + k.famState + '.');
               if (k.famRenew != null && k.famRenew <= 0) why.push('Fam ' + k.rn + ' đã tới ngày renew (' + (k.famRenew === 0 ? 'hôm nay' : 'quá ' + (-k.famRenew) + ' ngày') + ').');
               if (k.nojoin) why.push('Đã ghi khách chưa vào nhóm (' + k.nojoin + ').');
+              const L = this.inviteLock(k); if (L) why.push(this.lockText(L) + ' → đợi khách chấp nhận, đừng mời thêm ở fam khác.');
             }
             c.ok = !why.length;
             c.note = [phuNote].concat(why).filter(Boolean).join(' ');
@@ -2786,6 +3014,9 @@ function app() {
       if (mode !== 'move') { this.q = c.cus.email; await this.doSearch(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
       // Tìm fam ngay trong thẻ (không nhảy trang)
       const k = c.cus;
+      const L = this.inviteLock(k);
+      if (L && !c.lockCf) { c.lockCf = true; c.err = this.lockText(L) + '. Đã hủy lời mời cũ thì bấm lại lần nữa.'; setTimeout(() => { c.lockCf = false; }, 6000); return; }
+      if (L) { this.unlockInvite(k.email); c.err = ''; }
       const p = this.findSlot({ rn: k.arch ? '' : k.rn }, { row: k.row, email: k.email, mailPhu: k.mailPhu });
       this.pick.cmdKey = c.key;
       await p;
