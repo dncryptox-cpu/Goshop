@@ -369,7 +369,7 @@
         <button class="tab" x-show="can('week')" :class="tab==='week' && 'on'" @click="tab='week'; loadWeek()">📋 Tuần này<span class="n" :class="weekLeft() && 'hot'" x-text="wk ? weekLeft() : '·'"></span></button>
         <button class="tab" x-show="can('queue')" :class="tab==='cmd' && 'on'" @click="tab='cmd'; loadQueue()">🛠 Lệnh<span class="n" :class="cmdOpen() && 'hot'" x-text="cmdOpen()"></span></button>
         <button class="tab" x-show="me.role !== 'ctv'" :class="tab==='due' && 'on'" @click="tab='due'">Đến hạn<span class="n" x-text="due.length"></span></button>
-        <button class="tab" x-show="me.role !== 'ctv'" :class="tab==='report' && 'on'" @click="tab='report'">🚨 Khách báo lỗi<span class="n" x-text="reported.length"></span></button>
+        <button class="tab" x-show="me.role !== 'ctv'" :class="tab==='report' && 'on'" @click="tab='report'">🚨 Khách báo lỗi<span class="n" x-text="repFams().length"></span></button>
         <button class="tab" x-show="can('slots')" :class="tab==='slots' && 'on'" @click="tab='slots'; loadSlots()">Còn slot<span class="n" x-text="slotsLoaded ? slots.length : '·'"></span></button>
         <button class="tab" x-show="can('blocks')" :class="tab==='blocks' && 'on'" @click="tab='blocks'; loadBlocks()">Chặn mời<span class="n" :class="blocksDue && 'hot'" x-text="blocksOpen"></span></button>
         <button class="tab" x-show="me.role !== 'outsource'" :class="tab==='renew' && 'on'" @click="tab='renew'">Nhắc gia hạn<span class="n" x-text="renewals.length"></span></button>
@@ -442,10 +442,10 @@
             </div>
             <!-- 5. Báo lỗi -->
             <div class="card wk">
-              <div class="wk-h"><span class="wk-ck" :class="reported.length ? 'no' : 'ok'" x-text="reported.length || '✓'"></span>
+              <div class="wk-h"><span class="wk-ck" :class="repFams().length ? 'no' : 'ok'" x-text="repFams().length || '✓'"></span>
                 <b class="grow">Khách báo lỗi chưa xử lý</b>
-                <button class="btn sm" x-show="reported.length" @click="tab='report'">Xem</button></div>
-              <div class="wk-list"><template x-for="f in reported.slice(0, 30)" :key="f.rn"><span class="wk-pill" x-text="f.rn"></span></template></div>
+                <button class="btn sm" x-show="repFams().length" @click="tab='report'">Xem</button></div>
+              <div class="wk-list"><template x-for="f in repFams().slice(0, 30)" :key="f.rn"><span class="wk-pill" x-text="f.rn"></span></template></div>
             </div>
             <!-- 6. Chờ xếp -->
             <div class="card wk">
@@ -472,7 +472,7 @@
       <!-- TAB ĐẾN HẠN -->
       <section x-show="tab==='due' || tab==='report' || searchOn()">
         <div class="mute" style="font-size:13px;margin-bottom:10px" x-show="tab==='report' && !searchOn()">Fam có khách báo lỗi hoặc khách báo không thấy lời mời, chưa thay fam sau lần báo. Thay fam xong hoặc bấm "Đã mời lại" thì tự biến mất.</div>
-        <template x-if="tab==='report' && !searchOn() && !loading && reported.length===0"><div class="empty">Không có khách nào đang báo lỗi.</div></template>
+        <template x-if="tab==='report' && !searchOn() && !loading && repFams().length===0"><div class="empty">Không có khách nào đang báo lỗi.</div></template>
         <div class="chips" x-show="!searchOn() && tab==='due'">
           <button class="chip" :class="!dueDay && 'on'" @click="dueDay=''" x-text="'Tất cả (' + due.length + ')'"></button>
           <template x-for="g in dueGroups()" :key="g.key">
@@ -589,25 +589,25 @@
                   <span class="badge bad" style="margin-left:4px" x-show="f.blockedUntil" x-text="'⛔ chặn mời đến ' + f.blockedUntil"></span>
                 </div>
               </div>
-              <span class="badge bad" x-show="f.report && f.report.reporters.length" x-text="'🚨 ' + (f.report ? f.report.reporters.length : 0) + ' báo lỗi'"></span>
+              <span class="badge bad" x-show="botRep(f).length" x-text="'🚨 ' + botRep(f).length + ' báo lỗi'"></span>
               <span class="badge warn" x-show="f.report && f.report.reinvites.length" x-text="'🔁 ' + (f.report ? f.report.reinvites.length : 0) + ' cần mời lại'"></span>
               <span class="badge" :class="f.daysToRenew<0 ? 'bad' : (f.daysToRenew===0 ? 'warn' : '')" x-text="f.daysToRenew===null ? f.status : renewLabel(f.daysToRenew)"></span>
               <button class="btn sm" x-show="can('note')" @click="noteFor = noteFor===f.rn ? '' : f.rn; noteText=''" title="Ghi chú cho admin">Ghi chú</button>
               <button class="btn pri sm" x-show="can('complete')" @click="openSwap(f)" :disabled="!frs.length">Thay fam</button>
             </div>
-            <template x-if="f.report">
+            <template x-if="botRep(f).length || (f.report && f.report.reinvites.length)">
               <div class="rep">
-                <div class="row" style="gap:8px;align-items:center">
-                  <div class="grow"><b>Khách báo lỗi</b> · từ <span x-text="f.report.createdAt"></span> · <span x-text="f.report.status"></span><span x-show="f.report.activity" x-text="' · nhóm ' + f.report.activity.toLowerCase()"></span></div>
-                  <button class="btn sm pri" x-show="f.report.reporters.length || f.report.ticketId" @click="fixDone(f)" :disabled="!!f.fixing" title="Đã xử lý xong mà không cần thay fam: đóng báo lỗi, khách thấy 'Đã xử lý' trong app" x-text="f.fixing ? 'Đang lưu…' : (f.fixConfirm ? 'Bấm lần nữa' : 'Đã fix xong')"></button>
+                <div class="row" style="gap:8px;align-items:center" x-show="botRep(f).length">
+                  <div class="grow"><b>Khách báo lỗi qua bot</b> · <span x-text="botRep(f).length + ' tin · mới nhất ' + (botRep(f)[0] || {}).at"></span></div>
+                  <button class="btn sm" x-show="can('queue')" @click="tab='cmd'" title="Mở tab Lệnh để xem đầy đủ thẻ">Xem ở Lệnh</button>
+                  <button class="btn sm pri" x-show="can('queue')" @click="fixBot(f)" :disabled="!!f.fixing" title="Đã xử lý xong mà không cần thay fam: đánh Xong các tin báo lỗi, bot tự nhắn khách lẻ / báo nhóm Tuấn" x-text="f.fixing ? 'Đang lưu…' : (f.fixConfirm ? 'Bấm lần nữa' : 'Đã fix xong')"></button>
                 </div>
-                <div class="rep-list">
-                  <template x-for="r in f.report.reporters" :key="r.email">
-                    <div><input type="checkbox" x-show="can('sendMail')" style="margin-right:6px" :checked="!!mailSel[lcm(r.email)]" @change="toggleMail(r.email, f.rn, hsdOf(f, r.email))" title="Chọn để gửi mail"><span class="mono" x-text="r.email"></span> <span class="mute" x-text="'· ' + r.at + (r.zalo ? ' · Zalo ' + r.zalo : '') + (r.by ? ' · ' + r.by : '')"></span><span class="badge" x-show="mailLog[lcm(r.email)]" style="margin-left:6px;cursor:pointer" :title="mailTip(r.email)" @click="mailInfo = mailInfo === lcm(r.email) ? '' : lcm(r.email)" x-text="'✉ ' + (mailLog[lcm(r.email)] || {}).at"></span><div class="mute" style="font-size:12px;white-space:pre-wrap;font-family:inherit" x-show="mailInfo && mailInfo === lcm(r.email)" x-text="mailTip(r.email)"></div></div>
+                <div class="rep-list" x-show="botRep(f).length">
+                  <template x-for="r in botRep(f)" :key="r.c.key">
+                    <div><input type="checkbox" x-show="can('sendMail')" style="margin-right:6px" :checked="!!mailSel[lcm(r.email)]" @change="toggleMail(r.email, f.rn, hsdOf(f, r.email))" title="Chọn để gửi mail"><span class="mono" x-text="r.email"></span> <span class="mute" x-text="'· ' + r.at + ' · ' + r.from + (r.n > 1 ? ' · báo ' + r.n + ' lần' : '') + (r.msg ? ' · “' + r.msg + '”' : '')"></span><span class="badge" x-show="mailLog[lcm(r.email)]" style="margin-left:6px;cursor:pointer" :title="mailTip(r.email)" @click="mailInfo = mailInfo === lcm(r.email) ? '' : lcm(r.email)" x-text="'✉ ' + (mailLog[lcm(r.email)] || {}).at"></span><div class="mute" style="font-size:12px;white-space:pre-wrap;font-family:inherit" x-show="mailInfo && mailInfo === lcm(r.email)" x-text="mailTip(r.email)"></div></div>
                   </template>
-                  <div class="mute" x-show="!f.report.reporters.length && !f.report.reinvites.length">Có ticket nhưng chưa có email báo.</div>
                 </div>
-                <template x-if="f.report.reinvites.length">
+                <template x-if="f.report && f.report.reinvites.length">
                   <div style="margin-top:6px">
                     <b>Cần mời lại</b>
                     <template x-for="r in f.report.reinvites" :key="r.id">
@@ -3691,11 +3691,42 @@ function app() {
         this.toast = 'Đã đánh dấu mời lại ' + r.email; setTimeout(() => this.toast = '', 1500);
       } catch (e) { this.error = e.message; r.busy = false; }
     },
-    isReporter(f, email) { return !!(f.report && f.report.reporters.some(r => r.email === String(email).toLowerCase())); },
+    // Báo lỗi qua bot (khách lẻ @trolygoshopbot + nhóm Tuấn) đang chờ, theo fam — lấy từ hàng chờ tab Lệnh
+    botRep(f) {
+      const rn = String((f && f.rn) || '').toUpperCase(); if (!rn) return [];
+      const by = {};
+      this.cmdCards.forEach(c => {
+        if (c.type !== 'loi' || c.st !== 'ready' || !c.cus || c.cus.arch || String(c.cus.rn).toUpperCase() !== rn) return;
+        const em = String(c.cus.email || c.emails[0] || '').toLowerCase();
+        const msg = String(c.raw || '').replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '').replace(/\s+/g, ' ').trim();
+        if (by[em]) { by[em].n++; by[em].cs.push(c); if (this.cmdTs(c.at) > this.cmdTs(by[em].at)) Object.assign(by[em], { at: c.at || '', from: c.from || 'Dán tay', msg: msg || by[em].msg, c }); return; }
+        by[em] = { email: em, at: c.at || '', from: c.from || 'Dán tay', msg, n: 1, c, cs: [c] };
+      });
+      return Object.values(by).sort((a, b) => this.cmdTs(b.at) - this.cmdTs(a.at));
+    },
+    // Fam đang có khách báo lỗi qua bot (+ fam còn khách cần mời lại từ hệ thống cũ)
+    repFams() {
+      const rns = new Set();
+      this.cmdCards.forEach(c => { if (c.type === 'loi' && c.st === 'ready' && c.cus && !c.cus.arch && c.cus.rn) rns.add(String(c.cus.rn).toUpperCase()); });
+      const pool = [this.due, this.results, this.allFams || [], this.reported].flat().filter(Boolean), out = [], seen = new Set();
+      rns.forEach(rn => { const f = pool.find(x => String(x.rn).toUpperCase() === rn); if (f && !seen.has(rn)) { seen.add(rn); out.push(f); } });
+      this.reported.forEach(f => { const k = String(f.rn).toUpperCase(); if (!seen.has(k) && f.report && f.report.reinvites && f.report.reinvites.length) { seen.add(k); out.push(f); } });
+      return out;
+    },
+    async fixBot(f) {
+      if (!f.fixConfirm) { f.fixConfirm = true; setTimeout(() => { f.fixConfirm = false; }, 4000); return; }
+      f.fixConfirm = false; f.fixing = true;
+      const cs = this.botRep(f).flatMap(r => r.cs);
+      for (const c of cs) { if (c.st === 'ready') await this.cmdRun(c); }
+      const bad = cs.filter(c => c.err);
+      this.lastDone = '✓ ' + f.rn + ': đã đánh Xong ' + (cs.length - bad.length) + ' tin báo lỗi (bot tự nhắn khách lẻ / báo nhóm Tuấn).' + (bad.length ? ' ⚠️ ' + bad.length + ' tin lỗi: ' + bad[0].err : '');
+      f.fixing = false;
+    },
+    isReporter(f, email) { const e = String(email).toLowerCase(); return this.botRep(f).some(r => r.email === e) || !!(f.report && f.report.reporters.some(r => r.email === e)); },
     activeCount(f) { return f.customers.filter(c => c.daysLeft === null || c.daysLeft >= 0).length; },
     famList() {
       if (this.searchOn()) return this.results;
-      if (this.tab === 'report') return this.reported;
+      if (this.tab === 'report') return this.repFams();
       return this.dueDay ? this.due.filter(f => this.dayKey(f) === this.dueDay) : this.due;
     },
     dayKey(f) {
@@ -4096,7 +4127,7 @@ function app() {
       }
       if (this.searchOn() || this.tab === 'due' || this.tab === 'report') {
         const m = {};
-        for (const f of (this.searchOn() ? this.results : (this.tab === 'report' ? this.reported : this.due))) if (f.twofa && this.expanded(f)) m['S' + f.rn] = await totp(f.twofa);
+        for (const f of (this.searchOn() ? this.results : (this.tab === 'report' ? this.repFams() : this.due))) if (f.twofa && this.expanded(f)) m['S' + f.rn] = await totp(f.twofa);
         this.setOtp(m);
       }
       if (this.tab === 'cmd') {
