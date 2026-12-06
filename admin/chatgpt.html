@@ -436,6 +436,9 @@
                                     </div>
                                     <!-- Thao tác khách -->
                                     <div class="flex items-center gap-1.5 pl-5 md:pl-0 shrink-0">
+                                        <button @click="openRenewFor(group)" class="h-8 px-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5" title="Gia hạn khách này (cộng dồn HSD, nhập số tiền khách trả)">
+                                            <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i><span>Gia hạn</span>
+                                        </button>
                                         <button @click="openCustomerMessageModal(group)" class="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5" title="Soạn tin nhắn cho khách">
                                             <i data-lucide="message-square" class="w-3.5 h-3.5"></i><span>Nhắn</span>
                                         </button>
@@ -884,13 +887,13 @@
                         <!-- HSD Reactive Display -->
                         <div>
                             <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">HSD (Tự Động Tính)</label>
-                            <div class="w-full bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-xs font-mono font-extrabold text-emerald-700" x-text="calculateExpiry(formatDateStr(chatgptForm.activationDateIso), chatgptForm.duration)"></div>
+                            <div class="w-full bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-xs font-mono font-extrabold text-emerald-700" x-text="chatgptForm.orderType === 'renew' ? renewHsdLabel : calculateExpiry(formatDateStr(chatgptForm.activationDateIso), chatgptForm.duration)"></div>
                         </div>
 
                         <!-- Giá Bán -->
                         <div>
-                            <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">Giá Bán Lần Này (VND)</label>
-                            <input x-model.number="chatgptForm.price" type="number" required placeholder="150000" class="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-indigo-500 text-emerald-700 font-mono">
+                            <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5" x-text="chatgptForm.orderType === 'renew' ? 'Số tiền khách trả lần này (VND)' : 'Giá Bán Lần Này (VND)'"></label>
+                            <input id="gptPriceInput" x-model.number="chatgptForm.price" type="number" required placeholder="150000" class="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-indigo-500 text-emerald-700 font-mono">
                         </div>
 
                         <!-- Giá Vốn -->
@@ -1920,6 +1923,38 @@ Mở sẵn màn hình ChatGPT hỏi mã 6 số → vào trang nhập email + mã
                     }
                 },
 
+                // Nút "Gia hạn" trên thẻ khách: mở form gia hạn chọn sẵn khách, gợi ý số tiền lần trước (sửa được)
+                openRenewFor(group) {
+                    this.openChatgptModal();
+                    this.activeModalTab = 'manual';
+                    this.chatgptForm.orderType = 'renew';
+                    this.chatgptForm.selectedRenewId = group.id;
+                    this.onSelectRenewCustomer();
+                    const code = String(group.userCode || '').trim().toLowerCase();
+                    const last = (this.gptLedger || []).filter(l => l.kind === 'thu' && !this._cancel(l.status) && String(l.userCode || '').trim().toLowerCase() === code)
+                        .sort((a, b) => (this._day(b.from) || 0) - (this._day(a.from) || 0))[0];
+                    if (last) {
+                        const f = this._day(last.from), t = this._day(last.to);
+                        const m = f && t ? Math.max(1, Math.round((t - f) / 86400000 / 30.44)) : 0;
+                        if ([1, 3, 6, 12].includes(m)) this.chatgptForm.duration = m;
+                        this.chatgptForm.price = Number(last.amount) || 0;
+                    } else {
+                        const it = group.items[0] || {};
+                        const d = parseInt(it.duration, 10);
+                        this.chatgptForm.duration = [1, 3, 6, 12].includes(d) ? d : 1;
+                        this.chatgptForm.price = Number(it.price) || '';
+                    }
+                    this.chatgptForm.note = '';
+                    this.$nextTick(() => setTimeout(() => { const el = document.getElementById('gptPriceInput'); if (el) { el.focus(); el.select(); } }, 80));
+                },
+                get renewHsdLabel() {
+                    const g = (this.groupedChatgptList || []).find(x => x.id == this.chatgptForm.selectedRenewId);
+                    if (!g || !g.items.length) return '—';
+                    const it = g.items[0];
+                    const base = (it.expired || it.daysLeft < 0) ? new Date() : it.expiryDate;
+                    return this.formatDateStr(it.expiryDate) + ' → ' + this.calculateExpiry(base, parseInt(this.chatgptForm.duration, 10) || 1);
+                },
+
                 // When user selects an existing customer to renew
                 onSelectRenewCustomer() {
                     if (!this.chatgptForm.selectedRenewId) return;
@@ -2751,6 +2786,11 @@ ${rawClean}`;
                         return;
                     }
 
+                    if (this.chatgptForm.orderType === 'renew' && !(Number(this.chatgptForm.price) > 0)) {
+                        alert('⚠️ Nhập số tiền khách trả cho lần gia hạn này.');
+                        const el = document.getElementById('gptPriceInput'); if (el) el.focus();
+                        return;
+                    }
                     if (this.chatgptForm.orderType !== 'renew' && !this.confirmCodes([{ code: this.chatgptForm.userCode, name: this.chatgptForm.userName }])) return;
                     this.chatgptSubmitting = true;
                     try {
