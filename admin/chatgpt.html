@@ -474,7 +474,7 @@
                                 <div class="px-4 pb-3">
                                     <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                                         <template x-for="m in c.cells" :key="m.key">
-                                            <div class="rounded-lg border px-2 py-1.5" :class="[cellTone(m), m.cur ? 'ring-1 ring-gray-900/70' : '', m.past ? 'opacity-70' : '']"
+                                            <div @click="openMonth(c, m)" class="rounded-lg border px-2 py-1.5 cursor-pointer hover:brightness-95" :class="[cellTone(m), m.cur ? 'ring-1 ring-gray-900/70' : '', m.past ? 'opacity-70' : '']"
                                                  :title="m.label + '/' + m.year + ': thu ' + vnd(m.thu) + ' · chi ' + vnd(m.chi) + (m.est ? ' (có phần ước tính)' : '')">
                                                 <div class="flex items-center justify-between text-[10px] font-bold text-gray-500">
                                                     <span x-text="m.label + (m.cur ? ' · nay' : '')"></span>
@@ -1407,6 +1407,63 @@
         </div>
     </template>
 
+    <!-- ===== Modal: chi tiết 1 tháng ===== -->
+    <template x-if="monthView && monthDetail">
+        <div class="fixed inset-0 z-[105] flex items-end sm:items-center justify-center sm:p-4">
+            <div @click="monthView = null" class="absolute inset-0 bg-gray-900/50"></div>
+            <div class="relative bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[90vh] flex flex-col">
+                <div class="px-5 py-4 border-b border-gray-100 flex items-start justify-between shrink-0">
+                    <div>
+                        <h3 class="text-sm font-extrabold text-gray-900" x-text="'Tháng ' + monthDetail.label.slice(1) + '/' + monthDetail.year"></h3>
+                        <p class="text-[11px] text-gray-500 font-mono" x-text="monthDetail.email"></p>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-lg font-extrabold tabular-nums" :class="monthDetail.net >= 0 ? 'text-emerald-700' : 'text-rose-600'" x-text="(monthDetail.net > 0 ? '+' : '') + money(monthDetail.net)"></p>
+                        <p class="text-[11px] text-gray-500" x-text="'thu ' + money(monthDetail.thuTotal) + ' − chi ' + money(monthDetail.chiTotal)"></p>
+                    </div>
+                </div>
+                <div class="overflow-y-auto text-xs">
+                    <template x-if="monthDetail.ending.length">
+                        <div class="px-5 py-3 bg-amber-50/60 border-b border-amber-100">
+                            <p class="font-extrabold text-amber-900 mb-1.5" x-text="'Hết hạn trong tháng (' + monthDetail.ending.length + ') — gia hạn được thì tháng sau đỡ lỗ'"></p>
+                            <template x-for="x in monthDetail.ending" :key="x.code">
+                                <div class="flex items-center gap-2 py-1">
+                                    <span class="font-bold text-gray-900 truncate" x-text="x.name || x.code"></span>
+                                    <span class="font-mono text-[10px] text-indigo-600" x-text="x.code"></span>
+                                    <span class="text-gray-500 ml-auto tabular-nums" x-text="'HSD ' + x.exp"></span>
+                                    <button @click="renewFromMonth(x)" class="h-7 px-2 bg-amber-500 hover:bg-amber-600 text-white rounded-md text-[11px] font-bold">Gia hạn</button>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                    <div class="px-5 py-3">
+                        <p class="font-extrabold text-gray-900 mb-1" x-text="'Thu (' + monthDetail.thu.length + ' khách)'"></p>
+                        <template x-for="t in monthDetail.thu" :key="t.code">
+                            <div class="flex items-center gap-2 py-1 border-b border-gray-50 last:border-0">
+                                <span class="font-semibold text-gray-800 truncate" x-text="t.name || t.code"></span>
+                                <span class="font-mono text-[10px] text-indigo-600" x-text="t.code"></span>
+                                <span x-show="t.est" class="text-[10px] text-gray-400">~ ước tính</span>
+                                <span class="ml-auto font-bold tabular-nums text-emerald-700" x-text="'+' + money(t.amount)"></span>
+                            </div>
+                        </template>
+                        <p x-show="!monthDetail.thu.length" class="text-gray-400 py-1">Chưa có khách nào trả tiền cho tháng này.</p>
+                    </div>
+                    <div class="px-5 py-3 border-t border-gray-100">
+                        <p class="font-extrabold text-gray-900 mb-1">Chi</p>
+                        <template x-for="(c, i) in monthDetail.chi" :key="i">
+                            <div class="flex items-center gap-2 py-1">
+                                <span class="text-gray-700" x-text="c.label"></span>
+                                <span class="ml-auto font-bold tabular-nums text-rose-600" x-text="'−' + money(c.amount)"></span>
+                            </div>
+                        </template>
+                        <p x-show="!monthDetail.chi.length" class="text-gray-400 py-1">Không có.</p>
+                    </div>
+                    <p class="px-5 pb-4 text-[11px] text-gray-400">Tiền khách trả nhiều tháng được chia đều theo ngày; số ở đây là phần rơi vào tháng này.</p>
+                </div>
+            </div>
+        </div>
+    </template>
+
     <!-- ===== Thanh hoàn tác ===== -->
     <div x-show="undoBar" x-cloak class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[210] bg-gray-900 text-white text-xs font-bold pl-4 pr-1.5 py-1.5 rounded-xl shadow-2xl flex items-center gap-3 max-w-[92vw]">
         <span class="truncate" x-text="undoBar && undoBar.msg"></span>
@@ -1798,6 +1855,74 @@
                 },
                 runUndo() { const u = this.undoBar; this.undoBar = null; if (u && u.fn) u.fn(); },
                 viewAccCustomers(card) { this.mainTab = 'khach'; this.chatgptStatusFilter = 'all'; this.chatgptSearch = card.email; },
+                // Bấm 1 ô tháng: tiền thu tháng đó đến từ khách nào, chi gì, khách nào hết hạn trong tháng
+                monthView: null,
+                openMonth(card, m) { this.monthView = { email: card.email, key: m.key, label: m.label, year: m.year }; this.refreshIcons(); },
+                get monthDetail() {
+                    const v = this.monthView; if (!v) return null;
+                    const DAYMS = 86400000, mid = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+                    const mStart = new Date(Math.floor(v.key / 100), v.key % 100 - 1, 1), mEnd = new Date(mStart.getFullYear(), mStart.getMonth() + 1, 1);
+                    const part = (amount, f, t) => {
+                        if (!f) return 0;
+                        if (!t || t <= f) return f >= mStart && f < mEnd ? amount : 0;
+                        const a = f > mStart ? f : mStart, b = t < mEnd ? t : mEnd;
+                        return b > a ? amount * (b - a) / (t - f) : 0;
+                    };
+                    const card = this.moneyModel.cards.find(c => c.email === v.email); if (!card) return null;
+                    const ledger = (this.gptLedger || []).filter(l => !this._cancel(l.status));
+                    const rows = (this.chatgptList || []).filter(r => this._lc(r.rootEmail || r.email) === v.email);
+                    const byCode = {};
+                    const add = (code, name, amt, est) => {
+                        const k = this._lc(code) || '?';
+                        const o = byCode[k] || (byCode[k] = { code: code || '—', name: name || this._custName(code) || '', amount: 0, est: false, src: 0 });
+                        o.amount += amt; if (est) o.est = true; else o.src++;
+                    };
+                    ledger.filter(l => l.kind === 'thu' && this._lc(l.email) === v.email).forEach(l => {
+                        const a = part(Number(l.amount) || 0, this._day(l.from), this._day(l.to));
+                        if (a > 0.5) add(l.userCode, '', a, false);
+                    });
+                    const firstByDev = {}, firstByCode = {};
+                    ledger.filter(l => l.kind === 'thu').forEach(l => {
+                        const f = this._day(l.from); if (!f) return;
+                        const ids = String(l.deviceIds || '').split(',').map(x => x.trim()).filter(Boolean);
+                        if (ids.length) ids.forEach(id => { if (!firstByDev[id] || f < firstByDev[id]) firstByDev[id] = f; });
+                        else { const c = this._lc(l.userCode); if (c && (!firstByCode[c] || f < firstByCode[c])) firstByCode[c] = f; }
+                    });
+                    rows.forEach(r => {
+                        const start = this._day(r.activationDate), exp = this._day(r.expiryDate);
+                        if (!start || !exp || !card.rate) return;
+                        let end = exp;
+                        const fd = firstByDev[r.id], fc = firstByCode[this._lc(this.getItemUserCode(r))];
+                        if (fd && fd < end) end = fd; if (fc && fc < end) end = fc;
+                        if (end <= start) return;
+                        const a = part(card.rate * 12 / 365 * ((end - start) / DAYMS), start, end);
+                        if (a > 0.5) add(this.getItemUserCode(r), this.getItemUserName(r), a, true);
+                    });
+                    const thu = Object.values(byCode).sort((a, b) => b.amount - a.amount);
+                    const chi = [];
+                    ledger.filter(l => l.kind === 'chi' && this._lc(l.email) === v.email).forEach(l => {
+                        const f = this._day(l.from) || this._day(l.date); if (!f) return;
+                        const t = this._day(l.to); let n = 1;
+                        if (t && t > f) n = Math.max(1, Math.round((t - f) / DAYMS / 30.44));
+                        for (let i = 0; i < n; i++) { const d = new Date(f.getFullYear(), f.getMonth() + i, 1); if (this._mKey(d) === v.key) chi.push({ label: (l.note || 'Chi') + ' · ' + l.from, amount: (Number(l.amount) || 0) / n, est: false }); }
+                    });
+                    const cell = card.cells.find(c => c.key === v.key) || {};
+                    if (!chi.length && cell.chi) chi.push({ label: 'Gia hạn acc (dự kiến)', amount: cell.chi, est: true });
+                    // khách hết hạn trong tháng (chưa gia hạn) → cơ hội thu thêm
+                    const seen = {};
+                    const ending = rows.filter(r => { const e = this._day(r.expiryDate); return e && e >= mStart && e < mEnd; })
+                        .map(r => ({ code: this.getItemUserCode(r), name: this.getItemUserName(r), exp: r.expiryDate, group: (this.groupedChatgptList || []).find(g => this._lc(g.userCode) === this._lc(this.getItemUserCode(r))) }))
+                        .filter(x => { const k = this._lc(x.code); if (seen[k]) return false; seen[k] = 1; return true; })
+                        .sort((a, b) => this._day(a.exp) - this._day(b.exp));
+                    return { ...v, thu, chi, ending, thuTotal: cell.thu || 0, chiTotal: cell.chi || 0, net: cell.net || 0 };
+                },
+                renewFromMonth(x) {
+                    let g = x.group;
+                    if (!g) { this.chatgptSearch = ''; this.chatgptStatusFilter = 'all'; g = (this.groupedChatgptList || []).find(gg => this._lc(gg.userCode) === this._lc(x.code)); }
+                    if (!g) return alert('Không tìm thấy khách ' + x.code);
+                    this.monthView = null; this.openRenewFor(g);
+                },
+
                 cellTone(c) {
                     if (c.thu === 0 && c.chi === 0) return 'bg-gray-50 border-gray-100 text-gray-400';
                     return c.net >= 0 ? 'bg-emerald-50 border-emerald-100 text-emerald-800' : 'bg-rose-50 border-rose-100 text-rose-700';
@@ -2082,7 +2207,7 @@
                     ['chatgptSearch', 'chatgptStatusFilter', 'chatgptSort', 'chatgptList', 'editingRowId', 'gptUsage', 'chatgptLoading']
                         .forEach(k => this.$watch(k, () => this.refreshIcons()));
                     this.buildChatgptList();
-                    ['mainTab', 'gptAccounts', 'gptLedger', 'accForm', 'renewForm', 'ledgerView', 'ledgerForm', 'tfaLog', 'tfaFilter', 'tfaSearch', 'tfaOpen', 'keyForm', 'quotaForm', 'gptUsage'].forEach(k => this.$watch(k, () => this.refreshIcons()));
+                    ['mainTab', 'gptAccounts', 'gptLedger', 'accForm', 'renewForm', 'ledgerView', 'ledgerForm', 'tfaLog', 'tfaFilter', 'tfaSearch', 'tfaOpen', 'keyForm', 'quotaForm', 'gptUsage', 'monthView'].forEach(k => this.$watch(k, () => this.refreshIcons()));
                     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.flushMoney(); });
                 },
 
