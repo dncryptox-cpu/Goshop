@@ -1600,7 +1600,7 @@ async function cusHandle(u: any) {
     }
   }
   const startKb = cusMenu(cfg);
-  if (!text || /^\/(start|help)\b/i.test(text)) return csay(chat, T(cfg, "start"), startKb);
+  if ((!text && !m.photo?.length) || /^\/(start|help)\b/i.test(text)) return csay(chat, T(cfg, "start"), startKb);
   if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu"), { reply_markup: prodKb(cfg) }); }
   if (/^\/don\b/i.test(text) || text === "📋 Đơn của tôi") return cusOrders(cfg, await cusGet(), chat);
   if (text === "💬 Hỗ trợ") return csay(chat, T(cfg, "support"), startKb);
@@ -1620,7 +1620,7 @@ async function cusHandle(u: any) {
     if (!nw) return csay(chat, T(cfg, "mail_ask", { email: st.email }));
     return cusMailReq(cfg, doc, chat, m.from, st.email, nw);
   }
-  if (!ems.length) return cusAI(cfg, chat, m.from, text, startKb);
+  if (!ems.length) return cusAI(cfg, chat, m, text, startKb, !!u.edited_message);
   const t = today();
   const rt = doc.rate[key]?.day === t ? doc.rate[key] : { day: t, emails: [] as string[] };
   const fresh = ems.filter((e) => !rt.emails.includes(e));
@@ -1670,10 +1670,13 @@ async function aiCusStatus(emails: string[]) {
   }
   return out.join("\n");
 }
-async function cusAI(cfg: CusCfg, chat: number, from: any, text: string, kb: Record<string, unknown>) {
-  const key = Deno.env.get("ANTHROPIC_API_KEY");
+async function cusAI(cfg: CusCfg, chat: number, m: any, text: string, kb: Record<string, unknown>, edited = false) {
+  const key = Deno.env.get("ANTHROPIC_API_KEY"), from = m.from, photo = m.photo?.length ? m.photo[m.photo.length - 1] : null;
+  if (edited) return;   // khách sửa tin → không trả lời lại
   const a = await aiGet();
-  const allowed = key && text && !text.startsWith("/") && (a.mode === "on" || (a.mode === "test" && String(chat) === String(CHAT)));
+  if ((a as any).last?.[String(chat)] === m.message_id) return;   // Telegram gửi lại cùng tin → bỏ qua
+  ((a as any).last ||= {})[String(chat)] = m.message_id; await docPut("cus_ai", a);
+  const allowed = key && (text || photo) && !text.startsWith("/") && (a.mode === "on" || (a.mode === "test" && String(chat) === String(CHAT)));
   if (!allowed) return csay(chat, T(cfg, "ask_email"), kb);
   const k = String(chat), d = today(), cnt = a.day[k]?.d === d ? a.day[k] : { d, n: 0 };
   if (cnt.n >= CUS_AI_DAY) return csay(chat, T(cfg, "ai_handoff"), kb);
@@ -1681,7 +1684,11 @@ async function cusAI(cfg: CusCfg, chat: number, from: any, text: string, kb: Rec
   const doc = await cusGet(), u = doc.users[k];
   const myOrders = Object.entries(doc.orders).filter(([, o]) => o.chat === chat).sort((x, y) => y[1].at - x[1].at).slice(0, 5)
     .map(([ma, o]) => `${ma}: ${o.pack} · ${o.email} · ${money(o.price)} · ${ST_VI[o.st] || o.st} · ${fmtAt(o.at)}`).join("\n");
-  const status = u?.emails?.length ? await aiCusStatus(u.emails) : "";
+  // chỉ email khách nhắc trong 2 tiếng gần đây (không lôi email cũ ra)
+  const log = (await docGet<CLog>("cuslog_" + k, [])).slice(-13);
+  const recent = log.filter((l) => l.d === "in" && Date.now() - l.t < 2 * 3600e3).slice(-6).map((l) => l.x).join("\n") + "\n" + text;
+  const recentEms = [...new Set((recent.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map((x) => x.toLowerCase()))].slice(-2);
+  const status = recentEms.length ? await aiCusStatus(recentEms) : "";
   const kbText = (cfg.texts.ai_kb ?? "").trim() || CUS_TEXTS.ai_kb[1];
   const sys = `Bạn là trợ lý AI trả lời khách trên bot Telegram của một shop bán tài khoản số (YouTube Premium, CapCut, Canva, ChatGPT…). Khách biết bạn là AI.
 Cách trả lời:
@@ -1689,6 +1696,7 @@ Cách trả lời:
 - CHỈ dùng thông tin bên dưới. Không bịa giá, hạn, chính sách. Không biết thì nói chưa chắc và chuyển shop.
 - Không xác nhận đã nhận tiền, không hứa hoàn tiền / đền bù, không nhận đơn thay bot. Không nhắc tên shop, email nhóm, mã nhóm, đại lý.
 - Hướng khách dùng nút của bot: mua / gia hạn → bấm "🛒 Mua hàng"; kiểm tra hạn, báo lỗi, đổi mail → gửi email (vd: abc@gmail.com lỗi); xem đơn → "📋 Đơn của tôi"; gặp người thật → "💬 Hỗ trợ".
+- Không tự nhắc email nào nếu khách không nói tới email đó trong câu hỏi. Khách gửi ảnh thì đọc ảnh để hiểu lỗi.
 - Nếu câu hỏi cần người thật (khiếu nại, hoàn tiền, đòi gặp shop, lỗi lạ, bạn không chắc) → trả lời 1 câu ngắn rồi thêm đúng chữ [CHUYEN_SHOP] ở cuối.
 
 DANH MỤC & GIÁ HIỆN TẠI:
@@ -1696,21 +1704,27 @@ ${aiCatalog(cfg) || "(chưa có)"}
 
 KIẾN THỨC SHOP:
 ${kbText}
-${status ? `\nEMAIL KHÁCH NÀY ĐÃ GỬI (trạng thái hiện tại):\n${status}` : ""}${myOrders ? `\nĐƠN CỦA KHÁCH NÀY:\n${myOrders}` : ""}
+${status ? `\nEMAIL KHÁCH VỪA NHẮC (trạng thái hiện tại):\n${status}` : ""}${myOrders ? `\nĐƠN CỦA KHÁCH NÀY:\n${myOrders}` : ""}
 Hôm nay: ${d}.`;
   // lịch sử: 12 dòng gần nhất (bỏ tin hiện tại nếu đã được ghi)
-  const log = (await docGet<CLog>("cuslog_" + k, [])).slice(-13);
   while (log.length && log[log.length - 1].d === "in" && log[log.length - 1].x === text.slice(0, 400)) log.pop();
   const msgs: { role: string; content: string }[] = log.slice(-12).map((l) => ({ role: l.d === "in" ? "user" : "assistant", content: l.x.split("\n").filter((ln) => !ln.trim().startsWith("🤖")).join("\n").trim() || "…" }));
-  msgs.push({ role: "user", content: text.slice(0, 1500) });
+  let img: any = null;
+  if (photo) try {
+    const f = await ctg("getFile", { file_id: photo.file_id });
+    if (f.ok) { const b = new Uint8Array(await (await fetch(`https://api.telegram.org/file/bot${CUS_TOKEN}/${f.result.file_path}`)).arrayBuffer()); if (b.length < 4.5e6) img = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: encodeBase64(b) } }; }
+  } catch (e) { console.error("cus ai img", (e as Error).message); }
+  msgs.push({ role: "user", content: (text || "(khách gửi ảnh)").slice(0, 1500) });
   for (let i = msgs.length - 1; i > 0; i--) if (msgs[i].role === msgs[i - 1].role) { msgs[i - 1].content += "\n" + msgs[i].content; msgs.splice(i, 1); }
   while (msgs.length && msgs[0].role === "assistant") msgs.shift();
+  const body: any[] = msgs.map((x) => ({ ...x }));
+  if (img) { const lastM = body[body.length - 1]; lastM.content = [img, { type: "text", text: lastM.content }]; }
   let reply = "";
   try {
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST", signal: AbortSignal.timeout(45000),
       headers: { "content-type": "application/json", "x-api-key": key!, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: CUS_AI_MODEL, max_tokens: 500, system: sys, messages: msgs }),
+      body: JSON.stringify({ model: CUS_AI_MODEL, max_tokens: 500, system: sys, messages: body }),
     });
     if (!r.ok) throw new Error(`Claude ${r.status}: ${(await r.text()).slice(0, 200)}`);
     const j = await r.json();
@@ -1720,7 +1734,8 @@ Hôm nay: ${d}.`;
     await say(`⚠️ AI bot khách lỗi: ${esc((e as Error).message)}`).catch(() => {});
     return csay(chat, T(cfg, "ask_email"), kb);
   }
-  const hand = /\[CHUYEN_SHOP\]/.test(reply) || !reply;
+  if (!reply) return;   // AI không trả lời gì → không gửi tin trống
+  const hand = /\[CHUYEN_SHOP\]/.test(reply);
   reply = reply.replace(/\[CHUYEN_SHOP\]/g, "").replace(/\*\*/g, "").trim();
   const first = !a.seen[k];
   const parts = [first ? T(cfg, "ai_note") : "", esc(reply), hand ? T(cfg, "ai_handoff") : "", `<i>${T(cfg, "ai_tag")}</i>`].filter(Boolean);
