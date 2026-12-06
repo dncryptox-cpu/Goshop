@@ -2018,12 +2018,15 @@ async function spCallback(q: any, a: string, id: string) {
    Gõ "abc@gmail.com gia hạn 12 tháng" → vào hàng chờ Lệnh như cũ + bot gửi thẻ xem trước HSD mới có nút ✅ Duyệt.
    Bấm Duyệt = đúng như Duyệt trên web (renewCus): HSD bản sao + data gốc + dòng Tài chính, rồi đánh Xong dòng lệnh. */
 type RenewP = { qid: string; li: number; email: string; months: number; base: "old" | "today"; product: string; at: number; done?: string; isNew?: boolean; tuan?: { mid: number; price: number }; hsd0?: string; dmid?: number; busy?: number };
+// khách dính giới hạn đổi gia đình 12 tháng (giống K12_RE trên web Thay Fam)
+const K12_RE = /dính\s*(?:12|1\s*năm)|(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b.{0,40}(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join)|(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join).{0,40}(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b|(?:giới hạn|limit)\s*12|12\s*month/i;
 function lineKind(raw: string) { // giống cmdAdd trên web
   const t = raw.toLowerCase(), ems = raw.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || [];
   const mm = /(\d{1,2})\s*(?:th|tháng|thang|t)\b/i.exec(raw), dates = raw.match(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g) || [];
   if (/h[uủ]y|hoàn tiền|hoan tien|refund/.test(t)) return null;
   if (/đổi|doi |chuyển mail|chuyen mail/.test(t) && ems.length >= 2) return null;
   if (/mất\s*pre|mat\s*pre|mất premium|hết pre|lỗi|\bloi\b|không vào|ko vào|k vào|bị out|bị kick|bị đá|văng|out fam|không xem|ko xem/.test(t)) return null;
+  if (K12_RE.test(t.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " "))) return null;   // "dính 12 tháng" không phải gia hạn 12 tháng
   if (!ems.length || !(mm || dates.length || /gia hạn|giahan|gia han|\bgh\b|ytb|youtube|plus/.test(t))) return null;
   return { isNew: /đơn\s*mới|don\s*moi|\bmới\b|\bnew\b/i.test(raw) && !/gia\s*hạn|gia\s*han|\bgh\b/i.test(raw), email: String(ems[0]).toLowerCase(), months: mm && [1, 3, 6, 12].includes(Number(mm[1])) ? Number(mm[1]) : 12, product: /plus/i.test(raw) ? "YoutubePlus" : "Youtube", start: String(dates[0] || "") };
 }
