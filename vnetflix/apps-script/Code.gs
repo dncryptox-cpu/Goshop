@@ -38,12 +38,14 @@ function doPost(e) {
   try { req = JSON.parse((e && e.postData && e.postData.contents) || '{}'); }
   catch (err) { return json_({ ok: false, message: 'Yêu cầu không hợp lệ' }); }
   if (req.action === 'lookup') return json_(lookup_(req.email, req.pin));
-  if (req.action === 'gpt_totp') return json_(gptTotp_(req.email, req.pin));
-  if (/^gpt_(usage|reset|keys|key_set)$/.test(req.action)) {
+  if (req.action === 'gpt_totp') return json_(gptTotp_(req.email, req.pin, req.device, req.did));
+  if (/^gpt_(usage|reset|keys|key_set|quota|log)$/.test(req.action)) {
     if (req.authToken !== CFG.ADMIN_KEY) return json_({ ok: false, message: 'Sai khoá admin' });
     if (req.action === 'gpt_usage') return json_({ ok: true, quota: CFG.GPT_QUOTA, usage: gptUsageAll_() });
     if (req.action === 'gpt_reset') return json_(gptReset_(req.email, req.pin));
-    if (req.action === 'gpt_keys') return json_({ ok: true, emails: gptKeyEmails_() });
+    if (req.action === 'gpt_keys') return json_({ ok: true, emails: gptKeyEmails_(), keys: gptKeyEmails_().map(function (e) { return { email: e, code: totp_(PropertiesService.getScriptProperties().getProperty('TOTP_' + e), Date.now()).code }; }) });
+    if (req.action === 'gpt_quota') return json_(gptQuotaSet_(req.email, req.pin, req.quota, req.name));
+    if (req.action === 'gpt_log') return json_({ ok: true, log: gptLog_(Number(req.limit) || 400) });
     return json_(gptKeySet_(req.email, req.secret));
   }
   return json_({ ok: false, message: 'Yêu cầu không hợp lệ' });
@@ -218,8 +220,13 @@ function netflixCustomers_() {
   }
 }
 
-function log_(email, what, count) {
-  try { sheet_().getSheetByName(CFG.SHEET_LOG).appendRow([new Date(), email, what, count]); } catch (e) {}
+// Nhật ký: Lúc | Email | Việc | Số kết quả | Thiết bị | Mã khách  (2 cột sau chỉ có ở dòng ChatGPT 2FA)
+function log_(email, what, count, device, pin) {
+  try {
+    var row = [new Date(), email, what, count];
+    if (device || pin) row.push(device || '', pin || '');
+    sheet_().getSheetByName(CFG.SHEET_LOG).appendRow(row);
+  } catch (e) {}
 }
 
 /** Chạy 1 lần trong trình soạn Apps Script. */
@@ -264,11 +271,15 @@ function testLookup() {
 // ───────────────────────── ChatGPT 2FA ─────────────────────────
 // Khoá bí mật 2FA lưu ở Script Properties: TOTP_<email> (không nằm trong sheet / trang). Thêm ở admin → nút "Khoá 2FA".
 
-function gptTotp_(emailRaw, pinRaw) {
+function gptTotp_(emailRaw, pinRaw, deviceRaw, didRaw) {
   var email = String(emailRaw || '').trim().toLowerCase();
   var pin = String(pinRaw || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, message: 'Email không hợp lệ' };
   if (!pin) return { ok: false, message: 'Nhập mã khách shop gửi kèm tài khoản.' };
+  // Thiết bị khách: "iPhone · Safari #a3f9" (#… = mã ngẫu nhiên lưu trên trình duyệt đó → đếm được số máy khác nhau)
+  var dev = String(deviceRaw || '').replace(/[^\w\s·.\-()\u00C0-\u1EF9]/g, '').slice(0, 40).trim();
+  var did = String(didRaw || '').replace(/[^a-z0-9]/gi, '').slice(0, 8);
+  if (did) dev = (dev ? dev + ' ' : '') + '#' + did;
 
   var cache = CacheService.getScriptCache();
   var key = 'g' + hash_(email);
@@ -289,24 +300,29 @@ function gptTotp_(emailRaw, pinRaw) {
   if (!hit.length) {
     var bad = Number(cache.get('bad_' + key) || 0) + 1;
     cache.put('bad_' + key, String(bad), CFG.LOCK_S);
-    if (bad >= CFG.MAX_BAD_PIN) { cache.put('lock_' + key, '1', CFG.LOCK_S); log_(email, 'gpt khoá: sai mã khách', 0); }
+    log_(email, 'gpt sai mã khách', 0, dev, pin);
+    if (bad >= CFG.MAX_BAD_PIN) { cache.put('lock_' + key, '1', CFG.LOCK_S); log_(email, 'gpt khoá: sai mã khách', 0, dev, pin); }
     return { ok: false, message: 'Mã khách không đúng.' };
   }
   cache.remove('bad_' + key);
   var active = hit.filter(function (c) { return c.active; });
   if (!active.length) {
-    log_(email, 'gpt: ' + pin + ' hết hạn', 0);
+    log_(email, 'gpt: ' + pin + ' hết hạn', 0, dev, pin);
     return { ok: false, message: 'Gói của bạn đã hết hạn. Nhắn shop để gia hạn nhé.' };
   }
   var name = active[0].name || '';
   var now = Date.now();
   var q = gptUse_(email, pin, name, now);
+  if (!q.ok && q.locked) {
+    log_(email, 'gpt bị khoá · ' + (name || pin), 0, dev, pin);
+    return { ok: false, message: 'Mã khách này đang tạm khoá lấy mã 2FA. Nhắn shop nhé.' };
+  }
   if (!q.ok) {
-    log_(email, 'gpt hết lượt · ' + (name || pin), 0);
+    log_(email, 'gpt hết lượt · ' + (name || pin), 0, dev, pin);
     return { ok: false, quotaOut: true, used: q.used, quota: q.quota, message: 'Bạn đã dùng hết ' + q.quota + ' lần lấy mã. Nhắn shop để được cấp thêm lượt nhé.' };
   }
   var t = totp_(secret, now);
-  if (q.newSession) log_(email, 'gpt 2fa lần ' + q.used + '/' + q.quota + ' · ' + (name || pin), 1);
+  if (q.newSession) log_(email, 'gpt 2fa lần ' + q.used + '/' + q.quota + ' · ' + (name || pin), 1, dev, pin);
   return { ok: true, code: t.code, secondsLeft: t.secondsLeft, name: name, used: q.used, quota: q.quota, sessionLeft: q.sessionLeft };
 }
 
@@ -322,13 +338,17 @@ function gptSheet_() {
   return sh;
 }
 
+// Cột "Giới hạn": trống = CFG.GPT_QUOTA; 0 = khoá khách đó; số khác = giới hạn riêng
+function gptQuotaOf_(v) { return v === '' || v === null || v === undefined || isNaN(Number(v)) ? CFG.GPT_QUOTA : Number(v); }
+
 function gptUse_(email, pin, name, now) {
   var lock = LockService.getScriptLock(); lock.waitLock(10000);
   try {
     var sh = gptSheet_(), rows = sh.getDataRange().getValues(), r = -1;
     for (var i = 1; i < rows.length; i++) if (String(rows[i][0]).trim().toLowerCase() === email && String(rows[i][1]).trim().toLowerCase() === pin) { r = i; break; }
     var row = r > 0 ? rows[r] : [email, pin, name, 0, '', '', ''];
-    var used = Number(row[3]) || 0, quota = Number(row[4]) || CFG.GPT_QUOTA;
+    var used = Number(row[3]) || 0, quota = gptQuotaOf_(row[4]);
+    if (quota === 0) return { ok: false, locked: true, used: used, quota: 0 };
     var start = row[5] ? new Date(row[5]).getTime() : 0;
     var inSession = start && now - start < CFG.GPT_SESSION_S * 1000 && used > 0;
     if (inSession) return { ok: true, used: used, quota: quota, newSession: false, sessionLeft: Math.ceil((start + CFG.GPT_SESSION_S * 1000 - now) / 1000) };
@@ -342,7 +362,7 @@ function gptUse_(email, pin, name, now) {
 
 function gptUsageAll_() {
   return gptSheet_().getDataRange().getValues().slice(1).filter(function (r) { return r[0]; }).map(function (r) {
-    return { email: String(r[0]).trim().toLowerCase(), pin: String(r[1]).trim().toLowerCase(), used: Number(r[3]) || 0, quota: Number(r[4]) || CFG.GPT_QUOTA, last: r[5] ? new Date(r[5]).toISOString() : '' };
+    return { email: String(r[0]).trim().toLowerCase(), pin: String(r[1]).trim().toLowerCase(), name: String(r[2] || ''), used: Number(r[3]) || 0, quota: gptQuotaOf_(r[4]), custom: r[4] !== '' && r[4] !== null, last: r[5] ? new Date(r[5]).toISOString() : '', resetAt: r[6] ? new Date(r[6]).toISOString() : '' };
   });
 }
 
@@ -355,10 +375,43 @@ function gptReset_(emailRaw, pinRaw) {
     for (var i = 1; i < rows.length; i++) if (String(rows[i][0]).trim().toLowerCase() === email && String(rows[i][1]).trim().toLowerCase() === pin) {
       sh.getRange(i + 1, 4).setValue(0); sh.getRange(i + 1, 6).setValue(''); sh.getRange(i + 1, 7).setValue(new Date());
       log_(email, 'gpt reset lượt · ' + pin, 0);
-      return { ok: true, used: 0, quota: Number(rows[i][4]) || CFG.GPT_QUOTA };
+      return { ok: true, used: 0, quota: gptQuotaOf_(rows[i][4]) };
     }
     return { ok: true, used: 0, quota: CFG.GPT_QUOTA }; // chưa lấy lần nào
   } finally { lock.releaseLock(); }
+}
+
+/** Admin đặt giới hạn riêng cho 1 khách: quota '' = về mặc định, 0 = khoá, n = n lần. */
+function gptQuotaSet_(emailRaw, pinRaw, quotaRaw, nameRaw) {
+  var email = String(emailRaw || '').trim().toLowerCase(), pin = String(pinRaw || '').trim().toLowerCase();
+  if (!email || !pin) return { ok: false, message: 'Thiếu email / mã khách' };
+  var q = quotaRaw === '' || quotaRaw === null || quotaRaw === undefined ? '' : Math.max(0, Math.min(99, Math.floor(Number(quotaRaw))));
+  if (q !== '' && isNaN(q)) return { ok: false, message: 'Giới hạn không hợp lệ' };
+  var lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try {
+    var sh = gptSheet_(), rows = sh.getDataRange().getValues(), used = 0, found = false;
+    for (var i = 1; i < rows.length; i++) if (String(rows[i][0]).trim().toLowerCase() === email && String(rows[i][1]).trim().toLowerCase() === pin) {
+      sh.getRange(i + 1, 5).setValue(q); used = Number(rows[i][3]) || 0; found = true; break;
+    }
+    if (!found) sh.appendRow([email, pin, String(nameRaw || ''), 0, q, '', '']);
+    log_(email, q === 0 ? 'gpt khoá khách · ' + pin : 'gpt đổi giới hạn · ' + pin + ' → ' + (q === '' ? 'mặc định' : q), 0, '', pin);
+    return { ok: true, used: used, quota: gptQuotaOf_(q), custom: q !== '' };
+  } finally { lock.releaseLock(); }
+}
+
+/** Các dòng nhật ký ChatGPT 2FA gần nhất (mới nhất trước). */
+function gptLog_(limit) {
+  var sh = sheet_().getSheetByName(CFG.SHEET_LOG), last = sh.getLastRow();
+  if (last < 2) return [];
+  var n = Math.min(last - 1, 3000), rows = sh.getRange(last - n + 1, 1, n, Math.max(6, Math.min(sh.getLastColumn(), 6))).getValues(), out = [];
+  for (var i = rows.length - 1; i >= 0 && out.length < limit; i--) {
+    var r = rows[i], what = String(r[2] || '');
+    if (what.indexOf('gpt') !== 0) continue;
+    var pin = String(r[5] || '').trim().toLowerCase();
+    if (!pin) { var m = what.match(/gpt[^·]*·\s*(\S+)$/); if (m && /reset|giới hạn|khoá khách/.test(what)) pin = m[1].toLowerCase(); }
+    out.push({ at: r[0] ? new Date(r[0]).toISOString() : '', email: String(r[1] || '').trim().toLowerCase(), what: what, ok: Number(r[3]) > 0, device: String(r[4] || ''), pin: pin });
+  }
+  return out;
 }
 
 /** Đọc danh sách khách ChatGPT từ backend admin. Trả [{email, code, name, active}] hoặc null nếu lỗi. Cache 60s. */

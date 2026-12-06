@@ -232,9 +232,6 @@
                             </p>
                         </div>
                         <div class="flex items-center gap-2">
-                            <button @click="manageGptKeys()" class="h-9 px-3 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 rounded-lg text-xs font-bold flex items-center gap-1.5" title="Thêm / đổi / xoá khoá 2FA (godnc.com/vgpt)">
-                                <i data-lucide="key-round" class="w-4 h-4"></i><span>Khoá 2FA</span>
-                            </button>
                             <button @click="openChatgptModal()" class="h-9 px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5">
                                 <i data-lucide="plus" class="w-4 h-4"></i><span>Thêm / Gia hạn</span>
                             </button>
@@ -242,12 +239,160 @@
                     </div>
 
                     <!-- ===== Chuyển tab ===== -->
-                    <div class="flex items-center gap-1 border-b border-gray-200">
+                    <div class="flex items-center gap-1 border-b border-gray-200 overflow-x-auto whitespace-nowrap">
                         <button @click="mainTab = 'khach'" class="px-3 py-2 text-xs font-bold border-b-2 -mb-px" :class="mainTab === 'khach' ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'">Khách & máy</button>
                         <button @click="mainTab = 'acc'" class="px-3 py-2 text-xs font-bold border-b-2 -mb-px flex items-center gap-1.5" :class="mainTab === 'acc' ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'">
                             <span>Acc gốc & lãi lỗ</span>
                             <span x-show="moneyModel.dueSoon > 0 || moneyModel.unset > 0" class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                         </button>
+                        <button @click="mainTab = 'tfa'; tfaLoaded || loadTfa()" class="px-3 py-2 text-xs font-bold border-b-2 -mb-px flex items-center gap-1.5" :class="mainTab === 'tfa' ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'">
+                            <span>Kiểm soát 2FA</span>
+                        </button>
+                    </div>
+
+                    <!-- ===== TAB KIỂM SOÁT 2FA ===== -->
+                    <div x-show="mainTab === 'tfa'" x-cloak class="space-y-4">
+                        <template x-if="tfaError">
+                            <div class="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold rounded-lg px-3 py-2" x-text="tfaError"></div>
+                        </template>
+
+                        <!-- Tổng -->
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+                            <button @click="tfaFilter = 'used'" class="text-left bg-white rounded-xl border border-gray-200 p-3 sm:p-4 hover:border-gray-300">
+                                <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Lấy mã 7 ngày</p>
+                                <p class="text-xl sm:text-2xl font-extrabold tabular-nums mt-1 text-gray-900" x-text="tfaModel.gets7"></p>
+                                <p class="text-[11px] text-gray-500 mt-1"><span class="font-bold text-gray-800" x-text="tfaModel.usedCount"></span> khách đã từng lấy</p>
+                            </button>
+                            <button @click="tfaFilter = 'out'" class="text-left bg-white rounded-xl border border-gray-200 p-3 sm:p-4 hover:border-gray-300">
+                                <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Hết lượt</p>
+                                <p class="text-xl sm:text-2xl font-extrabold tabular-nums mt-1" :class="tfaModel.outCount ? 'text-amber-700' : 'text-gray-900'" x-text="tfaModel.outCount"></p>
+                                <p class="text-[11px] text-gray-500 mt-1">khách còn hạn, đã dùng hết lượt</p>
+                            </button>
+                            <button @click="tfaFilter = 'warn'" class="text-left bg-white rounded-xl border p-3 sm:p-4 hover:border-gray-300" :class="tfaModel.warnCount ? 'border-rose-200' : 'border-gray-200'">
+                                <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Cần để ý</p>
+                                <p class="text-xl sm:text-2xl font-extrabold tabular-nums mt-1" :class="tfaModel.warnCount ? 'text-rose-600' : 'text-gray-900'" x-text="tfaModel.warnCount"></p>
+                                <p class="text-[11px] text-gray-500 mt-1">≥2 máy khác nhau, cố lấy khi hết lượt, sai mã</p>
+                            </button>
+                            <div class="bg-white rounded-xl border p-3 sm:p-4" :class="tfaModel.keyMissing ? 'border-amber-300' : 'border-gray-200'">
+                                <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Khoá 2FA</p>
+                                <p class="text-xl sm:text-2xl font-extrabold tabular-nums mt-1 text-gray-900" x-text="tfaModel.keys.filter(k => k.has).length + '/' + tfaModel.keys.length"></p>
+                                <p class="text-[11px] mt-1" :class="tfaModel.keyMissing ? 'text-amber-700 font-bold' : 'text-gray-500'" x-text="tfaModel.keyMissing ? tfaModel.keyMissing + ' acc có khách mà chưa có khoá' : 'acc đã cài khoá'"></p>
+                            </div>
+                        </div>
+
+                        <!-- Khoá theo acc -->
+                        <div class="bg-white rounded-xl border border-gray-200">
+                            <div class="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between">
+                                <p class="text-xs font-extrabold text-gray-900">Khoá 2FA theo acc</p>
+                                <div class="flex items-center gap-1.5">
+                                    <button @click="loadTfa()" class="h-8 w-8 text-gray-500 hover:bg-gray-100 rounded-lg flex items-center justify-center" title="Tải lại"><i data-lucide="refresh-cw" class="w-3.5 h-3.5" :class="tfaLoading && 'animate-spin'"></i></button>
+                                    <button @click="openKeyForm(null)" class="h-8 px-2.5 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold flex items-center gap-1"><i data-lucide="plus" class="w-3.5 h-3.5"></i>Thêm khoá</button>
+                                </div>
+                            </div>
+                            <template x-for="k in tfaModel.keys" :key="k.email">
+                                <div class="px-4 py-2.5 flex items-center gap-3 border-b border-gray-50 last:border-0 text-xs">
+                                    <span class="w-2 h-2 rounded-full shrink-0" :class="k.has ? 'bg-emerald-500' : 'bg-amber-500'"></span>
+                                    <div class="min-w-0 flex-1">
+                                        <p class="font-mono font-bold text-gray-900 truncate" x-text="k.email"></p>
+                                        <p class="text-[11px] text-gray-500"><span x-text="k.customers + ' khách còn hạn'"></span>
+                                            <span x-show="k.has"> · mã lúc tải: <span class="font-mono font-bold text-gray-800" x-text="k.code"></span></span>
+                                            <span x-show="!k.has" class="text-amber-700 font-bold"> · chưa có khoá, khách không tự lấy mã được</span></p>
+                                    </div>
+                                    <button @click="openKeyForm(k)" class="h-8 px-2.5 text-xs font-bold rounded-lg" :class="k.has ? 'text-gray-600 hover:bg-gray-100' : 'bg-amber-500 hover:bg-amber-600 text-white'" x-text="k.has ? 'Đổi khoá' : 'Cài khoá'"></button>
+                                    <button x-show="k.has" @click="deleteKey(k)" class="h-8 w-8 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center" title="Xoá khoá"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                                </div>
+                            </template>
+                        </div>
+
+                        <!-- Lọc -->
+                        <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                            <div class="flex gap-1 overflow-x-auto">
+                                <template x-for="f in [['all','Tất cả'],['used','Đã lấy'],['out','Hết lượt'],['warn','Cần để ý'],['locked','Đang khoá']]" :key="f[0]">
+                                    <button @click="tfaFilter = f[0]" class="h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap border" :class="tfaFilter === f[0] ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'" x-text="f[1]"></button>
+                                </template>
+                            </div>
+                            <div class="relative sm:ml-auto sm:w-64">
+                                <i data-lucide="search" class="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+                                <input x-model="tfaSearch" type="text" placeholder="Tìm tên, mã khách, email…" class="w-full h-8 pl-8 pr-2 border border-gray-200 rounded-lg text-xs focus:outline-none focus:border-indigo-500">
+                            </div>
+                        </div>
+
+                        <!-- Từng khách -->
+                        <div class="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100">
+                            <template x-for="r in tfaModel.shown" :key="r.key">
+                                <div>
+                                    <div class="px-4 py-2.5 flex flex-col md:flex-row md:items-center gap-2 md:gap-4 text-xs">
+                                        <button @click="tfaOpen = tfaOpen === r.key ? '' : r.key" class="min-w-0 flex-1 text-left flex items-center gap-2">
+                                            <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-gray-400 shrink-0 transition-transform" :class="tfaOpen === r.key && 'rotate-90'"></i>
+                                            <div class="min-w-0">
+                                                <p class="font-bold text-gray-900 truncate">
+                                                    <span x-text="r.name || '(không tên)'"></span>
+                                                    <span class="font-mono text-[10px] text-indigo-600" x-text="r.code"></span>
+                                                    <span x-show="r.locked" class="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700">Đang khoá</span>
+                                                    <span x-show="!r.live" class="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-500" x-text="r.gone ? 'Không còn trong DS' : 'Hết hạn'"></span>
+                                                </p>
+                                                <p class="text-[11px] text-gray-500 truncate">
+                                                    <span x-text="r.last ? 'Lấy gần nhất ' + _ago(r.last) : 'Chưa lấy lần nào'"></span>
+                                                    <span x-show="r.devCount" :class="r.devCount >= 2 ? 'text-rose-600 font-bold' : ''" x-text="' · ' + r.devCount + ' máy khác nhau'"></span>
+                                                    <span x-show="r.tries" class="text-amber-700 font-bold" x-text="' · cố lấy ' + r.tries + ' lần khi hết lượt/khoá'"></span>
+                                                    <span x-show="r.bad" class="text-rose-600" x-text="' · sai mã ' + r.bad + ' lần'"></span>
+                                                </p>
+                                            </div>
+                                        </button>
+                                        <div class="flex items-center gap-2 pl-5 md:pl-0 shrink-0">
+                                            <div class="w-24">
+                                                <div class="flex justify-between text-[11px] font-bold tabular-nums">
+                                                    <span :class="r.out ? 'text-amber-700' : 'text-gray-800'" x-text="r.locked ? 'khoá' : r.used + '/' + r.quota"></span>
+                                                    <span x-show="r.custom && !r.locked" class="text-gray-400 font-semibold">riêng</span>
+                                                </div>
+                                                <div class="h-1.5 bg-gray-100 rounded-full mt-1 overflow-hidden">
+                                                    <div class="h-full rounded-full" :class="r.locked ? 'bg-rose-400' : r.out ? 'bg-amber-500' : 'bg-gray-800'" :style="'width:' + (r.locked ? 100 : Math.min(100, r.quota ? r.used / r.quota * 100 : 0)) + '%'"></div>
+                                                </div>
+                                            </div>
+                                            <button x-show="r.used > 0" @click="tfaReset(r)" class="h-8 px-2 text-[11px] font-bold text-gray-600 hover:bg-gray-100 rounded-lg flex items-center gap-1" title="Reset lượt về 0"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>Reset</button>
+                                            <button @click="openQuota(r)" class="h-8 px-2 text-[11px] font-bold text-gray-600 hover:bg-gray-100 rounded-lg whitespace-nowrap" title="Đổi giới hạn lượt">Giới hạn</button>
+                                            <button @click="toggleLock(r)" class="h-8 w-8 rounded-lg flex items-center justify-center" :class="r.locked ? 'text-rose-600 bg-rose-50 hover:bg-rose-100' : 'text-gray-400 hover:bg-gray-100'" :title="r.locked ? 'Mở khoá' : 'Khoá lấy mã'"><i :data-lucide="r.locked ? 'lock' : 'lock-open'" class="w-3.5 h-3.5"></i></button>
+                                            <button x-show="r.group" @click="copyVerifyGuide(r.group)" class="h-8 w-8 text-gray-400 hover:bg-gray-100 rounded-lg flex items-center justify-center" title="Copy hướng dẫn lấy mã gửi khách"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
+                                        </div>
+                                    </div>
+                                    <!-- Lịch sử khách -->
+                                    <div x-show="tfaOpen === r.key" class="bg-gray-50/70 px-4 pb-3 pt-1 md:pl-10">
+                                        <p x-show="r.devList.length" class="text-[11px] text-gray-500 mb-1.5">Máy đã lấy mã: <span class="font-semibold text-gray-700" x-text="r.devList.join(' · ')"></span></p>
+                                        <template x-for="e in r.events.slice(0, 15)" :key="e.at + e.what">
+                                            <div class="flex items-center gap-2 py-1 text-[11px]">
+                                                <span class="tabular-nums text-gray-400 w-20 shrink-0" x-text="_clock(e.at)"></span>
+                                                <span class="font-bold px-1.5 py-0.5 rounded" :class="tfaTone(e.tone)" x-text="e.label"></span>
+                                                <span class="text-gray-500 truncate" x-text="e.device"></span>
+                                            </div>
+                                        </template>
+                                        <p x-show="!r.events.length" class="text-[11px] text-gray-400 py-1">Chưa có lịch sử.</p>
+                                    </div>
+                                </div>
+                            </template>
+                            <template x-if="tfaModel.shown.length === 0">
+                                <div class="p-8 text-center text-xs text-gray-400" x-text="tfaLoading ? 'Đang tải…' : 'Không có khách nào khớp bộ lọc'"></div>
+                            </template>
+                        </div>
+
+                        <!-- Nhật ký -->
+                        <div class="bg-white rounded-xl border border-gray-200">
+                            <div class="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between">
+                                <p class="text-xs font-extrabold text-gray-900">Nhật ký gần đây</p>
+                                <p class="text-[11px] text-gray-400" x-text="tfaModel.logShown.length + ' dòng'"></p>
+                            </div>
+                            <div class="divide-y divide-gray-50 max-h-[420px] overflow-y-auto">
+                                <template x-for="(e, i) in tfaModel.logShown" :key="i + e.at">
+                                    <div class="px-4 py-2 flex items-center gap-2 text-[11px]">
+                                        <span class="tabular-nums text-gray-400 w-20 shrink-0" x-text="_clock(e.at)"></span>
+                                        <span class="font-bold text-gray-800 truncate max-w-[30%]" x-text="(e.cust && e.cust.name) || e.pin || e.email"></span>
+                                        <span class="font-bold px-1.5 py-0.5 rounded shrink-0" :class="tfaTone(e.tone)" x-text="e.label"></span>
+                                        <span class="text-gray-400 truncate ml-auto hidden sm:inline" x-text="e.device"></span>
+                                    </div>
+                                </template>
+                                <p x-show="!tfaModel.logShown.length" class="p-6 text-center text-[11px] text-gray-400">Chưa có nhật ký.</p>
+                            </div>
+                        </div>
+                        <p class="text-[11px] text-gray-400 pb-4">1 lượt = 3 phút: trong 3 phút trang tự đổi mã mới không tính thêm lượt. Mặc định mỗi khách <span x-text="gptQuota"></span> lượt. Số máy chỉ đếm từ hôm nay trở đi.</p>
                     </div>
 
                     <!-- ===== TAB ACC GỐC & LÃI LỖ ===== -->
@@ -1204,6 +1349,60 @@
         </div>
     </template>
 
+    <!-- ===== Modal: khoá 2FA ===== -->
+    <template x-if="keyForm">
+        <div class="fixed inset-0 z-[110] flex items-end sm:items-center justify-center sm:p-4">
+            <div @click="keyForm = null" class="absolute inset-0 bg-gray-900/50"></div>
+            <div class="relative bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl">
+                <div class="px-5 py-4 border-b border-gray-100">
+                    <h3 class="text-sm font-extrabold text-gray-900" x-text="keyForm.has ? 'Đổi khoá 2FA' : 'Cài khoá 2FA'"></h3>
+                    <p class="text-[11px] text-gray-500 mt-0.5">Khoá lưu trong Apps Script, không bao giờ hiện lại trên trang.</p>
+                </div>
+                <div class="p-5 space-y-3 text-xs">
+                    <label class="block"><span class="font-bold text-gray-600">Email acc ChatGPT</span>
+                        <input x-model="keyForm.email" :readonly="keyForm.fixed" type="email" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-mono font-semibold focus:outline-none focus:border-indigo-500" :class="keyForm.fixed && 'bg-gray-50'"></label>
+                    <label class="block"><span class="font-bold text-gray-600">Khoá 2FA (chuỗi dạng JBSW Y3DP …)</span>
+                        <input x-model="keyForm.secret" type="password" autocomplete="off" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-mono focus:outline-none focus:border-indigo-500"></label>
+                    <template x-if="keyForm.result">
+                        <div class="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-emerald-800">
+                            Đã lưu. Mã hiện tại: <span class="font-mono font-extrabold text-base" x-text="keyForm.result"></span><br>
+                            <span class="text-[11px]">So với app Authenticator: phải trùng (hoặc lệch 1 nhịp 30 giây).</span>
+                        </div>
+                    </template>
+                </div>
+                <div class="px-5 py-3 border-t border-gray-100 flex justify-end gap-2">
+                    <button @click="keyForm = null" class="h-9 px-3 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold text-gray-700" x-text="keyForm.result ? 'Đóng' : 'Huỷ'"></button>
+                    <button x-show="!keyForm.result" @click="saveKeyForm()" class="h-9 px-4 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold">Lưu khoá</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- ===== Modal: giới hạn lượt ===== -->
+    <template x-if="quotaForm && quotaForm.def !== undefined">
+        <div class="fixed inset-0 z-[110] flex items-end sm:items-center justify-center sm:p-4">
+            <div @click="quotaForm = null" class="absolute inset-0 bg-gray-900/50"></div>
+            <div class="relative bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl shadow-2xl">
+                <div class="px-5 py-4 border-b border-gray-100">
+                    <h3 class="text-sm font-extrabold text-gray-900">Giới hạn lượt lấy mã</h3>
+                    <p class="text-[11px] text-gray-500 mt-0.5" x-text="(quotaForm.r.name || '') + ' · ' + quotaForm.r.code + ' · đã dùng ' + quotaForm.r.used"></p>
+                </div>
+                <div class="p-5 text-xs space-y-3">
+                    <div class="flex items-center gap-2">
+                        <button @click="quotaForm.value = Math.max(1, (Number(quotaForm.value) || quotaForm.def) - 1)" class="h-10 w-10 rounded-lg border border-gray-200 text-lg font-bold hover:bg-gray-50">−</button>
+                        <input x-model="quotaForm.value" type="number" min="1" max="99" :placeholder="'Mặc định ' + quotaForm.def" class="h-10 flex-1 text-center border border-gray-200 rounded-lg font-mono font-extrabold text-base focus:outline-none focus:border-indigo-500">
+                        <button @click="quotaForm.value = Math.min(99, (Number(quotaForm.value) || quotaForm.def) + 1)" class="h-10 w-10 rounded-lg border border-gray-200 text-lg font-bold hover:bg-gray-50">+</button>
+                    </div>
+                    <p class="text-gray-500">Để trống = theo mặc định (<span x-text="quotaForm.def"></span> lượt). Muốn chặn hẳn thì dùng nút khoá.</p>
+                </div>
+                <div class="px-5 py-3 border-t border-gray-100 flex justify-end gap-2">
+                    <button @click="quotaForm = null" class="h-9 px-3 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold text-gray-700">Huỷ</button>
+                    <button @click="saveQuota(quotaForm.value === '' ? '' : Math.max(1, Number(quotaForm.value)))" class="h-9 px-4 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold">Lưu</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
     <!-- ===== Thanh hoàn tác ===== -->
     <div x-show="undoBar" x-cloak class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[210] bg-gray-900 text-white text-xs font-bold pl-4 pr-1.5 py-1.5 rounded-xl shadow-2xl flex items-center gap-3 max-w-[92vw]">
         <span class="truncate" x-text="undoBar && undoBar.msg"></span>
@@ -1595,8 +1794,190 @@
                 }
             };
         }
-        function withMixin(base, mixin) {
-            Object.defineProperties(base, Object.getOwnPropertyDescriptors(mixin));
+        // ===== Kiểm soát 2FA (godnc.com/vgpt): khoá theo acc, lượt lấy mã từng khách, nhật ký =====
+        function gpt2faMixin() {
+            const DAY = 86400000;
+            return {
+                tfaLoading: false,
+                tfaLoaded: false,
+                tfaError: '',
+                tfaKeys: [],
+                tfaLog: [],
+                tfaSearch: '',
+                tfaFilter: 'all',
+                tfaOpen: '',
+                keyForm: null,
+                quotaForm: null,
+
+                async loadTfa() {
+                    this.tfaLoading = true;
+                    try {
+                        const [k, l] = await Promise.all([this._verifyPost({ action: 'gpt_keys' }), this._verifyPost({ action: 'gpt_log', limit: 500 }), this.loadGptUsage()]);
+                        if (!k || !k.ok) throw new Error((k && k.message) || 'không tải được khoá');
+                        this.tfaKeys = k.keys || (k.emails || []).map(e => ({ email: e, code: '' }));
+                        this.tfaLog = (l && l.ok && l.log) || [];
+                        this.tfaError = (l && l.ok) ? '' : 'Backend 2FA chưa có nhật ký (cần cập nhật Apps Script).';
+                        this.tfaLoaded = true;
+                    } catch (e) {
+                        this.tfaError = 'Không tải được dữ liệu 2FA: ' + e.message;
+                    } finally {
+                        this.tfaLoading = false;
+                        this.refreshIcons();
+                    }
+                },
+
+                _tfaEvent(what) {
+                    let m = what.match(/^gpt 2fa lần (\d+)\/(\d+)/);
+                    if (m) return { label: 'Lấy mã lần ' + m[1] + '/' + m[2], tone: 'ok', kind: 'get' };
+                    if (/^gpt hết lượt/.test(what)) return { label: 'Hết lượt, vẫn cố lấy', tone: 'warn', kind: 'out' };
+                    if (/^gpt bị khoá/.test(what)) return { label: 'Đang khoá, vẫn cố lấy', tone: 'bad', kind: 'out' };
+                    if (/^gpt khoá: sai mã/.test(what)) return { label: 'Sai mã nhiều lần → khoá 30 phút', tone: 'bad', kind: 'bad' };
+                    if (/^gpt sai mã/.test(what)) return { label: 'Nhập sai mã khách', tone: 'bad', kind: 'bad' };
+                    if (/hết hạn/.test(what)) return { label: 'Hết hạn gói, vẫn lấy mã', tone: 'warn', kind: 'out' };
+                    if (/reset lượt/.test(what)) return { label: 'Shop reset lượt', tone: 'info', kind: 'admin' };
+                    if (/khoá khách/.test(what)) return { label: 'Shop khoá khách', tone: 'info', kind: 'admin' };
+                    if (/đổi giới hạn/.test(what)) return { label: 'Shop đổi giới hạn → ' + (what.split('→')[1] || '').trim(), tone: 'info', kind: 'admin' };
+                    if (/lưu khoá/.test(what)) return { label: 'Shop lưu khoá 2FA', tone: 'info', kind: 'admin' };
+                    if (/xoá khoá/.test(what)) return { label: 'Shop xoá khoá 2FA', tone: 'info', kind: 'admin' };
+                    if (/không có trong danh sách/.test(what)) return { label: 'Email không có trong danh sách', tone: 'warn', kind: 'bad' };
+                    if (/chưa cài khoá/.test(what)) return { label: 'Acc chưa cài khoá 2FA', tone: 'warn', kind: 'bad' };
+                    if (/lỗi/.test(what)) return { label: 'Lỗi hệ thống: ' + what.replace(/^gpt\s*/, ''), tone: 'bad', kind: 'sys' };
+                    return { label: what.replace(/^gpt[:\s]*/, ''), tone: 'info', kind: 'other' };
+                },
+                _ago(iso) {
+                    if (!iso) return '—';
+                    const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+                    if (s < 60) return 'vừa xong';
+                    if (s < 3600) return Math.floor(s / 60) + ' phút trước';
+                    if (s < DAY / 1000) return Math.floor(s / 3600) + ' giờ trước';
+                    if (s < 7 * DAY / 1000) return Math.floor(s / 86400) + ' ngày trước';
+                    const d = new Date(iso);
+                    return ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2);
+                },
+                _clock(iso) {
+                    if (!iso) return '';
+                    const d = new Date(iso);
+                    return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ' ' + ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2);
+                },
+
+                get tfaModel() {
+                    const lc = s => String(s || '').trim().toLowerCase();
+                    // khách từ danh sách (không lọc theo ô tìm của tab Khách)
+                    const cust = {};
+                    (this.chatgptList || []).forEach(it => {
+                        const email = lc(it.rootEmail || it.email), code = lc(this.getItemUserCode(it));
+                        if (!email || !code) return;
+                        const k = email + '|' + code;
+                        const c = cust[k] || (cust[k] = { key: k, email, pin: code, code: this.getItemUserCode(it), name: this.getItemUserName(it), devices: 0, live: false, group: { userCode: this.getItemUserCode(it), userName: this.getItemUserName(it), rootEmail: it.rootEmail || it.email, items: [] } });
+                        c.devices++;
+                        c.group.items.push(it);
+                        if (!it.expired) c.live = true;
+                    });
+                    Object.values(this.gptUsage || {}).forEach(u => {
+                        const k = u.email + '|' + u.pin;
+                        if (!cust[k]) cust[k] = { key: k, email: u.email, pin: u.pin, code: u.pin.toUpperCase(), name: u.name || '', devices: 0, live: false, gone: true, group: null };
+                    });
+                    // gom nhật ký theo khách
+                    const ev = {};
+                    const week = Date.now() - 7 * DAY;
+                    let gets7 = 0;
+                    const log = (this.tfaLog || []).map(l => {
+                        const e = this._tfaEvent(l.what);
+                        const k = l.email + '|' + (l.pin || '');
+                        if (e.kind === 'get' && l.at && new Date(l.at).getTime() >= week) gets7++;
+                        const row = { ...l, ...e, key: k, cust: cust[k] || null };
+                        (ev[k] || (ev[k] = [])).push(row);
+                        return row;
+                    });
+                    const rows = Object.values(cust).map(c => {
+                        const u = (this.gptUsage || {})[c.key] || {};
+                        const quota = u.quota !== undefined ? u.quota : this.gptQuota;
+                        const events = ev[c.key] || [];
+                        const devs = new Set(events.filter(e => e.kind === 'get' && e.device).map(e => (e.device.match(/#(\w+)/) || [, e.device])[1]));
+                        const tries = events.filter(e => e.kind === 'out').length;
+                        const bad = events.filter(e => e.kind === 'bad').length;
+                        const used = u.used || 0;
+                        const locked = quota === 0;
+                        const out = !locked && used >= quota;
+                        const warn = devs.size >= 2 || tries > 0 || bad >= 3;
+                        return { ...c, used, quota, custom: !!u.custom, last: u.last || (events.find(e => e.kind === 'get') || {}).at || '', locked, out, warn, devCount: devs.size, devList: [...new Set(events.filter(e => e.kind === 'get' && e.device).map(e => e.device))], tries, bad, events };
+                    });
+                    const q = lc(this.tfaSearch);
+                    const f = this.tfaFilter;
+                    const shown = rows.filter(r => {
+                        if (f === 'used' && !r.used) return false;
+                        if (f === 'out' && !r.out) return false;
+                        if (f === 'warn' && !r.warn) return false;
+                        if (f === 'locked' && !r.locked) return false;
+                        if (f === 'all' && !r.live && !r.used && !r.events.length) return false; // ẩn khách hết hạn chưa từng lấy
+                        if (q && ![r.name, r.code, r.email].some(x => lc(x).includes(q))) return false;
+                        return true;
+                    }).sort((a, b) => (b.warn - a.warn) || (new Date(b.last || 0) - new Date(a.last || 0)) || (b.used - a.used) || a.name.localeCompare(b.name));
+
+                    const accEmails = [...new Set([...rows.filter(r => !r.gone).map(r => r.email), ...this.tfaKeys.map(k => k.email)])].sort();
+                    const keys = accEmails.map(e => {
+                        const k = this.tfaKeys.find(x => x.email === e);
+                        return { email: e, has: !!k, code: k ? k.code : '', customers: rows.filter(r => r.email === e && r.live).length };
+                    });
+                    return {
+                        rows, shown, keys, log,
+                        logShown: log.filter(l => !q || [l.email, l.pin, l.device, l.cust && l.cust.name].some(x => lc(x).includes(q))).slice(0, 60),
+                        gets7,
+                        outCount: rows.filter(r => r.out && r.live).length,
+                        warnCount: rows.filter(r => r.warn).length,
+                        lockedCount: rows.filter(r => r.locked).length,
+                        usedCount: rows.filter(r => r.used).length,
+                        keyMissing: keys.filter(k => !k.has && k.customers).length
+                    };
+                },
+
+                async tfaReset(r) {
+                    if (!confirm(`Reset lượt lấy mã 2FA cho ${r.name || r.code}? (${r.used}/${r.quota} → 0/${r.quota})`)) return;
+                    const j = await this._verifyPost({ action: 'gpt_reset', email: r.email, pin: r.pin });
+                    if (!j || !j.ok) return alert('❌ ' + ((j && j.message) || 'Chưa reset được'));
+                    this.gptUsage = { ...this.gptUsage, [r.key]: { ...(this.gptUsage[r.key] || {}), email: r.email, pin: r.pin, used: 0, quota: j.quota } };
+                    this.showToast(`🔄 Đã reset lượt 2FA cho ${r.name || r.code}`);
+                    this.loadTfa();
+                },
+                openQuota(r) { this.quotaForm = { r, value: r.custom ? r.quota : '', def: this.gptQuota }; this.refreshIcons(); },
+                async saveQuota(value) {
+                    const r = this.quotaForm.r;
+                    const v = value === undefined ? this.quotaForm.value : value;
+                    const j = await this._verifyPost({ action: 'gpt_quota', email: r.email, pin: r.pin, quota: v === '' || v === null ? '' : Number(v), name: r.name });
+                    if (!j || !j.ok) return alert('❌ ' + ((j && j.message) || 'Chưa lưu được — backend 2FA cần cập nhật'));
+                    this.gptUsage = { ...this.gptUsage, [r.key]: { ...(this.gptUsage[r.key] || {}), email: r.email, pin: r.pin, used: j.used, quota: j.quota, custom: j.custom } };
+                    this.quotaForm = null;
+                    this.showToast(j.quota === 0 ? `🔒 Đã khoá lấy mã: ${r.name || r.code}` : `✅ ${r.name || r.code}: giới hạn ${j.quota} lần`);
+                    this.loadTfa();
+                },
+                async toggleLock(r) {
+                    this.quotaForm = { r, value: r.locked ? '' : 0 };
+                    if (!r.locked && !confirm(`Khoá lấy mã 2FA của ${r.name || r.code}? Khách sẽ không tự lấy mã được cho tới khi mở khoá.`)) { this.quotaForm = null; return; }
+                    await this.saveQuota(r.locked ? '' : 0);
+                },
+
+                openKeyForm(k) { this.keyForm = { email: k ? k.email : '', fixed: !!k, has: k ? k.has : false, secret: '', result: '' }; this.refreshIcons(); },
+                async saveKeyForm() {
+                    const f = this.keyForm;
+                    if (!/^\S+@\S+\.\S+$/.test(f.email.trim())) return alert('Email chưa đúng');
+                    if (!f.secret.trim()) return alert('Dán khoá 2FA (chuỗi chữ A–Z, số 2–7)');
+                    const r = await this._verifyPost({ action: 'gpt_key_set', email: f.email.trim(), secret: f.secret });
+                    if (!r || !r.ok) return alert('❌ ' + ((r && r.message) || 'Lỗi'));
+                    f.result = r.code; f.secret = ''; f.has = true;
+                    this.loadTfa();
+                },
+                async deleteKey(k) {
+                    if (!confirm(`Xoá khoá 2FA của ${k.email}? Khách của acc này sẽ không tự lấy mã được nữa.`)) return;
+                    const r = await this._verifyPost({ action: 'gpt_key_set', email: k.email, secret: '' });
+                    if (!r || !r.ok) return alert('❌ ' + ((r && r.message) || 'Lỗi'));
+                    this.showToast('🗑️ Đã xoá khoá của ' + k.email);
+                    this.loadTfa();
+                },
+                tfaTone(t) { return { ok: 'bg-emerald-50 text-emerald-700', warn: 'bg-amber-50 text-amber-800', bad: 'bg-rose-50 text-rose-700', info: 'bg-gray-100 text-gray-600' }[t] || 'bg-gray-100 text-gray-600'; }
+            };
+        }
+        function withMixin(base, ...mixins) {
+            mixins.forEach(m => Object.defineProperties(base, Object.getOwnPropertyDescriptors(m)));
             return base;
         }
 
@@ -1691,7 +2072,7 @@
                     ['chatgptSearch', 'chatgptStatusFilter', 'chatgptSort', 'chatgptList', 'editingRowId', 'gptUsage', 'chatgptLoading']
                         .forEach(k => this.$watch(k, () => this.refreshIcons()));
                     this.buildChatgptList();
-                    ['mainTab', 'gptAccounts', 'gptLedger', 'accForm', 'renewForm', 'ledgerView', 'ledgerForm'].forEach(k => this.$watch(k, () => this.refreshIcons()));
+                    ['mainTab', 'gptAccounts', 'gptLedger', 'accForm', 'renewForm', 'ledgerView', 'ledgerForm', 'tfaLog', 'tfaFilter', 'tfaSearch', 'tfaOpen', 'keyForm', 'quotaForm', 'gptUsage'].forEach(k => this.$watch(k, () => this.refreshIcons()));
                     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.flushMoney(); });
                 },
 
@@ -2970,7 +3351,7 @@ ${rawClean}`;
 
                     return groupOrder.map(k => groups[k]);
                 }
-            }, gptMoneyMixin());
+            }, gptMoneyMixin(), gpt2faMixin());
         }
     </script>
 </body>

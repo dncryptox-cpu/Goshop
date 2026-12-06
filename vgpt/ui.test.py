@@ -27,7 +27,7 @@ with sync_playwright() as p:
         check(f'[{label}] sai mã khách → báo lỗi, không hiện mã', 'không đúng' in pg.inner_text('.err') and not pg.is_visible('#result'))
         pg.fill('#pin', 'KH-CAFARD-01'); pg.click('button[type=submit]'); pg.wait_for_selector('#result .code:visible')
         check(f'[{label}] hiện mã 6 số tách 3-3', pg.inner_text('.code').replace(' ', '') == '000222')
-        check(f'[{label}] gửi đúng action', calls[-1] == {'action': 'gpt_totp', 'email': 'dncethxyz@gmail.com', 'pin': 'KH-CAFARD-01'})
+        check(f'[{label}] gửi đúng action', {k: calls[-1].get(k) for k in ('action', 'email', 'pin')} == {'action': 'gpt_totp', 'email': 'dncethxyz@gmail.com', 'pin': 'KH-CAFARD-01'} and ' · ' in calls[-1].get('device', '') and len(calls[-1].get('did', '')) == 4)
         check(f'[{label}] chào tên khách', 'Cafard' in pg.inner_text('.who'))
         pg.wait_for_function("document.querySelector('.code').innerText.replace(' ','') !== '000222'", timeout=8000)
         check(f'[{label}] hết 30s tự lấy mã mới', pg.inner_text('.code').replace(' ', '') == '000333')

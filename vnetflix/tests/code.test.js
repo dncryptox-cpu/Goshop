@@ -10,7 +10,10 @@ function makeEnv({ accounts = [], mails = [], gpt = { success: true, data: [] },
     appendRow: r => data.push(r.slice()),
     getRange: (row, col, nr = 1, nc = 1) => (typeof row === 'string' ? { setFontWeight() {}, setNumberFormat() {} } : {
       setValues: v => v.forEach((vr, i) => vr.forEach((x, j) => { (data[row - 1 + i] ||= [])[col - 1 + j] = x; })),
-      setValue: x => { (data[row - 1] ||= [])[col - 1] = x; } }),
+      setValue: x => { (data[row - 1] ||= [])[col - 1] = x; },
+      getValues: () => data.slice(row - 1, row - 1 + nr).map(r => Array.from({ length: nc }, (_, j) => r[col - 1 + j] ?? '')) }),
+    getLastRow: () => data.length,
+    getLastColumn: () => Math.max(0, ...data.map(r => r.length)),
     setFrozenRows() {} });
   const sheets = { 'Tài khoản': memSheet(rows), 'Nhật ký': memSheet(logs) };
   const ctx = {
@@ -272,6 +275,27 @@ t('khoá 2FA nhiều tài khoản: admin thêm / đổi / xoá, không lộ kho�
   eq([a, b], [c.totp_(RFC, Date.now()).code, c.totp_('JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', Date.now()).code]);
   eq(c.gptTotp_(G2, 'KH-CAFARD-01').ok, false); // mã khách của tài khoản khác không dùng được
   r = post({ action: 'gpt_key_set', email: G2, secret: '' }); eq([r.ok, r.emails], [true, [G]]);
+});
+
+t('gpt kiểm soát: khoá / đổi giới hạn từng khách, nhật ký có thiết bị + mã khách', () => {
+  const c = makeEnv({ gpt: GPT, props: P });
+  const post = b => JSON.parse(c.doPost({ postData: { contents: JSON.stringify({ authToken: 'c74391ab-gpt-sec-2026', ...b }) } }).body);
+  c._logs.push(['Lúc', 'Email', 'Việc', 'Số kết quả']);
+  eq(post({ action: 'gpt_quota', email: G, pin: 'KH-CAFARD-01', quota: 0, authToken: 'x' }).ok, false);
+  let r = JSON.parse(c.doPost({ postData: { contents: JSON.stringify({ action: 'gpt_totp', email: G, pin: 'KH-CAFARD-01', device: 'iPhone · Safari', did: 'a3f9' }) } }).body);
+  eq([r.ok, r.used], [true, 1]);
+  r = post({ action: 'gpt_quota', email: G, pin: 'KH-CAFARD-01', quota: 0 }); eq([r.ok, r.quota, r.custom], [true, 0, true]);
+  const z = c.gptTotp_(G, 'KH-CAFARD-01'); eq(z.ok, false); if (z.code || !/khoá/.test(z.message)) throw new Error('khoá không chặn');
+  r = post({ action: 'gpt_quota', email: G, pin: 'kh-cafard-01', quota: '' }); eq([r.quota, r.custom], [3, false]);
+  eq(c.gptTotp_(G, 'KH-CAFARD-01').ok, true);
+  r = post({ action: 'gpt_quota', email: G, pin: 'KH-HOANTRAN-01', quota: 5, name: 'Hoan Tran' }); eq([r.quota, r.used], [5, 0]);
+  const u = post({ action: 'gpt_usage' }).usage.find(x => x.pin === 'kh-hoantran-01'); eq([u.quota, u.custom, u.name], [5, true, 'Hoan Tran']);
+  c.gptTotp_(G, 'sai-ma', 'Android · Chrome', 'zz11');
+  const log = post({ action: 'gpt_log' }).log;
+  const first = log.find(x => /2fa lần 1/.test(x.what));
+  eq([first.device, first.pin, first.ok], ['iPhone · Safari #a3f9', 'kh-cafard-01', true]);
+  eq(log[0].what.indexOf('gpt sai mã'), 0); eq(log[0].device, 'Android · Chrome #zz11');
+  if (log.some(x => x.what.indexOf('gpt') !== 0)) throw new Error('lẫn dòng không phải gpt');
 });
 
 console.log(`\n${pass}/${pass + fail} đạt`);
