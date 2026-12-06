@@ -731,10 +731,18 @@ const ctg = async (method: string, body: Record<string, unknown>) => {
 };
 /* lịch sử trò chuyện với khách (mỗi khách 1 bản ghi, giữ 60 dòng gần nhất) — xem bằng /lich_<chat> trên bot DNC */
 type CLog = { t: number; d: "in" | "out"; x: string }[];
-async function clog(chat: number | string, d: "in" | "out", x: string) {
-  const key = "cuslog_" + chat, l = await docGet<CLog>(key, []);
-  l.push({ t: Date.now(), d, x: x.replace(/<[^>]+>/g, "").slice(0, 400) }); if (l.length > 60) l.splice(0, l.length - 60);
-  await docPut(key, l);
+// ghi lần lượt theo từng khách: tin khách (in) và tin bot (out) ghi cùng lúc thì bản ghi sau đè mất bản trước → mất tin khách
+const clogQ: Record<string, Promise<void>> = {};
+function clog(chat: number | string, d: "in" | "out", x: string) {
+  const key = "cuslog_" + chat, t = Date.now(), row = { t, d, x: x.replace(/<[^>]+>/g, "").slice(0, 400) };
+  const run = async () => {
+    const l = await docGet<CLog>(key, []);
+    l.push(row); l.sort((a, b) => a.t - b.t); if (l.length > 60) l.splice(0, l.length - 60);
+    await docPut(key, l);
+  };
+  const p = (clogQ[key] || Promise.resolve()).then(run, run);
+  clogQ[key] = p.catch(() => {});
+  return p;
 }
 async function chatHistory(chat: string, n = 30) {
   const l = await docGet<CLog>("cuslog_" + chat, []), doc = await cusGet(), u = doc.users[chat];
