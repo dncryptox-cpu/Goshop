@@ -1041,8 +1041,8 @@
                             <input id="gptPriceInput" x-model.number="chatgptForm.price" type="number" required placeholder="150000" class="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-indigo-500 text-emerald-700 font-mono">
                         </div>
 
-                        <!-- Giá Vốn -->
-                        <div>
+                        <!-- Giá Vốn: ẩn — chi phí ChatGPT tính ở acc gốc (nút "Đã gia hạn"), luôn gửi 0 -->
+                        <div x-show="false">
                             <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">Giá Vốn (VND - Mặc định 0)</label>
                             <input x-model.number="chatgptForm.cost" type="number" placeholder="0" class="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-indigo-500 text-gray-600 font-mono">
                         </div>
@@ -1234,6 +1234,10 @@
                     <label class="block"><span class="font-bold text-gray-600">Số tiền đã trả (đ)</span>
                         <input x-model.number="renewForm.amount" type="number" min="0" step="1000" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-mono font-bold focus:outline-none focus:border-indigo-500"></label>
                     <p class="text-gray-500">Lần gia hạn sau: <span class="font-bold text-gray-900" x-text="renewNextLabel"></span></p>
+                    <label class="flex items-start gap-2 font-semibold text-gray-700 bg-gray-50 rounded-lg p-2.5">
+                        <input type="checkbox" x-model="renewForm.syncFin" class="w-4 h-4 mt-0.5">
+                        <span>Đồng bộ Sheet Tài Chính<span class="block text-[11px] font-normal text-gray-500">Ghi 1 dòng "ChatGPT gốc": giá bán 0, giá vốn = số tiền này → tổng lãi tự trừ.</span></span>
+                    </label>
                 </div>
                 <div class="px-5 py-3 border-t border-gray-100 flex justify-end gap-2">
                     <button @click="renewForm = null" class="h-9 px-3 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold text-gray-700">Huỷ</button>
@@ -1710,7 +1714,7 @@
                 openRenew(card) {
                     const a = card.acc;
                     const start = this._day(a.nextRenew) || mid(new Date());
-                    this.renewForm = { card, dateIso: this._iso(start), amount: Number(a.price) || 0, cycle: parseInt(a.cycle, 10) || 1 };
+                    this.renewForm = { card, dateIso: this._iso(start), amount: Number(a.price) || 0, cycle: parseInt(a.cycle, 10) || 1, syncFin: true };
                     this.refreshIcons();
                 },
                 get renewNextLabel() {
@@ -1727,7 +1731,13 @@
                     const prevAcc = { ...a };
                     this.saveMoney({ ledger: [entry], accounts: [{ ...a, nextRenew: this._dmy(to), price: String(Number(f.amount)), cycle: String(cycle) }] });
                     this.renewForm = null;
-                    this.showUndo('Đã ghi chi ' + this.money(f.amount) + ' · gia hạn tiếp ' + this._dmy(to), () => this.saveMoney({ ledger: [{ ...entry, status: 'Huỷ' }], accounts: [prevAcc] }));
+                    // Đẩy 1 dòng chi sang Sheet Tài Chính (DATA YTB): giá bán 0, giá vốn = tiền gia hạn → lợi nhuận âm, tổng lãi tự trừ
+                    if (f.syncFin) {
+                        const keep = this.manualOrderResultData;
+                        this.logFinancialOrder({ date: this._iso(from), ctv: 'Dnc', email: a.email, product: 'ChatGPT gốc', duration: cycle, price: 0, cost: Number(f.amount), hsd: this._dmy(to), note: 'Gia hạn acc gốc ' + cycle + ' tháng' })
+                            .then(() => { this.manualOrderResultData = keep; });
+                    }
+                    this.showUndo('Đã ghi chi ' + this.money(f.amount) + (f.syncFin ? ' · đã đẩy Sheet Tài Chính' : '') + ' · gia hạn tiếp ' + this._dmy(to), () => this.saveMoney({ ledger: [{ ...entry, status: 'Huỷ' }], accounts: [prevAcc] }));
                 },
 
                 // ---------- sổ tiền ----------
