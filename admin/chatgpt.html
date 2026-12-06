@@ -241,6 +241,139 @@
                         </div>
                     </div>
 
+                    <!-- ===== Chuyển tab ===== -->
+                    <div class="flex items-center gap-1 border-b border-gray-200">
+                        <button @click="mainTab = 'khach'" class="px-3 py-2 text-xs font-bold border-b-2 -mb-px" :class="mainTab === 'khach' ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'">Khách & máy</button>
+                        <button @click="mainTab = 'acc'" class="px-3 py-2 text-xs font-bold border-b-2 -mb-px flex items-center gap-1.5" :class="mainTab === 'acc' ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'">
+                            <span>Acc gốc & lãi lỗ</span>
+                            <span x-show="moneyModel.dueSoon > 0 || moneyModel.unset > 0" class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                        </button>
+                    </div>
+
+                    <!-- ===== TAB ACC GỐC & LÃI LỖ ===== -->
+                    <div x-show="mainTab === 'acc'" x-cloak class="space-y-4">
+                        <template x-if="moneyError">
+                            <div class="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold rounded-lg px-3 py-2" x-text="moneyError"></div>
+                        </template>
+
+                        <!-- Tổng -->
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3">
+                            <div class="col-span-2 sm:col-span-1 bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+                                <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Lãi tháng này</p>
+                                <p class="text-2xl font-extrabold tabular-nums mt-1" :class="moneyModel.thisMonth.net >= 0 ? 'text-emerald-700' : 'text-rose-600'" x-text="(moneyModel.thisMonth.est ? '~' : '') + money(moneyModel.thisMonth.net)"></p>
+                                <p class="text-[11px] text-gray-500 mt-1">Thu <span class="font-bold text-gray-800" x-text="money(moneyModel.thisMonth.thu)"></span> · Chi <span class="font-bold text-gray-800" x-text="money(moneyModel.thisMonth.chi)"></span></p>
+                            </div>
+                            <div class="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+                                <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Khách đã trả trước</p>
+                                <p class="text-xl sm:text-2xl font-extrabold tabular-nums mt-1 text-gray-900" x-text="money(moneyModel.prepaid)"></p>
+                                <p class="text-[11px] text-gray-500 mt-1">cho các tháng sau · còn phải gia hạn <span class="font-bold text-gray-800" x-text="moneyModel.renewals + ' lần = ' + money(moneyModel.renewCost)"></span></p>
+                            </div>
+                            <div class="bg-white rounded-xl border p-3 sm:p-4" :class="moneyModel.dueSoon ? 'border-amber-300' : 'border-gray-200'">
+                                <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Gia hạn sắp tới</p>
+                                <template x-if="moneyModel.nextDue">
+                                    <div>
+                                        <p class="text-xl sm:text-2xl font-extrabold tabular-nums mt-1 text-gray-900" x-text="_dmy(moneyModel.nextDue.next)"></p>
+                                        <p class="text-[11px] text-gray-500 mt-1 truncate"><span class="font-bold" :class="moneyModel.nextDue.dueDays <= 3 ? 'text-amber-700' : 'text-gray-800'" x-text="daysLabel(moneyModel.nextDue.dueDays)"></span> · <span x-text="money(moneyModel.nextDue.price)"></span><span class="font-mono hidden sm:inline" x-text="' · ' + moneyModel.nextDue.email"></span></p>
+                                    </div>
+                                </template>
+                                <template x-if="!moneyModel.nextDue">
+                                    <p class="text-sm font-bold text-gray-400 mt-2">Chưa có acc nào được thiết lập</p>
+                                </template>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between gap-2">
+                            <p class="text-xs text-gray-500"><span class="font-bold text-gray-800" x-text="moneyModel.cards.length"></span> acc gốc
+                                <template x-if="moneyPendingCount"><span class="text-amber-700 font-semibold" x-text="' · ' + moneyPendingCount + ' thay đổi chưa lên Sheet'"></span></template>
+                            </p>
+                            <div class="flex items-center gap-2">
+                                <button @click="openLedger('')" class="h-9 px-3 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 rounded-lg text-xs font-bold flex items-center gap-1.5"><i data-lucide="book-open" class="w-4 h-4"></i><span>Sổ tiền</span></button>
+                                <button @click="openAccForm(null)" class="h-9 px-3 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold flex items-center gap-1.5"><i data-lucide="plus" class="w-4 h-4"></i><span>Thêm acc</span></button>
+                            </div>
+                        </div>
+
+                        <!-- Thẻ từng acc -->
+                        <template x-for="c in moneyModel.cards" :key="c.email">
+                            <div class="bg-white rounded-xl border overflow-hidden" :class="!c.acc ? 'border-amber-300' : (c.dueDays !== null && c.dueDays <= 3 && c.active ? 'border-amber-300' : 'border-gray-200')">
+                                <div class="px-4 py-3 flex flex-col md:flex-row md:items-center gap-2 md:gap-4">
+                                    <div class="min-w-0 flex-1">
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <button @click="copyToClipboard(c.email, 'Email gốc')" class="text-sm font-extrabold text-gray-900 font-mono truncate max-w-full hover:underline" x-text="c.email"></button>
+                                            <template x-if="!c.acc"><span class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">Chưa thiết lập</span></template>
+                                            <template x-if="c.acc && !c.active"><span class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">Ngừng gia hạn</span></template>
+                                            <template x-if="c.active && c.devices === 0"><span class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700">Hết khách · cân nhắc ngừng</span></template>
+                                        </div>
+                                        <div class="text-[11px] text-gray-500 mt-1 flex items-center gap-x-2 gap-y-0.5 flex-wrap">
+                                            <span><span class="font-bold text-gray-800" x-text="c.customers"></span> khách · <span class="font-bold text-gray-800" x-text="c.devices + (c.maxDevices ? '/' + c.maxDevices : '')"></span> máy đang dùng</span>
+                                            <template x-if="c.maxExp"><span><span class="text-gray-300">·</span> phải giữ acc tới <span class="font-bold text-gray-800" x-text="_dmy(c.maxExp)"></span></span></template>
+                                        </div>
+                                    </div>
+                                    <template x-if="c.acc">
+                                        <div class="flex items-center justify-between md:justify-end gap-2 shrink-0 bg-gray-50 md:bg-transparent rounded-lg px-3 py-2 md:p-0">
+                                            <div class="md:text-right">
+                                                <p class="text-[11px] text-gray-500">Gia hạn tiếp</p>
+                                                <p class="text-xs font-extrabold tabular-nums" :class="c.active && c.dueDays !== null && c.dueDays <= 3 ? 'text-amber-700' : 'text-gray-900'">
+                                                    <span x-text="c.next ? _dmy(c.next) : '—'"></span>
+                                                    <span class="font-semibold text-gray-500" x-text="'· ' + money(c.price) + (c.cycle > 1 ? '/' + c.cycle + 'th' : '')"></span>
+                                                </p>
+                                            </div>
+                                            <button x-show="c.active" @click="openRenew(c)" class="h-8 px-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold whitespace-nowrap">Đã gia hạn</button>
+                                        </div>
+                                    </template>
+                                    <template x-if="!c.acc">
+                                        <button @click="openAccForm(c)" class="h-8 px-3 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold self-start md:self-auto">Thiết lập giá gia hạn</button>
+                                    </template>
+                                </div>
+
+                                <!-- Lãi lỗ theo tháng -->
+                                <div class="px-4 pb-3">
+                                    <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                                        <template x-for="m in c.cells" :key="m.key">
+                                            <div class="rounded-lg border px-2 py-1.5" :class="[cellTone(m), m.cur ? 'ring-1 ring-gray-900/70' : '', m.past ? 'opacity-70' : '']"
+                                                 :title="m.label + '/' + m.year + ': thu ' + vnd(m.thu) + ' · chi ' + vnd(m.chi) + (m.est ? ' (có phần ước tính)' : '')">
+                                                <div class="flex items-center justify-between text-[10px] font-bold text-gray-500">
+                                                    <span x-text="m.label + (m.cur ? ' · nay' : '')"></span>
+                                                    <span x-show="m.est" class="text-gray-400">~</span>
+                                                </div>
+                                                <p class="text-sm font-extrabold tabular-nums leading-tight" x-text="(m.net > 0 ? '+' : '') + money(m.net)"></p>
+                                                <p class="text-[10px] tabular-nums text-gray-500 truncate" x-text="money(m.thu) + ' − ' + money(m.chi)"></p>
+                                            </div>
+                                        </template>
+                                    </div>
+                                    <p class="text-[11px] text-gray-500 mt-2" x-show="c.acc && c.renewals > 0">
+                                        Khách đã trả trước <span class="font-bold text-gray-800" x-text="money(c.prepaid)"></span> cho các tháng sau ·
+                                        còn <span class="font-bold text-gray-800" x-text="c.renewals"></span> lần gia hạn (<span x-text="money(c.renewCost)"></span>)
+                                        <template x-if="c.prepaid < c.renewCost"><span class="font-bold text-rose-600" x-text="'· thiếu ' + money(c.renewCost - c.prepaid) + ' nếu không bán thêm'"></span></template>
+                                        <template x-if="c.prepaid >= c.renewCost"><span class="font-bold text-emerald-700" x-text="'· đủ, dư ' + money(c.prepaid - c.renewCost)"></span></template>
+                                    </p>
+                                    <p class="text-[11px] text-gray-400 mt-1" x-show="c.legacyRows > 0">
+                                        ~ = ước tính cho <span x-text="c.legacyRows"></span> máy cũ chưa có dòng thu, theo <span x-text="money(c.rate)"></span>/máy/tháng.
+                                        <button @click="openAccForm(c)" class="underline hover:text-gray-700">Đổi giá ước tính</button>
+                                    </p>
+                                </div>
+
+                                <div class="border-t border-gray-100 px-2 py-1.5 flex items-center gap-1">
+                                    <button @click="openLedger(c.email)" class="h-8 px-2.5 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-lg flex items-center gap-1.5"><i data-lucide="book-open" class="w-3.5 h-3.5"></i><span x-text="'Sổ tiền (' + c.entries + ')'"></span></button>
+                                    <button @click="viewAccCustomers(c)" class="h-8 px-2.5 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-lg flex items-center gap-1.5"><i data-lucide="users" class="w-3.5 h-3.5"></i><span>Xem khách</span></button>
+                                    <button x-show="c.acc" @click="openAccForm(c)" class="h-8 px-2.5 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-lg flex items-center gap-1.5 ml-auto"><i data-lucide="pencil" class="w-3.5 h-3.5"></i><span>Sửa acc</span></button>
+                                </div>
+                            </div>
+                        </template>
+
+                        <template x-if="moneyModel.cards.length === 0">
+                            <div class="bg-white rounded-xl border border-gray-100 p-10 text-center">
+                                <p class="text-sm font-bold text-gray-700">Chưa có acc gốc nào</p>
+                                <button @click="openAccForm(null)" class="mt-3 h-8 px-3 bg-gray-900 text-white rounded-lg text-xs font-bold">Thêm acc</button>
+                            </div>
+                        </template>
+
+                        <p class="text-[11px] text-gray-400 leading-relaxed pb-4">
+                            Tiền khách trả nhiều tháng được chia đều theo ngày vào từng tháng. Từ nay mỗi đơn mới / gia hạn khách tự ghi một dòng thu; bấm "Đã gia hạn" để ghi chi cho acc gốc.
+                        </p>
+                    </div>
+
+                    <!-- ===== TAB KHÁCH ===== -->
+                    <div x-show="mainTab === 'khach'" class="space-y-4">
                     <!-- ===== Lọc nhanh + tìm ===== -->
                     <div class="flex flex-col xl:flex-row xl:items-center gap-3">
                         <div class="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-0.5">
@@ -397,6 +530,7 @@
                         Đang hiện <strong class="text-gray-600" x-text="sortedGroups.length"></strong> khách ·
                         <strong class="text-gray-600" x-text="(filteredChatgptList || []).length"></strong> / <span x-text="(chatgptList || []).length"></span> máy
                     </p>
+                    </div>
 
                 </div>
             </main>
@@ -561,6 +695,7 @@
                                         <th class="p-2.5 w-28 text-indigo-700 font-extrabold">Ngày Mua</th>
                                         <th class="p-2.5 w-20 text-indigo-700 font-extrabold text-center">Số Tháng</th>
                                         <th class="p-2.5 w-28 text-emerald-700 font-extrabold text-center">HSD (Tự Tính)</th>
+                                        <th class="p-2.5 w-28 text-emerald-700 font-extrabold">Giá thu</th>
                                         <th class="p-2.5 text-purple-700 font-extrabold">Ghi Chú (Giữ Nguyên Văn Thô)</th>
                                         <th class="p-2.5 w-12 text-center">Xóa</th>
                                     </tr>
@@ -598,6 +733,11 @@
                                             <!-- CỘT HSD (TỰ TÍNH REACTIVE) -->
                                             <td class="p-2.5 text-center">
                                                 <span class="inline-block font-mono font-extrabold text-[11px] text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 whitespace-nowrap shadow-xs" x-text="calculateExpiry(rec.activationDate, rec.duration)"></span>
+                                            </td>
+
+                                            <!-- CỘT GIÁ THU -->
+                                            <td class="p-2.5">
+                                                <input x-model.number="rec.price" type="number" min="0" step="1000" class="w-full border border-gray-200 rounded p-1.5 text-xs font-mono font-bold text-emerald-700 focus:outline-none focus:border-indigo-500">
                                             </td>
 
                                             <!-- CỘT GHI CHÚ RAW -->
@@ -895,6 +1035,190 @@
     </div>
 
     <!-- Toast Notification -->
+    <!-- ===== Modal: thêm / sửa acc gốc ===== -->
+    <template x-if="accForm">
+        <div class="fixed inset-0 z-[110] flex items-end sm:items-center justify-center sm:p-4">
+            <div @click="accForm = null" class="absolute inset-0 bg-gray-900/50"></div>
+            <div class="relative bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto">
+                <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+                    <h3 class="text-sm font-extrabold text-gray-900" x-text="accForm.isNew ? 'Thêm acc gốc' : 'Sửa acc gốc'"></h3>
+                    <button @click="accForm = null" class="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg"><i data-lucide="x" class="w-4 h-4"></i></button>
+                </div>
+                <div class="p-5 space-y-3 text-xs">
+                    <label class="block"><span class="font-bold text-gray-600">Email gốc</span>
+                        <input x-model="accForm.email" type="email" placeholder="dncethxyz@gmail.com" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-mono font-semibold focus:outline-none focus:border-indigo-500"></label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="block"><span class="font-bold text-gray-600">Giá gia hạn (đ)</span>
+                            <input x-model.number="accForm.price" type="number" min="0" step="1000" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-mono font-bold focus:outline-none focus:border-indigo-500"></label>
+                        <label class="block"><span class="font-bold text-gray-600">Chu kỳ</span>
+                            <select x-model.number="accForm.cycle" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-2 font-bold bg-white focus:outline-none focus:border-indigo-500">
+                                <option value="1">1 tháng</option><option value="3">3 tháng</option><option value="6">6 tháng</option><option value="12">12 tháng</option>
+                            </select></label>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="block"><span class="font-bold text-gray-600">Ngày gia hạn tiếp</span>
+                            <input x-model="accForm.nextRenewIso" type="date" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-2 font-semibold focus:outline-none focus:border-indigo-500"></label>
+                        <label class="block"><span class="font-bold text-gray-600">Số máy tối đa</span>
+                            <input x-model="accForm.maxDevices" type="number" min="0" placeholder="Không giới hạn" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-semibold focus:outline-none focus:border-indigo-500"></label>
+                    </div>
+                    <label class="block"><span class="font-bold text-gray-600">Giá TB 1 máy/tháng (ước tính khách cũ)</span>
+                        <input x-model="accForm.avgPrice" type="number" min="0" step="1000" :placeholder="accForm.autoRate ? 'Tự tính: ' + accForm.autoRate.toLocaleString('vi-VN') : 'vd 100000'" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-mono font-semibold focus:outline-none focus:border-indigo-500">
+                        <span class="block text-[11px] text-gray-400 mt-1">Chỉ dùng cho máy bán trước khi có sổ tiền. Để trống = tự tính từ giá bán trên Sheet.</span></label>
+                    <label class="block"><span class="font-bold text-gray-600">Ghi chú</span>
+                        <input x-model="accForm.note" type="text" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 focus:outline-none focus:border-indigo-500"></label>
+                    <label class="flex items-center gap-2 font-semibold text-gray-700"><input type="checkbox" x-model="accForm.paused" class="w-4 h-4"> Ngừng gia hạn acc này</label>
+                </div>
+                <div class="px-5 py-3 border-t border-gray-100 flex items-center gap-2">
+                    <button x-show="!accForm.isNew" @click="deleteAcc()" class="h-9 px-3 text-rose-600 hover:bg-rose-50 rounded-lg text-xs font-bold flex items-center gap-1.5"><i data-lucide="trash-2" class="w-4 h-4"></i>Xoá</button>
+                    <button @click="accForm = null" class="h-9 px-3 ml-auto bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold text-gray-700">Huỷ</button>
+                    <button @click="saveAccForm()" class="h-9 px-4 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold">Lưu</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- ===== Modal: đã gia hạn acc gốc ===== -->
+    <template x-if="renewForm">
+        <div class="fixed inset-0 z-[110] flex items-end sm:items-center justify-center sm:p-4">
+            <div @click="renewForm = null" class="absolute inset-0 bg-gray-900/50"></div>
+            <div class="relative bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl shadow-2xl">
+                <div class="px-5 py-4 border-b border-gray-100">
+                    <h3 class="text-sm font-extrabold text-gray-900">Ghi gia hạn acc gốc</h3>
+                    <p class="text-[11px] text-gray-500 font-mono mt-0.5" x-text="renewForm.card.email"></p>
+                </div>
+                <div class="p-5 space-y-3 text-xs">
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="block"><span class="font-bold text-gray-600">Kỳ bắt đầu</span>
+                            <input x-model="renewForm.dateIso" type="date" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-2 font-semibold focus:outline-none focus:border-indigo-500"></label>
+                        <label class="block"><span class="font-bold text-gray-600">Chu kỳ</span>
+                            <select x-model.number="renewForm.cycle" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-2 font-bold bg-white focus:outline-none focus:border-indigo-500">
+                                <option value="1">1 tháng</option><option value="3">3 tháng</option><option value="6">6 tháng</option><option value="12">12 tháng</option>
+                            </select></label>
+                    </div>
+                    <label class="block"><span class="font-bold text-gray-600">Số tiền đã trả (đ)</span>
+                        <input x-model.number="renewForm.amount" type="number" min="0" step="1000" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-mono font-bold focus:outline-none focus:border-indigo-500"></label>
+                    <p class="text-gray-500">Lần gia hạn sau: <span class="font-bold text-gray-900" x-text="renewNextLabel"></span></p>
+                </div>
+                <div class="px-5 py-3 border-t border-gray-100 flex justify-end gap-2">
+                    <button @click="renewForm = null" class="h-9 px-3 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold text-gray-700">Huỷ</button>
+                    <button @click="saveRenew()" class="h-9 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold">Ghi chi</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- ===== Modal: sổ tiền ===== -->
+    <template x-if="ledgerView">
+        <div class="fixed inset-0 z-[105] flex items-end sm:items-center justify-center sm:p-4">
+            <div @click="ledgerView = null" class="absolute inset-0 bg-gray-900/50"></div>
+            <div class="relative bg-white w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92vh] flex flex-col">
+                <div class="px-5 py-4 border-b border-gray-100 flex items-start justify-between gap-3 shrink-0">
+                    <div class="min-w-0">
+                        <h3 class="text-sm font-extrabold text-gray-900">Sổ tiền</h3>
+                        <select x-model="ledgerView.email" class="mt-1 h-7 border border-gray-200 rounded-md px-1.5 text-[11px] font-mono font-semibold bg-white max-w-full">
+                            <option value="">Tất cả acc</option>
+                            <template x-for="e in moneyEmails" :key="e"><option :value="e" x-text="e" :selected="e === ledgerView.email"></option></template>
+                        </select>
+                    </div>
+                    <button @click="ledgerView = null" class="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg"><i data-lucide="x" class="w-4 h-4"></i></button>
+                </div>
+                <div class="px-5 py-2.5 border-b border-gray-100 flex items-center gap-3 text-[11px] shrink-0 flex-wrap">
+                    <span class="text-gray-500">Thu <span class="font-extrabold text-emerald-700" x-text="money(ledgerTotals.thu)"></span></span>
+                    <span class="text-gray-500">Chi <span class="font-extrabold text-rose-600" x-text="money(ledgerTotals.chi)"></span></span>
+                    <span class="text-gray-500">Còn <span class="font-extrabold text-gray-900" x-text="money(ledgerTotals.net)"></span></span>
+                    <div class="ml-auto flex gap-1.5">
+                        <button @click="openLedgerForm('thu')" class="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold">+ Thu</button>
+                        <button @click="openLedgerForm('chi')" class="h-8 px-2.5 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold">+ Chi</button>
+                    </div>
+                </div>
+                <div class="overflow-y-auto divide-y divide-gray-100">
+                    <template x-for="l in ledgerRows" :key="l.id">
+                        <div class="px-5 py-2.5 flex items-center gap-3 text-xs hover:bg-gray-50">
+                            <span class="w-9 shrink-0 text-[10px] font-extrabold uppercase text-center py-0.5 rounded" :class="l.kind === 'thu' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'" x-text="l.kind === 'thu' ? 'Thu' : 'Chi'"></span>
+                            <div class="min-w-0 flex-1">
+                                <p class="font-bold text-gray-900 truncate">
+                                    <span x-text="l.kind === 'thu' ? (l._name || l.userCode || 'Khách') : (l.note || 'Chi')"></span>
+                                    <span x-show="l.kind === 'thu' && l.userCode" class="font-mono text-[10px] text-indigo-600" x-text="l.userCode"></span>
+                                </p>
+                                <p class="text-[11px] text-gray-500 truncate">
+                                    <span class="tabular-nums" x-text="l.from + (l.to && l.to !== l.from ? ' → ' + l.to : '')"></span>
+                                    <span x-show="!ledgerView.email" class="font-mono" x-text="' · ' + l.email"></span>
+                                    <span x-show="l.kind === 'thu' && l.note" x-text="' · ' + l.note"></span>
+                                </p>
+                            </div>
+                            <span class="font-extrabold tabular-nums shrink-0" :class="l.kind === 'thu' ? 'text-emerald-700' : 'text-rose-600'" x-text="(l.kind === 'thu' ? '+' : '−') + money(l.amount)"></span>
+                            <div class="flex shrink-0">
+                                <button @click="openLedgerForm(l.kind, l)" class="h-7 w-7 text-gray-400 hover:text-indigo-700 hover:bg-indigo-50 rounded flex items-center justify-center" title="Sửa"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
+                                <button @click="deleteLedger(l)" class="h-7 w-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded flex items-center justify-center" title="Xoá"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                            </div>
+                        </div>
+                    </template>
+                    <template x-if="ledgerRows.length === 0">
+                        <div class="p-10 text-center text-xs text-gray-400">
+                            <p class="font-bold text-gray-600">Chưa có dòng tiền nào</p>
+                            <p class="mt-1">Đơn mới / gia hạn khách sẽ tự ghi vào đây. Gia hạn acc gốc: bấm "Đã gia hạn" ở thẻ acc.</p>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- ===== Modal: thêm / sửa dòng tiền ===== -->
+    <template x-if="ledgerForm">
+        <div class="fixed inset-0 z-[115] flex items-end sm:items-center justify-center sm:p-4">
+            <div @click="ledgerForm = null" class="absolute inset-0 bg-gray-900/50"></div>
+            <div class="relative bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto">
+                <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+                    <h3 class="text-sm font-extrabold text-gray-900" x-text="(ledgerForm.id ? 'Sửa ' : 'Ghi ') + (ledgerForm.kind === 'thu' ? 'thu khách' : 'chi')"></h3>
+                    <div class="flex bg-gray-100 rounded-lg p-0.5 text-[11px] font-bold">
+                        <button @click="ledgerForm.kind = 'thu'" class="px-2.5 py-1 rounded-md" :class="ledgerForm.kind === 'thu' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500'">Thu</button>
+                        <button @click="ledgerForm.kind = 'chi'" class="px-2.5 py-1 rounded-md" :class="ledgerForm.kind === 'chi' ? 'bg-white text-rose-700 shadow-sm' : 'text-gray-500'">Chi</button>
+                    </div>
+                </div>
+                <div class="p-5 space-y-3 text-xs">
+                    <label class="block"><span class="font-bold text-gray-600">Acc gốc</span>
+                        <select x-model="ledgerForm.email" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-2 font-mono font-semibold bg-white focus:outline-none focus:border-indigo-500">
+                            <template x-for="e in moneyEmails" :key="e"><option :value="e" x-text="e" :selected="e === ledgerForm.email"></option></template>
+                        </select></label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="block" x-show="ledgerForm.kind === 'thu'"><span class="font-bold text-gray-600">Mã KH</span>
+                            <input x-model="ledgerForm.userCode" list="gpt-codes" type="text" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-mono font-semibold focus:outline-none focus:border-indigo-500"></label>
+                        <label class="block" :class="ledgerForm.kind === 'chi' && 'col-span-2'"><span class="font-bold text-gray-600">Số tiền (đ)</span>
+                            <input x-model.number="ledgerForm.amount" type="number" min="0" step="1000" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 font-mono font-bold focus:outline-none focus:border-indigo-500"></label>
+                    </div>
+                    <datalist id="gpt-codes">
+                        <template x-for="g in groupedChatgptList" :key="g.id"><option :value="g.userCode" x-text="g.userName"></option></template>
+                    </datalist>
+                    <div>
+                        <span class="font-bold text-gray-600">Tiền này cho khoảng thời gian</span>
+                        <div class="grid grid-cols-2 gap-3 mt-1">
+                            <input x-model="ledgerForm.fromIso" @change="ledgerForm.months && ledgerSetMonths(ledgerForm.months)" type="date" class="h-9 border border-gray-200 rounded-lg px-2 font-semibold focus:outline-none focus:border-indigo-500">
+                            <input x-model="ledgerForm.toIso" @input="ledgerForm.months = ''" type="date" class="h-9 border border-gray-200 rounded-lg px-2 font-semibold focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <div class="flex gap-1.5 mt-1.5">
+                            <template x-for="n in [1, 3, 6, 12]" :key="n">
+                                <button @click="ledgerSetMonths(n)" class="h-7 px-2 rounded-md border text-[11px] font-bold" :class="ledgerForm.months === n ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'" x-text="n + ' th'"></button>
+                            </template>
+                        </div>
+                    </div>
+                    <label class="block"><span class="font-bold text-gray-600">Ghi chú</span>
+                        <input x-model="ledgerForm.note" type="text" :placeholder="ledgerForm.kind === 'chi' ? 'Gia hạn acc / hoàn tiền khách…' : ''" class="mt-1 w-full h-9 border border-gray-200 rounded-lg px-3 focus:outline-none focus:border-indigo-500"></label>
+                </div>
+                <div class="px-5 py-3 border-t border-gray-100 flex justify-end gap-2">
+                    <button @click="ledgerForm = null" class="h-9 px-3 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold text-gray-700">Huỷ</button>
+                    <button @click="saveLedgerForm()" class="h-9 px-4 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold">Lưu</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- ===== Thanh hoàn tác ===== -->
+    <div x-show="undoBar" x-cloak class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[210] bg-gray-900 text-white text-xs font-bold pl-4 pr-1.5 py-1.5 rounded-xl shadow-2xl flex items-center gap-3 max-w-[92vw]">
+        <span class="truncate" x-text="undoBar && undoBar.msg"></span>
+        <button @click="runUndo()" class="h-8 px-3 bg-white/10 hover:bg-white/20 rounded-lg shrink-0">Hoàn tác</button>
+    </div>
+
     <div x-show="toastMessage" x-cloak class="fixed bottom-5 right-5 z-[200] bg-gray-900 text-white text-xs font-bold px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2"
          x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-2" x-transition:enter-end="opacity-100 translate-y-0">
         <i data-lucide="info" class="w-4 h-4 text-indigo-400"></i>
@@ -919,8 +1243,374 @@
     </script>
 
     <script>
-        function chatgptApp() {
+        // ===== Acc gốc & lãi lỗ (sổ tiền) =====
+        // Acc gốc = bên chi (giá gia hạn, chu kỳ). Sổ tiền = mỗi lần thu khách / chi gia hạn.
+        // Tiền khách trả nhiều tháng được chia đều theo ngày vào từng tháng nó phủ.
+        // Khách cũ chưa có dòng thu trong sổ: ước tính theo "Giá TB 1 máy/tháng" của acc (đánh dấu ~).
+        function gptMoneyMixin() {
+            const DAY = 86400000;
+            const mid = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
             return {
+                mainTab: 'khach',
+                gptAccounts: [],
+                gptLedger: [],
+                moneyLoading: false,
+                moneyError: '',
+                moneyPending: (() => { try { return JSON.parse(localStorage.getItem('gpt_money_pending')) || { accounts: {}, ledger: {} }; } catch (e) { return { accounts: {}, ledger: {} }; } })(),
+                accForm: null,
+                renewForm: null,
+                ledgerView: null,
+                ledgerForm: null,
+                undoBar: null,
+
+                // ---------- tiện ích ----------
+                _uid(p) { return p + '-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase(); },
+                _day(s) { const d = this.parseDate(s); return d ? mid(d) : null; },
+                _dmy(d) { return d ? ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + d.getFullYear() : ''; },
+                _iso(d) { return d ? d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) : ''; },
+                _addM(d, n) {
+                    const t = new Date(d.getFullYear(), d.getMonth() + n, 1);
+                    const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+                    return new Date(t.getFullYear(), t.getMonth(), Math.min(d.getDate(), last));
+                },
+                _mKey(d) { return d.getFullYear() * 100 + d.getMonth() + 1; },
+                _lc(s) { return String(s || '').trim().toLowerCase(); },
+                _cancel(s) { return /^(huỷ|hủy|huy)$/i.test(String(s || '').trim()); },
+                money(n) {
+                    n = Math.round(Number(n) || 0);
+                    const a = Math.abs(n), sign = n < 0 ? '−' : '';
+                    if (a >= 1e6) return sign + (a / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: a >= 1e7 ? 1 : 2 }) + 'tr';
+                    if (a >= 1000) return sign + Math.round(a / 1000) + 'k';
+                    return sign + a + 'đ';
+                },
+                vnd(n) { return (Math.round(Number(n) || 0)).toLocaleString('vi-VN') + 'đ'; },
+                _custName(code) {
+                    const it = (this.chatgptList || []).find(i => this._lc(this.getItemUserCode(i)) === this._lc(code));
+                    return it ? this.getItemUserName(it) : '';
+                },
+
+                // ---------- tải / lưu ----------
+                async loadMoney() {
+                    try { const c = JSON.parse(localStorage.getItem('gpt_money_cache') || 'null'); if (c && !this.gptAccounts.length) { this.gptAccounts = c.accounts || []; this.gptLedger = c.ledger || []; } } catch (e) {}
+                    this.moneyLoading = true;
+                    try {
+                        const r = await fetch(`${this.CONFIG.CHATGPT_WEBAPP_URL}?action=gpt_money&token=${encodeURIComponent(this.CONFIG.CHATGPT_API_KEY)}&t=${Date.now()}`);
+                        const j = await r.json();
+                        if (!j || !j.success) throw new Error((j && j.error) || 'Sheet không trả dữ liệu');
+                        const merge = (server, pend) => {
+                            const map = {};
+                            (server || []).forEach(x => { map[x.id] = x; });
+                            Object.values(pend || {}).forEach(x => { map[x.id] = x; });
+                            return Object.values(map);
+                        };
+                        this.gptAccounts = merge(j.accounts, this.moneyPending.accounts);
+                        this.gptLedger = merge(j.ledger, this.moneyPending.ledger);
+                        this.moneyError = '';
+                        localStorage.setItem('gpt_money_cache', JSON.stringify({ accounts: this.gptAccounts, ledger: this.gptLedger }));
+                        this.flushMoney();
+                    } catch (e) {
+                        this.moneyError = 'Chưa tải được sổ tiền từ Sheet (' + e.message + '). Đang dùng bản lưu trên máy.';
+                    } finally {
+                        this.moneyLoading = false;
+                        this.refreshIcons();
+                    }
+                },
+                _upsert(arr, item) {
+                    const i = arr.findIndex(x => x.id === item.id);
+                    if (i >= 0) arr.splice(i, 1, item); else arr.push(item);
+                },
+                saveMoney({ accounts = [], ledger = [] }) {
+                    accounts.forEach(a => { this._upsert(this.gptAccounts, a); this.moneyPending.accounts[a.id] = a; });
+                    ledger.forEach(l => { this._upsert(this.gptLedger, l); this.moneyPending.ledger[l.id] = l; });
+                    localStorage.setItem('gpt_money_pending', JSON.stringify(this.moneyPending));
+                    localStorage.setItem('gpt_money_cache', JSON.stringify({ accounts: this.gptAccounts, ledger: this.gptLedger }));
+                    this.flushMoney();
+                },
+                get moneyPendingCount() { return Object.keys(this.moneyPending.accounts).length + Object.keys(this.moneyPending.ledger).length; },
+                async flushMoney() {
+                    if (this._flushing || !this.moneyPendingCount) return;
+                    this._flushing = true;
+                    const sent = JSON.parse(JSON.stringify(this.moneyPending));
+                    try {
+                        const r = await fetch(this.CONFIG.CHATGPT_WEBAPP_URL, {
+                            method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                            body: JSON.stringify({ action: 'gpt_money_save', accounts: Object.values(sent.accounts), ledger: Object.values(sent.ledger), authToken: this.CONFIG.CHATGPT_API_KEY })
+                        });
+                        const j = await r.json();
+                        if (!j || !j.success) throw new Error((j && j.error) || 'lỗi');
+                        ['accounts', 'ledger'].forEach(k => Object.keys(sent[k]).forEach(id => {
+                            if (JSON.stringify(this.moneyPending[k][id]) === JSON.stringify(sent[k][id])) delete this.moneyPending[k][id];
+                        }));
+                        this.moneyPending = { ...this.moneyPending };
+                        localStorage.setItem('gpt_money_pending', JSON.stringify(this.moneyPending));
+                    } catch (e) {
+                        // giữ lại trong hàng chờ, lần sau gửi lại
+                    } finally {
+                        this._flushing = false;
+                    }
+                },
+                // Ghi 1 dòng thu khách (gọi sau khi thêm đơn / gia hạn thành công)
+                logCustomerPayment({ email, userCode, deviceIds = [], amount, from, to, note = '' }) {
+                    amount = Number(amount) || 0;
+                    if (!amount) return;
+                    const f = this._day(from) || mid(new Date());
+                    const t = this._day(to) || f;
+                    this.saveMoney({ ledger: [{ id: this._uid('THU'), date: this._dmy(mid(new Date())), kind: 'thu', email: String(email || '').trim(), userCode: String(userCode || '').trim(), deviceIds: deviceIds.filter(Boolean).join(','), amount: String(amount), from: this._dmy(f), to: this._dmy(t), note, status: '' }] });
+                },
+
+                // ---------- tính toán ----------
+                get moneyModel() {
+                    const today = mid(new Date());
+                    const curStart = new Date(today.getFullYear(), today.getMonth(), 1);
+                    const nextStart = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+                    const months = [];
+                    for (let i = -1; i <= 4; i++) { const d = new Date(today.getFullYear(), today.getMonth() + i, 1); months.push({ key: this._mKey(d), label: 'T' + (d.getMonth() + 1), year: d.getFullYear(), past: i < 0, cur: i === 0 }); }
+                    const keys = months.map(m => m.key);
+
+                    const accs = (this.gptAccounts || []).filter(a => !this._cancel(a.status));
+                    const ledger = (this.gptLedger || []).filter(l => !this._cancel(l.status));
+                    const rows = this.chatgptList || [];
+
+                    // dòng thu sớm nhất phủ từng máy / từng mã KH
+                    const firstByDev = {}, firstByCode = {};
+                    ledger.filter(l => l.kind === 'thu').forEach(l => {
+                        const f = this._day(l.from); if (!f) return;
+                        const ids = String(l.deviceIds || '').split(',').map(s => s.trim()).filter(Boolean);
+                        if (ids.length) ids.forEach(id => { if (!firstByDev[id] || f < firstByDev[id]) firstByDev[id] = f; });
+                        else { const c = this._lc(l.userCode); if (c && (!firstByCode[c] || f < firstByCode[c])) firstByCode[c] = f; }
+                    });
+
+                    // chia số tiền theo ngày vào các tháng; phần sau tháng này cộng vào "trả trước"
+                    const spread = (amount, from, to, bucket) => {
+                        if (!from) return;
+                        if (!to || to <= from) { const k = this._mKey(from); bucket.m[k] = (bucket.m[k] || 0) + amount; if (from >= nextStart) bucket.future += amount; return; }
+                        const total = (to - from) / DAY;
+                        let s = from;
+                        while (s < to) {
+                            const e = new Date(s.getFullYear(), s.getMonth() + 1, 1);
+                            const end = e < to ? e : to;
+                            const part = amount * ((end - s) / DAY) / total;
+                            const k = this._mKey(s);
+                            bucket.m[k] = (bucket.m[k] || 0) + part;
+                            if (s >= nextStart) bucket.future += part;
+                            s = end;
+                        }
+                    };
+
+                    const emails = [];
+                    const seen = {};
+                    accs.forEach(a => { const e = this._lc(a.email); if (e && !seen[e]) { seen[e] = 1; emails.push(e); } });
+                    rows.forEach(r => { const e = this._lc(r.rootEmail || r.email); if (e && !seen[e]) { seen[e] = 1; emails.push(e); } });
+
+                    const cards = emails.map(e => {
+                        const acc = accs.find(a => this._lc(a.email) === e) || null;
+                        const myRows = rows.filter(r => this._lc(r.rootEmail || r.email) === e);
+                        const ratios = myRows.filter(r => Number(r.price) > 0).map(r => Number(r.price) / (parseInt(r.duration, 10) || 1)).sort((a, b) => a - b);
+                        const autoRate = ratios.length ? Math.round(ratios[Math.floor(ratios.length / 2)] / 1000) * 1000 : 0;
+                        const rate = acc && Number(acc.avgPrice) > 0 ? Number(acc.avgPrice) : autoRate;
+
+                        const thu = { m: {}, future: 0 }, est = { m: {}, future: 0 }, chi = {}, chiEst = {};
+                        ledger.filter(l => l.kind === 'thu' && this._lc(l.email) === e).forEach(l => spread(Number(l.amount) || 0, this._day(l.from), this._day(l.to), thu));
+                        let legacyRows = 0;
+                        myRows.forEach(r => {
+                            const start = this._day(r.activationDate), exp = this._day(r.expiryDate);
+                            if (!start || !exp) return;
+                            let end = exp;
+                            const fd = firstByDev[r.id], fc = firstByCode[this._lc(this.getItemUserCode(r))];
+                            if (fd && fd < end) end = fd;
+                            if (fc && fc < end) end = fc;
+                            if (end <= start || !rate) return;
+                            legacyRows++;
+                            spread(rate * 12 / 365 * ((end - start) / DAY), start, end, est);
+                        });
+                        ledger.filter(l => l.kind === 'chi' && this._lc(l.email) === e).forEach(l => {
+                            const f = this._day(l.from) || this._day(l.date); if (!f) return;
+                            const t = this._day(l.to);
+                            let n = 1;
+                            if (t && t > f) n = Math.max(1, Math.round((t - f) / DAY / 30.44));
+                            for (let i = 0; i < n; i++) { const k = this._mKey(new Date(f.getFullYear(), f.getMonth() + i, 1)); chi[k] = (chi[k] || 0) + (Number(l.amount) || 0) / n; }
+                        });
+                        const active = acc && !/ngừng|ngung/i.test(acc.status || '');
+                        const accPrice = acc ? Number(acc.price) || 0 : 0;
+                        const cycle = acc ? parseInt(acc.cycle, 10) || 1 : 1;
+                        if (active && accPrice) keys.forEach(k => { if (chi[k] === undefined) { chi[k] = accPrice / cycle; chiEst[k] = true; } });
+
+                        const live = myRows.filter(r => !r.expired);
+                        const custSet = new Set(live.map(r => this._lc(this.getItemUserCode(r)) || r.id));
+                        const maxExp = live.reduce((m, r) => { const d = this._day(r.expiryDate); return d && (!m || d > m) ? d : m; }, null);
+                        const next = acc ? this._day(acc.nextRenew) : null;
+                        let renewals = 0;
+                        if (active && next && maxExp && accPrice) { let d = next; while (d < maxExp && renewals < 120) { renewals++; d = this._addM(d, cycle); } }
+
+                        const cells = months.map(m => {
+                            const t = (thu.m[m.key] || 0) + (est.m[m.key] || 0);
+                            const c = chi[m.key] || 0;
+                            return { ...m, thu: t, chi: c, net: t - c, est: !!est.m[m.key] || !!chiEst[m.key] };
+                        });
+                        const cur = cells.find(c => c.cur);
+                        return {
+                            email: e, acc, active, rate, autoRate, legacyRows,
+                            customers: custSet.size, devices: live.length,
+                            maxDevices: acc ? parseInt(acc.maxDevices, 10) || 0 : 0,
+                            maxExp, next, dueDays: next ? Math.round((next - today) / DAY) : null,
+                            price: accPrice, cycle, renewals, renewCost: renewals * accPrice,
+                            prepaid: thu.future + est.future,
+                            cells, cur,
+                            entries: ledger.filter(l => this._lc(l.email) === e).length
+                        };
+                    });
+
+                    const sum = f => cards.reduce((s, c) => s + f(c), 0);
+                    const due = cards.filter(c => c.active && c.dueDays !== null).sort((a, b) => a.dueDays - b.dueDays);
+                    return {
+                        months, cards,
+                        thisMonth: { thu: sum(c => c.cur.thu), chi: sum(c => c.cur.chi), net: sum(c => c.cur.net), est: cards.some(c => c.cur.est) },
+                        prepaid: sum(c => c.prepaid),
+                        renewCost: sum(c => c.renewCost),
+                        renewals: sum(c => c.renewals),
+                        nextDue: due[0] || null,
+                        dueSoon: due.filter(c => c.dueDays <= 3).length,
+                        unset: cards.filter(c => !c.acc).length
+                    };
+                },
+
+                // ---------- acc gốc ----------
+                openAccForm(card) {
+                    const a = card && card.acc;
+                    const today = mid(new Date());
+                    this.accForm = a ? {
+                        id: a.id, email: a.email, price: Number(a.price) || '', cycle: parseInt(a.cycle, 10) || 1,
+                        nextRenewIso: this._iso(this._day(a.nextRenew)) || this._iso(today), maxDevices: a.maxDevices || '', avgPrice: a.avgPrice || '',
+                        note: a.note || '', paused: /ngừng|ngung/i.test(a.status || ''), isNew: false, autoRate: card.autoRate
+                    } : {
+                        id: '', email: (card && card.email) || '', price: 522000, cycle: 1, nextRenewIso: this._iso(today),
+                        maxDevices: '', avgPrice: '', note: '', paused: false, isNew: true, autoRate: card ? card.autoRate : 0
+                    };
+                    this.refreshIcons();
+                },
+                saveAccForm() {
+                    const f = this.accForm;
+                    const email = String(f.email || '').trim();
+                    if (!/^\S+@\S+\.\S+$/.test(email)) { alert('Email gốc chưa đúng'); return; }
+                    if (!(Number(f.price) > 0)) { alert('Nhập giá gia hạn'); return; }
+                    const dup = (this.gptAccounts || []).find(a => !this._cancel(a.status) && this._lc(a.email) === this._lc(email) && a.id !== f.id);
+                    if (dup) { alert('Acc này đã có trong danh sách'); return; }
+                    const prev = f.id ? (this.gptAccounts.find(a => a.id === f.id) || null) : null;
+                    const acc = {
+                        id: f.id || this._uid('ACC'), email, price: String(Number(f.price) || 0), cycle: String(parseInt(f.cycle, 10) || 1),
+                        nextRenew: this._dmy(this._day(f.nextRenewIso)), maxDevices: f.maxDevices ? String(parseInt(f.maxDevices, 10) || '') : '',
+                        avgPrice: f.avgPrice ? String(Number(f.avgPrice) || '') : '', note: String(f.note || '').trim(), status: f.paused ? 'Ngừng' : ''
+                    };
+                    this.saveMoney({ accounts: [acc] });
+                    this.accForm = null;
+                    this.showUndo(prev ? 'Đã lưu ' + email : 'Đã thêm ' + email, () => {
+                        if (prev) this.saveMoney({ accounts: [prev] }); else this.saveMoney({ accounts: [{ ...acc, status: 'Huỷ' }] });
+                    });
+                },
+                deleteAcc() {
+                    const f = this.accForm;
+                    const prev = this.gptAccounts.find(a => a.id === f.id);
+                    if (!prev || !confirm('Xoá acc ' + prev.email + ' khỏi danh sách? (Sổ tiền và khách vẫn giữ nguyên)')) return;
+                    this.saveMoney({ accounts: [{ ...prev, status: 'Huỷ' }] });
+                    this.accForm = null;
+                    this.showUndo('Đã xoá ' + prev.email, () => this.saveMoney({ accounts: [prev] }));
+                },
+
+                // ---------- gia hạn acc gốc ----------
+                openRenew(card) {
+                    const a = card.acc;
+                    const start = this._day(a.nextRenew) || mid(new Date());
+                    this.renewForm = { card, dateIso: this._iso(start), amount: Number(a.price) || 0, cycle: parseInt(a.cycle, 10) || 1 };
+                    this.refreshIcons();
+                },
+                get renewNextLabel() {
+                    const f = this.renewForm; if (!f) return '';
+                    const d = this._day(f.dateIso); return d ? this._dmy(this._addM(d, parseInt(f.cycle, 10) || 1)) : '';
+                },
+                saveRenew() {
+                    const f = this.renewForm, a = f.card.acc;
+                    const from = this._day(f.dateIso);
+                    if (!from || !(Number(f.amount) > 0)) { alert('Nhập ngày và số tiền'); return; }
+                    const cycle = parseInt(f.cycle, 10) || 1;
+                    const to = this._addM(from, cycle);
+                    const entry = { id: this._uid('CHI'), date: this._dmy(mid(new Date())), kind: 'chi', email: a.email, userCode: '', deviceIds: '', amount: String(Number(f.amount)), from: this._dmy(from), to: this._dmy(to), note: 'Gia hạn acc ' + cycle + ' tháng', status: '' };
+                    const prevAcc = { ...a };
+                    this.saveMoney({ ledger: [entry], accounts: [{ ...a, nextRenew: this._dmy(to), price: String(Number(f.amount)), cycle: String(cycle) }] });
+                    this.renewForm = null;
+                    this.showUndo('Đã ghi chi ' + this.money(f.amount) + ' · gia hạn tiếp ' + this._dmy(to), () => this.saveMoney({ ledger: [{ ...entry, status: 'Huỷ' }], accounts: [prevAcc] }));
+                },
+
+                // ---------- sổ tiền ----------
+                openLedger(email) { this.ledgerView = { email: email || '' }; this.refreshIcons(); },
+                get ledgerRows() {
+                    if (!this.ledgerView) return [];
+                    const e = this._lc(this.ledgerView.email);
+                    return (this.gptLedger || []).filter(l => !this._cancel(l.status) && (!e || this._lc(l.email) === e))
+                        .map(l => ({ ...l, _d: this._day(l.from) || this._day(l.date), _name: l.kind === 'thu' ? this._custName(l.userCode) : '' }))
+                        .sort((a, b) => (b._d || 0) - (a._d || 0));
+                },
+                get ledgerTotals() {
+                    const r = this.ledgerRows;
+                    const thu = r.filter(l => l.kind === 'thu').reduce((s, l) => s + (Number(l.amount) || 0), 0);
+                    const chi = r.filter(l => l.kind === 'chi').reduce((s, l) => s + (Number(l.amount) || 0), 0);
+                    return { thu, chi, net: thu - chi };
+                },
+                get moneyEmails() { return this.moneyModel.cards.map(c => c.email); },
+                openLedgerForm(kind, row) {
+                    const today = mid(new Date());
+                    const email = (row && row.email) || (this.ledgerView && this.ledgerView.email) || this.moneyEmails[0] || '';
+                    if (row) {
+                        this.ledgerForm = { id: row.id, kind: row.kind, email: row.email, userCode: row.userCode || '', deviceIds: row.deviceIds || '', amount: Number(row.amount) || '', dateIso: this._iso(this._day(row.date)) || this._iso(today), fromIso: this._iso(this._day(row.from)), toIso: this._iso(this._day(row.to)), note: row.note || '', months: '' };
+                    } else {
+                        const acc = this.moneyModel.cards.find(c => c.email === this._lc(email));
+                        this.ledgerForm = { id: '', kind, email, userCode: '', deviceIds: '', amount: kind === 'chi' && acc && acc.price ? acc.price : '', dateIso: this._iso(today), fromIso: this._iso(today), toIso: this._iso(this._addM(today, kind === 'chi' ? (acc ? acc.cycle : 1) : 1)), note: kind === 'chi' ? 'Gia hạn acc' : '', months: kind === 'chi' ? '' : 1 };
+                    }
+                    this.refreshIcons();
+                },
+                ledgerSetMonths(n) {
+                    const f = this.ledgerForm; const d = this._day(f.fromIso); if (!d) return;
+                    f.months = n; f.toIso = this._iso(this._addM(d, n));
+                },
+                saveLedgerForm() {
+                    const f = this.ledgerForm;
+                    if (!String(f.email || '').trim()) { alert('Chọn acc gốc'); return; }
+                    if (!(Number(f.amount) > 0)) { alert('Nhập số tiền'); return; }
+                    const from = this._day(f.fromIso), to = this._day(f.toIso);
+                    if (!from) { alert('Nhập ngày bắt đầu'); return; }
+                    if (to && to < from) { alert('Ngày kết thúc phải sau ngày bắt đầu'); return; }
+                    const prev = f.id ? this.gptLedger.find(l => l.id === f.id) : null;
+                    const entry = { id: f.id || this._uid(f.kind === 'thu' ? 'THU' : 'CHI'), date: this._dmy(this._day(f.dateIso) || mid(new Date())), kind: f.kind, email: String(f.email).trim(), userCode: f.kind === 'thu' ? String(f.userCode || '').trim() : '', deviceIds: f.deviceIds || '', amount: String(Number(f.amount)), from: this._dmy(from), to: this._dmy(to || from), note: String(f.note || '').trim(), status: '' };
+                    this.saveMoney({ ledger: [entry] });
+                    this.ledgerForm = null;
+                    this.showUndo(prev ? 'Đã sửa dòng tiền' : 'Đã ghi ' + (f.kind === 'thu' ? 'thu ' : 'chi ') + this.money(f.amount), () => this.saveMoney({ ledger: [prev || { ...entry, status: 'Huỷ' }] }));
+                },
+                deleteLedger(row) {
+                    const prev = this.gptLedger.find(l => l.id === row.id);
+                    if (!prev) return;
+                    this.saveMoney({ ledger: [{ ...prev, status: 'Huỷ' }] });
+                    this.showUndo('Đã xoá dòng ' + this.money(prev.amount), () => this.saveMoney({ ledger: [prev] }));
+                },
+
+                showUndo(msg, fn) {
+                    clearTimeout(this._undoTimer);
+                    this.undoBar = { msg, fn };
+                    this._undoTimer = setTimeout(() => { this.undoBar = null; }, 7000);
+                },
+                runUndo() { const u = this.undoBar; this.undoBar = null; if (u && u.fn) u.fn(); },
+                viewAccCustomers(card) { this.mainTab = 'khach'; this.chatgptStatusFilter = 'all'; this.chatgptSearch = card.email; },
+                cellTone(c) {
+                    if (c.thu === 0 && c.chi === 0) return 'bg-gray-50 border-gray-100 text-gray-400';
+                    return c.net >= 0 ? 'bg-emerald-50 border-emerald-100 text-emerald-800' : 'bg-rose-50 border-rose-100 text-rose-700';
+                }
+            };
+        }
+        function withMixin(base, mixin) {
+            Object.defineProperties(base, Object.getOwnPropertyDescriptors(mixin));
+            return base;
+        }
+
+        function chatgptApp() {
+            return withMixin({
                 CONFIG: {
                     CHATGPT_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbySu9evgLmqMVKSc-Z1cKUIzcfqJH9_pEFDdzOERQ1yP8uLy1hvLqJgNRkOlwDJEOba/exec',
                     FINANCIAL_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbxoBHLdCgValY0h2LtV5jDo1hhidv0nW_QXZ9rDf0RM0bl2ktpHpL38Utk2NbHos4PF/exec',
@@ -1010,6 +1700,8 @@
                     ['chatgptSearch', 'chatgptStatusFilter', 'chatgptSort', 'chatgptList', 'editingRowId', 'gptUsage', 'chatgptLoading']
                         .forEach(k => this.$watch(k, () => this.refreshIcons()));
                     this.buildChatgptList();
+                    ['mainTab', 'gptAccounts', 'gptLedger', 'accForm', 'renewForm', 'ledgerView', 'ledgerForm'].forEach(k => this.$watch(k, () => this.refreshIcons()));
+                    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.flushMoney(); });
                 },
 
                 refreshIcons() {
@@ -1823,6 +2515,7 @@ ${rawClean}`;
                                         product: 'GPTshare-3',
                                         duration: dur,
                                         ctv: 'Dnc',
+                                        price: 150000,
                                         note: item.note || ''
                                     };
                                 });
@@ -1907,6 +2600,7 @@ ${rawClean}`;
                             duration: duration,
                             product: 'GPTshare-3',
                             ctv: 'Dnc',
+                            price: 150000,
                             note: rawNote
                         });
                     });
@@ -1938,6 +2632,7 @@ ${rawClean}`;
                             expiryDate: this.calculateExpiry(r.activationDate, r.duration),
                             product: 'GPTshare-3',
                             ctv: 'Dnc',
+                            price: Number(r.price) || 0,
                             note: r.note || ''
                         }));
 
@@ -1957,6 +2652,7 @@ ${rawClean}`;
 
                         const json = await res.json();
                         if (json && json.success) {
+                            finalRecords.forEach((rec, i) => this.logCustomerPayment({ email: rec.rootEmail, userCode: rec.userCode, deviceIds: [(json.ids || [])[i]], amount: rec.price, from: rec.activationDate, to: rec.expiryDate, note: 'Đơn mới ' + rec.duration + ' tháng · ' + rec.userName }));
                             if (this.syncFinancial) {
                                 for (let rec of finalRecords) {
                                     const custName = (rec.userName || 'Khách ChatGPT').trim();
@@ -1967,7 +2663,7 @@ ${rawClean}`;
                                         email: custName,
                                         product: 'ChatGPT Share',
                                         duration: parseInt(rec.duration, 10) || 3,
-                                        price: 150000,
+                                        price: rec.price || 150000,
                                         cost: 0,
                                         hsd: rec.expiryDate,
                                         rootEmail: rec.rootEmail || this.aiSharedRootEmail,
@@ -2081,6 +2777,7 @@ ${rawClean}`;
                                 const j = await r.json();
                                 if (!j || !j.success) throw new Error((j && j.error) || 'Sheet không nhận gia hạn');
                             }
+                            this.logCustomerPayment({ email: group.rootEmail, userCode: group.userCode, deviceIds: this._allItemsOf(group.userCode).map(it => it.id), amount: this.chatgptForm.price, from: baseDateForRenew, to: finalHsdStr, note: 'Gia hạn ' + duration + ' tháng · ' + (group.userName || '') });
                         } else {
                             finalHsdStr = this.calculateExpiry(actDateStr, duration);
                             const f = this.chatgptForm;
@@ -2091,6 +2788,7 @@ ${rawClean}`;
                             });
                             const j = await r.json();
                             if (!j || !j.success) throw new Error((j && j.error) || 'Sheet không nhận đơn');
+                            this.logCustomerPayment({ email: f.rootEmail, userCode: f.userCode, deviceIds: [j.id], amount: f.price, from: actDateStr, to: finalHsdStr, note: 'Đơn mới ' + duration + ' tháng · ' + (f.userName || '') });
                         }
 
                         const custName = (this.chatgptForm.userName || 'Khách ChatGPT').trim();
@@ -2137,6 +2835,7 @@ ${rawClean}`;
 
                 async buildChatgptList() {
                     this.chatgptLoading = true;
+                    this.loadMoney();
                     try {
                         const res = await fetch(`${this.CONFIG.CHATGPT_WEBAPP_URL}?action=list&t=${Date.now()}`);
                         const json = await res.json();
@@ -2228,7 +2927,7 @@ ${rawClean}`;
 
                     return groupOrder.map(k => groups[k]);
                 }
-            }
+            }, gptMoneyMixin());
         }
     </script>
 </body>

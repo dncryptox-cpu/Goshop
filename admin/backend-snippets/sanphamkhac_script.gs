@@ -33,6 +33,12 @@ var HEADERS_CHATGPT = [
 ];
 var GPT_COL = { id: 0, code: 1, name: 2, email: 3, seq: 4, device: 5, act: 6, dur: 7, exp: 8, ctv: 9, price: 10, note: 11, status: 12 };
 
+// Acc gốc ChatGPT (bên chi) + Sổ tiền (thu khách / chi gia hạn) — dùng cho tab "Acc gốc & lãi lỗ" ở admin/chatgpt.html
+var HEADERS_GPT_ACC = ['ID', 'Email gốc', 'Giá gia hạn', 'Chu kỳ (tháng)', 'Gia hạn tiếp', 'Số máy tối đa', 'Giá TB 1 máy/tháng', 'Ghi chú', 'Trạng thái', 'Cập nhật'];
+var GPT_ACC_KEYS = ['id', 'email', 'price', 'cycle', 'nextRenew', 'maxDevices', 'avgPrice', 'note', 'status', 'updatedAt'];
+var HEADERS_GPT_SO = ['ID', 'Ngày', 'Loại', 'Email gốc', 'Mã KH', 'Máy (ID)', 'Số tiền', 'Từ ngày', 'Đến ngày', 'Ghi chú', 'Trạng thái', 'Cập nhật'];
+var GPT_SO_KEYS = ['id', 'date', 'kind', 'email', 'userCode', 'deviceIds', 'amount', 'from', 'to', 'note', 'status', 'updatedAt'];
+
 var HEADERS_FAMILY_PLAN = [
   'ID',                           // A: ID
   'Tài khoản chủ gói (Email gốc)',// B: Email gốc (Host Email)
@@ -208,6 +214,11 @@ function doGet(e) {
     var module = String(params.module || params.tab || params.sheet || '').toLowerCase().trim();
     var action = String(params.action || params.type || '').toLowerCase().trim();
 
+    if (action === 'gpt_money') {
+      if (String(params.token || '') !== SECRET_TOKEN) return responseJSON({ success: false, error: 'Unauthorized: Invalid API Token' });
+      return responseJSON({ success: true, accounts: moneyRead_('GPT_AccGoc', HEADERS_GPT_ACC, GPT_ACC_KEYS), ledger: moneyRead_('GPT_SoTien', HEADERS_GPT_SO, GPT_SO_KEYS) });
+    }
+
     // =========================================================================
     // ACTION: READ MASTER OWNER ACCOUNTS ('get_owner_accounts')
     // =========================================================================
@@ -367,6 +378,18 @@ function doPost(e) {
 
     var module = String(postData.module || postData.tab || postData.sheet || '').toLowerCase().trim();
     var action = String(postData.action || '').toLowerCase().trim();
+
+    if (action === 'gpt_money_save') {
+      var lockM = LockService.getScriptLock();
+      lockM.waitLock(15000);
+      try {
+        var na = moneyUpsert_('GPT_AccGoc', HEADERS_GPT_ACC, GPT_ACC_KEYS, postData.accounts || []);
+        var nl = moneyUpsert_('GPT_SoTien', HEADERS_GPT_SO, GPT_SO_KEYS, postData.ledger || []);
+        return responseJSON({ success: true, accounts: na, ledger: nl });
+      } finally {
+        lockM.releaseLock();
+      }
+    }
     var today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -831,3 +854,46 @@ function migrateThietbiGPT() {
   Logger.log('✅ Đã chuyển ' + rows.length + ' máy sang cấu trúc mới. Tab cũ: ThietbiGPT_cu');
   return rows.length;
 }
+
+
+// ───────────────────────── Acc gốc + Sổ tiền ChatGPT ─────────────────────────
+// Mỗi dòng có ID do trang tự sinh; lưu kiểu upsert theo ID. Xoá = Trạng thái "Huỷ" (không xoá dòng).
+function moneySheet_(name, headers) {
+  var sh = getOrCreateSheet(name, headers);
+  if (sh.getFrozenRows() === 0) {
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, sh.getMaxRows(), headers.length).setNumberFormat('@'); // giữ nguyên dd/MM/yyyy, số lưu dạng chữ
+  }
+  return sh;
+}
+
+function moneyRead_(name, headers, keys) {
+  var sh = moneySheet_(name, headers), data = sh.getDataRange().getDisplayValues(), out = [];
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i];
+    if (!String(r[0] || '').trim()) continue;
+    if (gptCancelled_(r[keys.indexOf('status')])) continue;
+    var o = {};
+    keys.forEach(function (k, j) { o[k] = String(r[j] === undefined ? '' : r[j]).trim(); });
+    out.push(o);
+  }
+  return out;
+}
+
+function moneyUpsert_(name, headers, keys, items) {
+  if (!Array.isArray(items) || !items.length) return 0;
+  var sh = moneySheet_(name, headers), data = sh.getDataRange().getValues(), rowOf = {};
+  for (var i = 1; i < data.length; i++) { var id = String(data[i][0] || '').trim(); if (id) rowOf[id] = i + 1; }
+  var now = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy HH:mm');
+  var appends = [];
+  items.forEach(function (it) {
+    var id = String((it && it.id) || '').trim();
+    if (!id) return;
+    var row = keys.map(function (k) { return k === 'updatedAt' ? now : String(it[k] === undefined || it[k] === null ? '' : it[k]).trim(); });
+    if (rowOf[id]) sh.getRange(rowOf[id], 1, 1, keys.length).setValues([row]);
+    else { appends.push(row); rowOf[id] = -1; }
+  });
+  if (appends.length) sh.getRange(sh.getLastRow() + 1, 1, appends.length, keys.length).setNumberFormat('@').setValues(appends);
+  return items.length;
+}
+
