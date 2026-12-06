@@ -2755,7 +2755,8 @@ function app() {
       }
       if (done.length) {
         const ems = done.map(m => m.email);
-        this.cmdCloseInvited(ems, 'Gom mời vào ' + f.rn, { cus: true, tuanMsg: te => '✅ Đã chuyển sang ' + f.rn + ' và gửi lời mời mới: ' + te.join(', ') + '.\nBáo khách vào https://myaccount.google.com/family/details → Rời nhóm cũ nếu "không hoạt động" → đợi 30s → Chấp nhận lời mời.' });
+        const ctv = {}; g.members.forEach(m => { if (m.cus && m.cus.ctv) ctv[String(m.email).toLowerCase()] = m.cus.ctv; });
+        this.cmdCloseInvited(ems, 'Gom mời vào ' + f.rn, { cus: true, ctv, tuanMsg: te => '✅ Đã chuyển sang ' + f.rn + ' và gửi lời mời mới: ' + te.join(', ') + '.\nBáo khách vào https://myaccount.google.com/family/details → Rời nhóm cũ nếu "không hoạt động" → đợi 30s → Chấp nhận lời mời.' });
         this.gm.items.forEach(x => { if (x.cus && ems.some(e => e.toLowerCase() === String(x.cus.email).toLowerCase())) { x.kind = 'sent'; x.why = 'Đã mời ở ' + f.rn; } });
       }
       if (fail.length) g.err = (g.err ? g.err + ' · ' : '') + 'LỖI: ' + fail.join('; ') + ' → sửa rồi bấm ghi lại (chỉ ghi khách chưa xong), hoặc bỏ tick.';
@@ -3070,11 +3071,12 @@ function app() {
       for (const c of hit) {
         if (['done', 'skip'].includes(c.st)) continue;
         c.st = 'done'; c.result = note; c.err = '';
-        if (c.from === 'Nhóm Tuấn') { c.emails.forEach(e => { if (set.has(e)) tuanSet.add(e); }); if (c.cus && set.has(String(c.cus.email).toLowerCase())) tuanSet.add(String(c.cus.email).toLowerCase()); }
+        if (c.from === 'Nhóm Tuấn' && !(c.cus && c.cus.ctv && !this.isTuan(c.cus.ctv))) { c.emails.forEach(e => { if (set.has(e)) tuanSet.add(e); }); if (c.cus && set.has(String(c.cus.email).toLowerCase())) tuanSet.add(String(c.cus.email).toLowerCase()); }
         try { await this.queueMark(c, 'xong', note, { silent: true }); n++; } catch (e) { c.err = e.message; }
       }
       if (n) this.lastDone += ' Đã đánh Xong ' + n + ' tin báo lỗi ở tab Lệnh.';
-      const tEm = emails.filter(e => tuanSet.has(String(e).toLowerCase()));
+      const ctvOf = opt.ctv || {};   // email → CTV đã biết: khách CTV khác Tuấn thì không bao giờ báo nhóm Tuấn
+      const tEm = emails.filter(e => { const k = String(e).toLowerCase(), cv = ctvOf[k]; return tuanSet.has(k) && !(cv && !this.isTuan(cv)); });
       if (opt.tuanMsg && tEm.length) {
         const txt = typeof opt.tuanMsg === 'function' ? opt.tuanMsg(tEm) : opt.tuanMsg;
         this.tuanNotify(txt, tEm).then(ok => { this.lastDone += ok ? ' Đã báo nhóm Tuấn (' + tEm.length + ' khách).' : ' (Chưa báo được nhóm Tuấn.)'; });
