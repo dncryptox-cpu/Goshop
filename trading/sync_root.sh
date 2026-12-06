@@ -1,3 +1,4 @@
 #!/bin/sh
-# godnc.com (trang gốc) = bản sao của trading/index.html. Sửa trading/index.html rồi chạy: sh trading/sync_root.sh
-cd "$(dirname "$0")/.." && sed '1a <!-- BẢN SAO TỰ ĐỘNG của trading/index.html — đừng sửa file này, sửa trading/index.html rồi chạy trading/sync_root.sh -->' trading/index.html > index.html && echo "Đã đồng bộ index.html ← trading/index.html"
+# Từ 12/2026 trang gốc godnc.com (index.html) là blog cá nhân, KHÔNG còn là bản sao của trading/index.html.
+# Trading đã chuyển sang https://onestack.trade/. Script này giữ lại để không ai chạy nhầm ghi đè trang chủ.
+echo "Bỏ qua: index.html giờ là blog cá nhân, không đồng bộ từ trading/ nữa."
