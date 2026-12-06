@@ -82,6 +82,11 @@
   .lazy{content-visibility:auto;contain-intrinsic-size:auto 120px}
   .chip{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:16px;padding:4px 12px;font-size:13px}
   .chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+  .cat-bar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px;position:sticky;top:0;z-index:5;background:var(--bg);padding:6px 0}
+  .cat-hint{font-size:13px;color:var(--mute);background:var(--soft, #f3f1ec);border-radius:8px;padding:6px 10px;margin:0 0 10px}
+  .cat-tag{border-radius:6px;padding:1px 8px;font-size:12px;font-weight:600;background:var(--soft, #f3f1ec);color:var(--ink)}
+  .cat-renew{background:#fdebd3;color:#9a5a00}.cat-hethan{background:#f1e6ff;color:#5b2d91}.cat-cho{background:#e6f0ff;color:#1f4f9a}
+  .cat-ok{background:#e5f4ea;color:#23663a}.cat-khong{background:#fbe4e4;color:#9b2222}.cat-luu{background:#fbe4e4;color:#9b2222}
   .empty{text-align:center;color:var(--mute);padding:40px 0}
   .err{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad);border-radius:8px;padding:10px 12px;margin-bottom:12px}
   .okbox{background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok);border-radius:8px;padding:10px 12px;margin-bottom:12px}
@@ -1694,10 +1699,19 @@
           </template>
           <div class="mute" style="font-size:12px;margin-top:6px">"Đã copy" chỉ là ghi chú. Khách chỉ rời khung khi thẻ bên dưới được xử lý (Chuyển fam khác + mời · Tìm fam mời lại · Xong).</div>
         </div>
+        <!-- Phân loại thẻ đang chờ: bấm chip để lọc, thẻ cùng loại xếp cạnh nhau -->
+        <div class="cat-bar" x-show="cmdCats().length > 1">
+          <button class="chip" :class="!cmdF && 'on'" @click="cmdF = ''" x-text="'Tất cả ' + cmdCats().reduce((n, x) => n + x.n, 0)"></button>
+          <template x-for="x in cmdCats()" :key="x.k">
+            <button class="chip" :class="cmdF === x.k && 'on'" @click="cmdF = cmdF === x.k ? '' : x.k" :title="x.hint"><span x-text="x.ic + ' ' + x.t + ' '"></span><b x-text="x.n"></b></button>
+          </template>
+        </div>
+        <div class="cat-hint" x-show="cmdF && CMD_CAT[cmdF]" x-text="(CMD_CAT[cmdF] || {}).hint"></div>
         <template x-for="g in cmdGroups()" :key="g.key">
           <div class="card" style="padding:10px 12px;margin-bottom:12px" :class="g.cards.some(c => cmdDead(c)) && 'dead-card'" :style="g.cards.some(c => cmdDead(c)) ? 'border:2px solid var(--bad, #c0392b);background:#fdf0ee' : ''">
             <div class="row" style="gap:8px;font-size:13px">
               <b x-text="(g.qid || g.from) ? '📨 ' + (g.from || 'Bot') : '📋 Dán tay'"></b>
+              <span class="cat-tag" x-show="g.cat && CMD_CAT[g.cat] && !g.cards.some(c => cmdDead(c))" :class="'cat-' + g.cat" x-text="(CMD_CAT[g.cat] || {}).ic + ' ' + (CMD_CAT[g.cat] || {}).t"></span>
               <span x-show="g.cards.some(c => cmdDead(c))" style="background:var(--bad, #c0392b);color:#fff;border-radius:6px;padding:1px 8px;font-weight:700;font-size:12px" x-text="cmdDead(g.cards[0]) || ''"></span>
               <span class="mute" x-text="g.at || ''"></span>
               <span x-show="g.dupAt.length" class="dup-tag" style="background:#fff3cd;border-radius:6px;padding:1px 8px;font-size:12px" x-text="'Báo ' + (g.dupAt.length + 1) + ' lần · trước đó ' + g.dupAt.join(', ')"></span>
@@ -1877,7 +1891,8 @@
             </template>
           </div>
         </template>
-        <div class="empty" x-show="!cmdGroups().length && !qLoading">Chưa có lệnh nào. Dán tin vào ô trên, hoặc nhắn cho bot.</div>
+        <div class="empty" x-show="cmdF && !cmdGroups().length && !qLoading">Loại này đã xử lý hết. <a href="#" @click.prevent="cmdF = ''">Xem tất cả</a></div>
+        <div class="empty" x-show="!cmdF && !cmdGroups().length && !qLoading">Chưa có lệnh nào. Dán tin vào ô trên, hoặc nhắn cho bot.</div>
         <details x-show="qDone.length" style="font-size:13px;margin-top:10px"><summary class="mute">Tin bot đã xử lý gần đây</summary>
           <template x-for="q in qDone" :key="q.id"><div style="padding:4px 0;border-top:1px solid var(--line)"><span class="mute" x-text="q.at + ' · ' + q.status + ' · ' + (q.by || '')"></span> <button class="btn xs" @click="cmdRedo(q)">↩ Xử lý lại</button><div class="mono" style="font-size:12px;white-space:pre-wrap" x-text="q.text"></div></div></template>
         </details>
@@ -2203,7 +2218,7 @@ function app() {
     gm: { open: false, text: '', busy: false, err: '', items: [], groups: [] },
     gmUnlocked: (() => { try { const m = JSON.parse(localStorage.getItem('tf_gmUnlock') || '{}'), now = Date.now(); Object.keys(m).forEach(k => { if (now - m[k] > 5 * 864e5) delete m[k]; }); return m; } catch (_) { return {}; } })(),
     dlSel: {}, dlCopied: (() => { try { return JSON.parse(localStorage.getItem('tf_dlCopied') || '{}'); } catch (_) { return {}; } })(),
-    cmdText: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
+    cmdText: '', cmdF: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
     tab: 'due', ahead: 2, dueDay: '', syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
@@ -2586,7 +2601,49 @@ function app() {
         if (em) byMail[em] = gs[idx[k]];
       });
       const fin = g => g.cards.every(c => ['done', 'skip'].includes(c.st)) ? 1 : 0;
-      return gs.sort((a, b) => fin(a) - fin(b) || (a.qid ? 1 : 0) - (b.qid ? 1 : 0));
+      const ord = Object.keys(this.CMD_CAT), oi = g => { const i = ord.indexOf(g.cat); return i < 0 ? 99 : i; };
+      gs.forEach(g => { const c = g.cards.find(c => !['done', 'skip'].includes(c.st)); g.cat = c ? this.cmdCat(c) : ''; g.rn = c && c.cus ? String(c.cus.rn || '') : ''; });
+      const out = this.cmdF ? gs.filter(g => g.cat === this.cmdF) : gs;
+      // chưa xong lên trước → theo loại → cùng fam đứng cạnh nhau
+      return out.sort((a, b) => fin(a) - fin(b) || oi(a) - oi(b) || a.rn.localeCompare(b.rn, 'vi', { numeric: true }) || (a.qid ? 1 : 0) - (b.qid ? 1 : 0));
+    },
+    // Loại của 1 thẻ (ưu tiên từ trên xuống: fam chết > vùng lưu > fam tới renew > khách hết hạn > chờ join > bình thường)
+    CMD_CAT: {
+      dead: { ic: '🗑', t: 'Fam đã xoá / chết', hint: 'Fam đã xoá nhóm / bị quét / banned → không cần mở fam. Gom mời ở khung đỏ phía trên, hoặc Chuyển fam khác + mời từng khách.' },
+      luu: { ic: '📦', t: 'Vùng lưu', hint: 'Khách chưa có slot → Tìm fam mời lại (hoặc gom mời ở khung đỏ).' },
+      renew: { ic: '⏰', t: 'Fam tới hạn renew', hint: 'Đăng nhập fam xem Google One đã gia hạn chưa. Fam còn chạy thì mời lại khách rồi Xong; fam chết thì Chuyển fam khác + mời. Các khách cùng fam xếp cạnh nhau — xử lý 1 lần.' },
+      hethan: { ic: '💸', t: 'Khách hết hạn', hint: 'Khách đã hết HSD → mất pre là đúng. Nhắn khách gia hạn, chưa cần mời lại.' },
+      cho: { ic: '⏳', t: 'Đang chờ join', hint: 'Đã mời trong 5 ngày gần đây → nhắc khách vào Gmail bấm Chấp nhận lời mời, đừng mời thêm ở fam khác.' },
+      ok: { ic: '✓', t: 'Fam bình thường', hint: 'Fam còn hạn, khách còn hạn → mở fam xem khách còn trong nhóm không; bị out thì mời lại.' },
+      khong: { ic: '❓', t: 'Không thấy khách', hint: 'Mail không có trong Kho TK → hỏi lại khách mail đúng hoặc mail phụ.' },
+      doimail: { ic: '✉️', t: 'Đổi mail', hint: '' },
+      giahan: { ic: '🔁', t: 'Gia hạn', hint: '' },
+      donmoi: { ic: '🆕', t: 'Đơn mới', hint: '' },
+      huy: { ic: '🚫', t: 'Ghi hủy', hint: '' },
+      chon: { ic: '✋', t: 'Chưa rõ loại', hint: 'Bot không đoán được loại việc → chọn tay trên thẻ.' },
+    },
+    cmdCat(c) {
+      if (c.st === 'loading') return '';
+      if (!c.type) return 'chon';
+      if (c.type !== 'loi') return this.CMD_CAT[c.type] ? c.type : 'chon';
+      const k = c.cus; if (!k) return 'khong';
+      if (k.arch) return 'luu';
+      if (this.cmdDead(c)) return 'dead';
+      if (k.famRenew != null && k.famRenew <= 0) return 'renew';
+      if (k.daysLeft != null && k.daysLeft < 0) return 'hethan';
+      if (k.nojoin || this.inviteLock(k)) return 'cho';
+      return 'ok';
+    },
+    // đếm thẻ đang chờ theo loại (báo trùng cùng mail chỉ tính 1)
+    cmdCats() {
+      const n = {}, seen = new Set();
+      this.cmdCards.forEach(c => {
+        if (['done', 'skip'].includes(c.st)) return;
+        const k = this.cmdCat(c); if (!k) return;
+        const em = c.type === 'loi' && c.emails[0]; if (em) { if (seen.has(em)) return; seen.add(em); }
+        n[k] = (n[k] || 0) + 1;
+      });
+      return Object.keys(this.CMD_CAT).filter(k => n[k]).map(k => ({ k, n: n[k], ...this.CMD_CAT[k] }));
     },
     // khách (lẻ + CTV) đang báo lỗi mà fam đã đánh dấu "Đã xoá nhóm" — gom để copy mời 1 lần
     cmdDeleted() {
