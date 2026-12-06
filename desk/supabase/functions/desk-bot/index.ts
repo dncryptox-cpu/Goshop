@@ -1,6 +1,6 @@
 // DNC Desk — Edge Function "desk-bot": nhận MỌI tin nhắn của @goshopassistantbot và lưu vào bảng desk_inbox.
 // Webhook Telegram trỏ thẳng vào đây (luôn trả 200 → Telegram không bao giờ kẹt hàng đợi).
-// Tắt "Verify JWT" cho function này. Secrets: TG_BOT_TOKEN, TG_SECRET, GEMINI_API_KEY (tuỳ chọn: TG_CHAT_ID, DESK_USER_ID, GEMINI_MODEL, TF_PASS, ANTHROPIC_API_KEY, ANTHROPIC_MODEL)
+// Tắt "Verify JWT" cho function này. Secrets: TG_BOT_TOKEN, TG_SECRET, GEMINI_API_KEY (tuỳ chọn: TG_CHAT_ID, DESK_USER_ID, GEMINI_MODEL, TF_PASS, ANTHROPIC_API_KEY, ANTHROPIC_MODEL, CUS_AI_MODEL)
 // Cài webhook 1 lần: mở  https://<project>.supabase.co/functions/v1/desk-bot?setup=<TG_SECRET>
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
@@ -317,7 +317,7 @@ async function listOpen() {
   return { late, dueToday, fresh, later, text: (sec("🔴 Quá hạn", late) + sec("📌 Hôm nay", dueToday) + sec("📥 Mới vào / đang làm", fresh)).trim() };
 }
 async function help() {
-  return say(`<b>Desk Inbox</b>\nNhắn bất cứ thứ gì cho bot — chữ, ảnh chụp, file, voice, tin chuyển tiếp — nó lưu vào <a href="${DESK}">godnc.com/desk</a> và tự đặt tiêu đề, loại, hạn.\n\n/homnay — việc shop sáng nay (YTB, Netflix, GPT, GG1, CapCut)\n/viec — xem việc cần xử lý\n/hoi + câu hỏi (hoặc tin bắt đầu bằng ?) — hỏi trợ lý Thay Fam: khách ở fam nào, fam nào cần thay, khách Tuấn sắp hết hạn…\n/xong 12 — đánh dấu mục #12 xong\n/nhac — xem khách sắp/đã đến hạn bot sẽ nhắc (/nhac gui để gửi ngay; mỗi sáng bot tự gửi) · /lich_&lt;id&gt; xem trò chuyện với khách\n/tuan — công nợ CTV Tuấn (/tuan clear khi Tuấn trả hết, /tuan help xem hướng dẫn)\n/tf + tin — đưa lệnh đổi mail / gia hạn / đơn mới / hủy vào Thay Fam. Tin có email khách (đổi mail, gia hạn, hủy, mất pre…) tự vào Thay Fam, không vào Desk. Muốn lưu Desk thì gõ /desk + tin.\nHoặc bấm nút ngay dưới mỗi tin xác nhận.`);
+  return say(`<b>Desk Inbox</b>\nNhắn bất cứ thứ gì cho bot — chữ, ảnh chụp, file, voice, tin chuyển tiếp — nó lưu vào <a href="${DESK}">godnc.com/desk</a> và tự đặt tiêu đề, loại, hạn.\n\n/homnay — việc shop sáng nay (YTB, Netflix, GPT, GG1, CapCut)\n/viec — xem việc cần xử lý\n/hoi + câu hỏi (hoặc tin bắt đầu bằng ?) — hỏi trợ lý Thay Fam: khách ở fam nào, fam nào cần thay, khách Tuấn sắp hết hạn…\n/xong 12 — đánh dấu mục #12 xong\n/nhac — xem khách sắp/đã đến hạn bot sẽ nhắc (/nhac gui để gửi ngay; mỗi sáng bot tự gửi) · /lich_&lt;id&gt; xem trò chuyện với khách\n/aikhach — bật/tắt/chạy thử AI tự trả lời khách lẻ\n/tuan — công nợ CTV Tuấn (/tuan clear khi Tuấn trả hết, /tuan help xem hướng dẫn)\n/tf + tin — đưa lệnh đổi mail / gia hạn / đơn mới / hủy vào Thay Fam. Tin có email khách (đổi mail, gia hạn, hủy, mất pre…) tự vào Thay Fam, không vào Desk. Muốn lưu Desk thì gõ /desk + tin.\nHoặc bấm nút ngay dưới mỗi tin xác nhận.`);
 }
 async function setStatus(id: number, patch: any) {
   if (patch.status) patch.done_at = patch.status === "done" ? new Date().toISOString() : null;
@@ -792,6 +792,10 @@ const CUS_TEXTS: Record<string, [string, string]> = { // key: [mô tả, mặc �
   delivered_auto: ["Tự giao tài khoản (kèm tài khoản bên dưới)", "🎉 Đơn {ma} ({goi}) — tài khoản của bạn:"],
   out_stock: ["Hết hàng", "😔 {goi} tạm hết hàng. Bấm 🔔 bên dưới, có hàng bot sẽ nhắn bạn ngay."],
   wait_ok: ["Khách bấm 🔔 báo khi có hàng", "🔔 Đã ghi nhận. Khi {goi} có hàng bot sẽ nhắn bạn."],
+  ai_note: ["AI: lời báo lần đầu khách chat với AI", "🤖 Mình là trợ lý AI do shop train để tự trả lời tin nhắn. Câu nào chưa chắc mình sẽ chuyển cho shop. Muốn nói chuyện với người thật, bấm 💬 Hỗ trợ."],
+  ai_tag: ["AI: dòng ghi chú dưới mỗi tin AI trả lời", "🤖 AI shop tự trả lời"],
+  ai_handoff: ["AI: khi chuyển câu hỏi cho shop", "Mình đã chuyển câu hỏi cho shop, shop sẽ trả lời bạn sớm nhất có thể nhé."],
+  ai_kb: ["AI: kiến thức thêm (AI dựa vào đây để trả lời — viết như dặn nhân viên mới)", "- Gia hạn YouTube chỉ nhận gói từ 3 tháng trở lên. Mặc định cộng nối từ hạn cũ; muốn tính từ hôm nay thì báo shop.\n- YouTube Premium gia đình: shop mời email của khách vào nhóm gia đình. Khách phải bấm Chấp nhận lời mời trong email / tại https://myaccount.google.com/family/details\n- Nếu nhóm cũ báo \"không hoạt động\": khách rời nhóm cũ, đợi 30 giây rồi chấp nhận lời mời mới. Shop thường mời lại trong buổi.\n- Lỗi mất Premium: khách gửi email + chữ \"lỗi\" (vd: abc@gmail.com lỗi) để bot ghi nhận, xong bot nhắn lại.\n- Thanh toán chuyển khoản theo QR khi mua trong bot, shop kiểm tra tiền bằng tay rồi kích hoạt.\n- Không bảo hành: Gemini Pro 5TB + YouTube."],
   restock: ["Báo hàng về / tin chủ động báo khách", "🔥 {goi} đã có hàng!\n➕ Thêm: {them}\n📦 Tồn kho hiện tại: {ton}\n💵 Giá: {gia}"],
 };
 type CusPack = { id: string; name: string; months: number; price: number; stock?: number | null; ytb?: boolean; auto?: boolean; desc?: string; prod?: string; vlabel?: string; type?: "cap" | "cc" }; // stock null = không giới hạn; ytb = YouTube (xử lý qua Thay Fam); auto = tự giao từ kho tài khoản (tồn = số dòng trong kho)
@@ -1616,7 +1620,7 @@ async function cusHandle(u: any) {
     if (!nw) return csay(chat, T(cfg, "mail_ask", { email: st.email }));
     return cusMailReq(cfg, doc, chat, m.from, st.email, nw);
   }
-  if (!ems.length) return csay(chat, T(cfg, "ask_email"), startKb);
+  if (!ems.length) return cusAI(cfg, chat, m.from, text, startKb);
   const t = today();
   const rt = doc.rate[key]?.day === t ? doc.rate[key] : { day: t, emails: [] as string[] };
   const fresh = ems.filter((e) => !rt.emails.includes(e));
@@ -1626,6 +1630,105 @@ async function cusHandle(u: any) {
   // chỉ gửi email (không ghi lỗi gì) → hỏi khách cần gì: Báo lỗi / Đổi mail / Gia hạn
   if (!ERR_WORDS.test(text)) return cusActMenu(cfg, doc, chat, m.from, ems, text);
   return cusReport(cfg, doc, chat, m.from, ems, text);
+}
+
+/* ---------- AI tự trả lời khách (Claude API) ----------
+   Khách nhắn câu hỏi KHÔNG có email → Claude trả lời dựa trên: danh mục + giá (tab 🤖 Bot khách), "AI: kiến thức thêm",
+   trạng thái các email khách đã gửi (chỉ hạn dùng, không lộ fam/RN/CTV), 12 tin gần nhất.
+   Luôn báo khách đây là AI (ai_note lần đầu + ai_tag dưới mỗi tin). Không chắc / hoàn tiền / khiếu nại → chuyển shop (báo DNC + /lich_).
+   Bật/tắt trên bot DNC: /aikhach on | test | off (test = chỉ trả lời chính DNC). Secret: ANTHROPIC_API_KEY (tuỳ chọn CUS_AI_MODEL). */
+const CUS_AI_MODEL = Deno.env.get("CUS_AI_MODEL") || "claude-haiku-5-5";
+const CUS_AI_DAY = 30;   // tối đa số tin AI trả lời / khách / ngày
+type CusAI = { mode: "on" | "test" | "off"; seen: Record<string, 1>; day: Record<string, { d: string; n: number }> };
+async function aiGet(): Promise<CusAI> { const a = await docGet<CusAI>("cus_ai", { mode: "test", seen: {}, day: {} } as CusAI); a.mode ||= "test"; a.seen ||= {}; a.day ||= {}; return a; }
+async function aiCmd(arg: string) {
+  const a = await aiGet(), v = arg.trim().toLowerCase();
+  if (["on", "test", "off"].includes(v)) { a.mode = v as CusAI["mode"]; await docPut("cus_ai", a); }
+  const key = !!Deno.env.get("ANTHROPIC_API_KEY");
+  return say(`🤖 <b>AI trả lời khách (bot khách lẻ)</b>: <b>${a.mode === "on" ? "BẬT cho mọi khách" : a.mode === "test" ? "CHẠY THỬ — chỉ trả lời bạn" : "TẮT"}</b>\nModel: ${esc(CUS_AI_MODEL)} · API key: ${key ? "✅ có" : "❌ chưa có ANTHROPIC_API_KEY trong Supabase Secrets"}\n\n/aikhach test — chỉ trả lời bạn (nhắn thử vào bot khách)\n/aikhach on — bật cho mọi khách\n/aikhach off — tắt\nSửa kiến thức / câu báo AI: tab 🤖 Bot khách trên Thay Fam (mục "AI: …").`);
+}
+function aiCatalog(cfg: CusCfg) {
+  return (cfg.sell.catalog || []).filter((p) => p.on !== false).map((p) => {
+    const vs = (p.vars || []).map((v) => {
+      const pk = cfg.sell.packs.find((x) => x.id === `${p.id}.${v.id}`);
+      const st = v.type === "cap" ? (pk?.stock ? "còn hàng" : "tạm hết") : v.stock != null && v.stock <= 0 ? "tạm hết" : "còn";
+      return `  · ${v.label} (${VTYPE[v.type]}): ${v.price > 0 ? money(v.price) : "liên hệ shop"} — ${st}`;
+    }).join("\n");
+    return `- ${p.name}${p.desc ? ` — ${p.desc}` : ""}\n${vs}`;
+  }).join("\n");
+}
+async function aiCusStatus(emails: string[]) {
+  const out: string[] = [];
+  for (const e of emails.slice(-3)) {
+    try {
+      const r: any = await Promise.race([tfFind(e), new Promise((_, rj) => setTimeout(() => rj(new Error("chậm")), 12000))]);
+      if (!r) { out.push(`${e}: không có trong danh sách`); continue; }
+      const hsd = String((r.arch ? r.arch.hsd : r.c.hsd) || ""), v = pDate(hsd), left = v == null ? null : daysU(v);
+      const bad = !r.arch && (r.f.famState || (r.f.status && !["FULL", "Còn slot", "Còn slot(đang check)"].includes(r.f.status)));
+      out.push(`${e}: hạn dùng ${hsd || "?"}${left == null ? "" : left < 0 ? ` (đã hết hạn ${-left} ngày)` : ` (còn ${left} ngày)`}${r.arch ? " · đang chờ shop xếp nhóm/mời" : bad ? " · nhóm gia đình đang có vấn đề, shop sẽ chuyển nhóm và mời lại" : ""}${normCtv(r.arch ? r.arch.ctv : r.c.ctv) === "Dnc" ? "" : " · mua qua đại lý khác (gia hạn/đổi mail liên hệ nơi mua)"}`);
+    } catch (_) { out.push(`${e}: chưa tra được`); }
+  }
+  return out.join("\n");
+}
+async function cusAI(cfg: CusCfg, chat: number, from: any, text: string, kb: Record<string, unknown>) {
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  const a = await aiGet();
+  const allowed = key && text && !text.startsWith("/") && (a.mode === "on" || (a.mode === "test" && String(chat) === String(CHAT)));
+  if (!allowed) return csay(chat, T(cfg, "ask_email"), kb);
+  const k = String(chat), d = today(), cnt = a.day[k]?.d === d ? a.day[k] : { d, n: 0 };
+  if (cnt.n >= CUS_AI_DAY) return csay(chat, T(cfg, "ai_handoff"), kb);
+  await ctg("sendChatAction", { chat_id: chat, action: "typing" });
+  const doc = await cusGet(), u = doc.users[k];
+  const myOrders = Object.entries(doc.orders).filter(([, o]) => o.chat === chat).sort((x, y) => y[1].at - x[1].at).slice(0, 5)
+    .map(([ma, o]) => `${ma}: ${o.pack} · ${o.email} · ${money(o.price)} · ${ST_VI[o.st] || o.st} · ${fmtAt(o.at)}`).join("\n");
+  const status = u?.emails?.length ? await aiCusStatus(u.emails) : "";
+  const kbText = (cfg.texts.ai_kb ?? "").trim() || CUS_TEXTS.ai_kb[1];
+  const sys = `Bạn là trợ lý AI trả lời khách trên bot Telegram của một shop bán tài khoản số (YouTube Premium, CapCut, Canva, ChatGPT…). Khách biết bạn là AI.
+Cách trả lời:
+- Tiếng Việt, xưng "mình", gọi "bạn". Ngắn gọn 1–4 câu, thân thiện, không markdown, không dấu ** hay #.
+- CHỈ dùng thông tin bên dưới. Không bịa giá, hạn, chính sách. Không biết thì nói chưa chắc và chuyển shop.
+- Không xác nhận đã nhận tiền, không hứa hoàn tiền / đền bù, không nhận đơn thay bot. Không nhắc tên shop, email nhóm, mã nhóm, đại lý.
+- Hướng khách dùng nút của bot: mua / gia hạn → bấm "🛒 Mua hàng"; kiểm tra hạn, báo lỗi, đổi mail → gửi email (vd: abc@gmail.com lỗi); xem đơn → "📋 Đơn của tôi"; gặp người thật → "💬 Hỗ trợ".
+- Nếu câu hỏi cần người thật (khiếu nại, hoàn tiền, đòi gặp shop, lỗi lạ, bạn không chắc) → trả lời 1 câu ngắn rồi thêm đúng chữ [CHUYEN_SHOP] ở cuối.
+
+DANH MỤC & GIÁ HIỆN TẠI:
+${aiCatalog(cfg) || "(chưa có)"}
+
+KIẾN THỨC SHOP:
+${kbText}
+${status ? `\nEMAIL KHÁCH NÀY ĐÃ GỬI (trạng thái hiện tại):\n${status}` : ""}${myOrders ? `\nĐƠN CỦA KHÁCH NÀY:\n${myOrders}` : ""}
+Hôm nay: ${d}.`;
+  // lịch sử: 12 dòng gần nhất (bỏ tin hiện tại nếu đã được ghi)
+  const log = (await docGet<CLog>("cuslog_" + k, [])).slice(-13);
+  while (log.length && log[log.length - 1].d === "in" && log[log.length - 1].x === text.slice(0, 400)) log.pop();
+  const msgs: { role: string; content: string }[] = log.slice(-12).map((l) => ({ role: l.d === "in" ? "user" : "assistant", content: l.x.split("\n").filter((ln) => !ln.trim().startsWith("🤖")).join("\n").trim() || "…" }));
+  msgs.push({ role: "user", content: text.slice(0, 1500) });
+  for (let i = msgs.length - 1; i > 0; i--) if (msgs[i].role === msgs[i - 1].role) { msgs[i - 1].content += "\n" + msgs[i].content; msgs.splice(i, 1); }
+  while (msgs.length && msgs[0].role === "assistant") msgs.shift();
+  let reply = "";
+  try {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST", signal: AbortSignal.timeout(45000),
+      headers: { "content-type": "application/json", "x-api-key": key!, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: CUS_AI_MODEL, max_tokens: 500, system: sys, messages: msgs }),
+    });
+    if (!r.ok) throw new Error(`Claude ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const j = await r.json();
+    reply = (j.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+  } catch (e) {
+    console.error("cus ai", (e as Error).message);
+    await say(`⚠️ AI bot khách lỗi: ${esc((e as Error).message)}`).catch(() => {});
+    return csay(chat, T(cfg, "ask_email"), kb);
+  }
+  const hand = /\[CHUYEN_SHOP\]/.test(reply) || !reply;
+  reply = reply.replace(/\[CHUYEN_SHOP\]/g, "").replace(/\*\*/g, "").trim();
+  const first = !a.seen[k];
+  const parts = [first ? T(cfg, "ai_note") : "", esc(reply), hand ? T(cfg, "ai_handoff") : "", `<i>${T(cfg, "ai_tag")}</i>`].filter(Boolean);
+  a.seen[k] = 1; cnt.n++; a.day[k] = cnt;
+  for (const x of Object.keys(a.day)) if (a.day[x].d !== d) delete a.day[x];
+  await docPut("cus_ai", a);
+  if (hand) await say(`🙋 <b>Khách cần shop trả lời</b> (${esc(nameOf(from) || "Telegram")}):\n“${esc(text.slice(0, 300))}”\n\nXem trò chuyện: /lich_${chat}`).catch(() => {});
+  return csay(chat, parts.join("\n\n"), kb);
 }
 
 const ERR_WORDS = /mất\s*pre|mat\s*pre|lỗi|\bloi\b|không vào|khong vao|ko vào|k vào|bị out|bị kick|bị đá|văng|không xem|ko xem|hết pre|het pre|mất premium/i;
@@ -2556,6 +2659,8 @@ async function handle(u: any) {
   // /fam YT12345 → hỏi lại fam cho đơn mới YouTube khách lẻ (đã nhận tiền)
   const tm = text.match(/^\/(tuan|tuấn|congno)\b\s*([\s\S]*)$/i);
   if (tm) return tuanCmd(tm[2] || "");
+  const am = text.match(/^\/aikhach\b\s*(\S*)/i);
+  if (am) return aiCmd(am[1] || "");
   const lm = text.match(/^\/lich_?(\d+)/i);
   if (lm) return say(await chatHistory(lm[1]));
   if (/^\/nhac\b/i.test(text)) { const dry = !/\b(gui|gửi|send)\b/i.test(text), r = await cusRemind(dry); if (!dry && !r.sent.length && !(r.skip || []).length) await say("🔔 Không có khách nào cần nhắc (đã nhắc rồi hoặc chưa tới hạn)."); return; }
