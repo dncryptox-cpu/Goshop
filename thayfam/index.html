@@ -482,12 +482,13 @@
             <div class="card" style="margin:10px 0 0;padding:10px 12px" :style="g.done ? 'opacity:.7' : ''">
               <div class="row" style="gap:6px;flex-wrap:wrap;font-size:13px">
                 <b x-text="'Fam mới ' + (gi + 1) + ' · ' + g.members.filter(m => m.ok).length + ' khách'"></b>
-                <span class="mute">vào</span>
-                <select x-model="g.rn" @change="g.cf = false" :disabled="!!g.done || !!g.busy || !!g.frDone || g.members.some(m => m.sent)" style="max-width:260px">
-                  <option value="">— chọn fam trống —</option>
+                <span class="mute" x-show="!(g.cc && !g.ccSent)">vào</span>
+                <span class="mute" x-show="(g.cc && !g.ccSent)">→ gửi Cậu Chuột, chưa chọn fam</span>
+                <select x-show="!(g.cc && !g.ccSent)" x-model="g.rn" @change="g.cf = false" :disabled="!!g.done || !!g.busy || !!g.frDone || g.members.some(m => m.sent)" style="max-width:260px">
+                  <option value="" x-text="g.ccSent ? '— fam Cậu Chuột đã mời —' : '— chọn fam trống —'"></option>
                   <template x-for="o in gmFamOpts(g)" :key="o.rn"><option :value="o.rn" :selected="o.rn === g.rn" x-text="o.label"></option></template>
                 </select>
-                <template x-if="g.rn && (!gmOwn(g) || g.frDone)"><span class="row" style="gap:6px;flex-wrap:wrap">
+                <template x-if="!(g.cc && !g.ccSent) && g.rn && (!gmOwn(g) || g.frDone)"><span class="row" style="gap:6px;flex-wrap:wrap">
                   <span class="mute">FR</span>
                   <select :value="g.frRow" @change="gmPickFr(g, $event.target.value)" :disabled="!!g.done || !!g.busy || !!g.frDone">
                     <option value="">— chọn FR —</option>
@@ -496,10 +497,11 @@
                   <span class="mute">renew</span><input type="date" x-model="g.renew" :disabled="!!g.done" style="padding:2px 6px;font-size:13px">
                 </span></template>
               </div>
-              <label class="row" style="gap:6px;font-size:13px;margin-top:6px;cursor:pointer;width:fit-content"><input type="checkbox" x-model="g.cc" :disabled="!!g.done || !!g.busy || g.members.some(m => m.sent)"> 🐭 Nhờ Cậu Chuột login mời giùm</label>
-              <div class="err" x-show="!gmFamOpts(g).length && !g.rn && !g.done" style="margin-top:4px">Không còn fam trống (0 khách, đủ 5 slot). Thêm dòng fam vào Kho TK trước.</div>
-              <div class="err" x-show="g.rn && !gmOwn(g) && !gmFrOpts(g).length && !g.frRow && !g.done" style="margin-top:4px">Hết FR sẵn sàng. Nhập FR vào Kho TK trước.</div>
-              <template x-if="gmLogin(g)">
+              <label class="row" style="gap:6px;font-size:13px;margin-top:6px;cursor:pointer;width:fit-content"><input type="checkbox" x-model="g.cc" :disabled="!!g.done || !!g.busy || !!g.ccSent || g.members.some(m => m.sent)"> 🐭 Nhờ Cậu Chuột mời giùm (Cậu Chuột tự chọn fam)</label>
+              <div x-show="g.ccSent" style="font-size:13px;margin:6px 0;padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn)" x-text="'🐭 Đã gửi Cậu Chuột lúc ' + g.ccSent + ' · chờ Cậu Chuột báo fam. Báo rồi thì chọn fam ở trên (fam Cậu Chuột đã mời) rồi bấm 3.'"></div>
+              <div class="err" x-show="!(g.cc && !g.ccSent) && !gmFamOpts(g).length && !g.rn && !g.done" style="margin-top:4px">Không còn fam trống (0 khách, đủ 5 slot). Thêm dòng fam vào Kho TK trước.</div>
+              <div class="err" x-show="!(g.cc && !g.ccSent) && g.rn && !gmOwn(g) && !gmFrOpts(g).length && !g.frRow && !g.done" style="margin-top:4px">Hết FR sẵn sàng. Nhập FR vào Kho TK trước.</div>
+              <template x-if="!g.cc && gmLogin(g)">
                 <div style="font-size:13px;margin:6px 0;padding:6px 8px;background:var(--soft);border-radius:6px">
                   <b>1. Đăng nhập: </b>
                   <span class="mono cp" @click="copy(gmLogin(g).email, 'Đã copy email chủ fam')" x-text="gmLogin(g).email"></span>
@@ -510,7 +512,7 @@
                 </div>
               </template>
               <div class="row" style="gap:8px;margin:4px 0;font-size:13px" x-show="!g.cc"><b>2. Mời cả lô:</b><button class="btn xs pri" @click="gmCopy(g)" :disabled="!!g.done" x-text="'Copy ' + g.members.filter(m => m.ok).length + ' mail'"></button><span class="mute">dán 1 lần vào ô mời của Google. Ai Google không cho mời thì bỏ tick.</span></div>
-              <div class="row" style="gap:8px;margin:4px 0;font-size:13px;flex-wrap:wrap" x-show="g.cc"><b>2. Gửi Cậu Chuột:</b><button class="btn xs pri" @click="gmCcCopy(g)" :disabled="!!g.done || !gmLogin(g)" x-text="(g.ccCopied ? '✓ Đã copy · copy lại' : 'Copy tin gửi Cậu Chuột')"></button><span class="mute">tin gồm đăng nhập fam + mail cần mời. Gửi xong bấm bước 3.</span></div>
+              <div class="row" style="gap:8px;margin:4px 0;font-size:13px;flex-wrap:wrap" x-show="(g.cc && !g.ccSent)"><b>1. Gửi Cậu Chuột:</b><button class="btn xs pri" @click="gmCcCopy(g)" :disabled="!!g.done" x-text="(g.ccCopied ? '✓ Đã copy · copy lại' : 'Copy ' + g.members.filter(m => m.ok).length + ' mail gửi Cậu Chuột')"></button><span class="mute">gửi xong bấm bước 2.</span></div>
               <template x-for="m in g.members" :key="m.email">
                 <label class="row" style="gap:8px;padding:3px 0;font-size:13px;flex-wrap:wrap;cursor:pointer">
                   <input type="checkbox" x-model="m.ok" :disabled="!!g.done || !!g.busy || !!m.sent" @change="g.cf = false">
@@ -521,8 +523,9 @@
                 </label>
               </template>
               <div class="row" style="gap:8px;margin-top:6px;flex-wrap:wrap">
-                <button class="btn pri sm" x-show="!g.done" @click="gmRun(g)" :disabled="!gmCan(g)" x-text="g.busy ? (typeof g.busy === 'string' ? g.busy : 'Đang ghi…') : (g.cf ? 'Bấm lần nữa để ghi' : (g.cc ? '3. ✓ Đã gửi Cậu Chuột → chuyển data vào ' : '3. ✓ Đã mời → chuyển data vào ') + (g.rn || '…'))"></button>
-                <span class="mute" style="font-size:12px" x-show="!g.done && g.rn && !gmOwn(g)">Ghi = gắn FR vào fam, chuyển từng khách sang (trạng thái Chờ join), dòng cũ thành trống.</span>
+                <button class="btn pri sm" x-show="(g.cc && !g.ccSent)" @click="gmCcSent(g)" :disabled="!!g.busy || !g.members.some(m => m.ok)" x-text="g.busy ? 'Đang ghi…' : (g.cf ? 'Bấm lần nữa để ghi' : '2. ✓ Đã gửi Cậu Chuột → ghi chú chờ báo fam')"></button>
+                <button class="btn pri sm" x-show="!g.done && !(g.cc && !g.ccSent)" @click="gmRun(g)" :disabled="!gmCan(g)" x-text="g.busy ? (typeof g.busy === 'string' ? g.busy : 'Đang ghi…') : (g.cf ? 'Bấm lần nữa để ghi' : (g.ccSent ? '3. ✓ Cậu Chuột đã mời → chuyển data vào ' : '3. ✓ Đã mời → chuyển data vào ') + (g.rn || '…'))"></button>
+                <span class="mute" style="font-size:12px" x-show="!(g.cc && !g.ccSent) && !g.done && g.rn && !gmOwn(g)">Ghi = gắn FR vào fam, chuyển từng khách sang (trạng thái Chờ join), dòng cũ thành trống.</span>
               </div>
               <div x-show="g.done" style="color:var(--ok);font-size:13px;margin-top:4px" x-text="g.done"></div>
               <div x-show="!g.done && g.part" style="color:var(--warn);font-size:13px;margin-top:4px" x-text="'Mới xong một phần: ' + g.part"></div>
@@ -559,7 +562,7 @@
               <span class="mono" x-text="x.email"></span>
               <span x-show="x.mailPhu" class="mute" x-text="'· phụ ' + x.mailPhu"></span>
               <span class="mute" x-text="'· ' + (x.arch ? 'vùng lưu (chưa có slot)' : x.rn) + ' · ' + (x.le ? 'Khách lẻ' : 'CTV ' + (x.ctv || '—'))"></span>
-              <span x-show="dlCopied[x.email.toLowerCase()]" style="background:#fff3cd;border-radius:6px;padding:1px 8px;font-size:12px" x-text="'đã copy ' + (dlCopied[x.email.toLowerCase()] || '')"></span>
+              <span x-show="dlCopied[x.email.toLowerCase()]" style="background:#fff3cd;border-radius:6px;padding:1px 8px;font-size:12px" x-text="(/^gửi/.test(dlCopied[x.email.toLowerCase()] || '') ? '🐭 ' : 'đã copy ') + (dlCopied[x.email.toLowerCase()] || '')"></span>
               <span class="grow"></span>
               <button class="btn xs" @click.prevent="dlCopy([x])">Copy</button>
               <button class="btn xs" x-show="x.mailPhu" @click.prevent="dlCopy([x], true)">Copy + phụ</button>
@@ -2858,6 +2861,12 @@ function app() {
     // fam đích: fam chưa có khách nào. Có chủ + renew còn ≥7 ngày → dùng luôn; không thì gắn 1 FR mới vào
     gmFamOpts(g) {
       const used = new Set(this.gm.groups.filter(o => o !== g).map(o => o.rn));
+      if (g.ccSent) {
+        const n = g.members.filter(m => m.ok && !m.sent).length || 1;
+        return (this.allFams || []).filter(f => !f.famState && !used.has(f.rn) && (f.slots || []).filter(s => !s.email).length >= n)
+          .map(f => ({ rn: f.rn, own: !!f.email && f.daysToRenew != null && f.daysToRenew >= 7, label: f.rn + (f.email ? ' · ' + f.email : ' · trống') + ' · còn ' + (f.slots || []).filter(s => !s.email).length + ' slot' }))
+          .sort((a, b) => +((a.rn.match(/\d+/) || [0])[0]) - +((b.rn.match(/\d+/) || [0])[0]));
+      }
       return (this.allFams || []).filter(f => !(f.customers || []).length && !f.famState && ['Trống', 'Còn slot', ''].includes(f.status || '') && (f.slots || []).filter(s => !s.email).length >= 5 && !used.has(f.rn) && !f.blockedUntil)
         .map(f => ({ rn: f.rn, own: !!f.email && f.daysToRenew != null && f.daysToRenew >= 7, label: f.rn + (f.email && f.daysToRenew != null && f.daysToRenew >= 7 ? ' · có chủ, renew còn ' + f.daysToRenew + ' ngày' : ' · trống, gắn FR mới') }))
         .sort((a, b) => (b.own - a.own) || (+((a.rn.match(/\d+/) || [0])[0]) - +((b.rn.match(/\d+/) || [0])[0])));
@@ -2873,12 +2882,12 @@ function app() {
       return ny + '-' + String(nm).padStart(2, '0') + '-' + String(Math.min(d, new Date(ny, nm, 0).getDate())).padStart(2, '0');
     },
     gmPlan() {
-      const g = this.gm, keep = g.groups.filter(o => o.done || o.busy);
+      const g = this.gm, keep = g.groups.filter(o => o.done || o.busy || o.ccSent);
       const taken = new Set(keep.flatMap(o => o.members.map(m => m.email.toLowerCase())));
       const ready = g.items.filter(x => x.kind === 'ok' && !taken.has(String(x.cus.email).toLowerCase()));
       g.groups = keep;
       for (let i = 0; i < ready.length; i += 5) {
-        const o = { key: 'g' + Date.now() + i, rn: '', frRow: '', renew: '', members: ready.slice(i, i + 5).map(x => ({ email: x.cus.email, ok: true, cus: x.cus, via: x.via })), busy: false, cf: false, done: '', err: '', code: '', cc: false, ccCopied: false };
+        const o = { key: 'g' + Date.now() + i, rn: '', frRow: '', renew: '', members: ready.slice(i, i + 5).map(x => ({ email: x.cus.email, ok: true, cus: x.cus, via: x.via })), busy: false, cf: false, done: '', err: '', code: '', cc: false, ccCopied: false, ccSent: '' };
         g.groups.push(o);
         const fo = this.gmFamOpts(o)[0]; o.rn = fo ? fo.rn : '';
         const fr = this.gmFrOpts(o)[0]; o.frRow = fr ? String(fr.row) : ''; o.renew = this.gmNextMonth(fr);
@@ -2886,11 +2895,25 @@ function app() {
     },
     gmPickFr(g, row) { g.frRow = row; g.renew = this.gmNextMonth(this.gmFr(g)); g.cf = false; },
     async gmCode(g) { const L = this.gmLogin(g); if (!L || !L.twofa) return; g.code = await totp(L.twofa); this.copy(g.code, 'Đã copy mã 2FA ' + g.code); },
+    gmNow() { const d = new Date(Date.now() + 7 * 3600e3); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0') + ' ' + String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0'); },
     gmCcCopy(g) {
-      const L = this.gmLogin(g); if (!L) return;
       const xs = g.members.filter(m => m.ok).map(m => m.email);
-      const t = 'Mời giùm fam ' + g.rn + ' (' + xs.length + ' mail)\nĐăng nhập: ' + L.email + (L.pass ? '\nPass: ' + L.pass : '') + (L.mkp ? '\nMKP: ' + L.mkp : '') + '\nMời:\n' + xs.join('\n');
-      this.copy(t, 'Đã copy tin gửi Cậu Chuột'); g.ccCopied = true;
+      this.copy('Nhờ mời giùm ' + xs.length + ' mail:\n' + xs.join('\n'), 'Đã copy ' + xs.length + ' mail gửi Cậu Chuột'); g.ccCopied = true;
+    },
+    // đã gửi Cậu Chuột (chưa biết fam): ghi chú ở Cần xử lý, giữ lô ở đây chờ Cậu Chuột báo fam
+    async gmCcSent(g) {
+      if (!g.cf) { g.cf = true; setTimeout(() => { g.cf = false; }, 4000); return; }
+      g.cf = false; g.busy = true; g.err = '';
+      const xs = g.members.filter(m => m.ok).map(m => m.email), at = this.gmNow();
+      try {
+        await this.api({ action: 'note', rn: 'Cậu Chuột', text: '🐭 ' + at + ' gửi Cậu Chuột mời ' + xs.length + ' mail (chưa biết fam): ' + xs.join(', ') + ' → Cậu Chuột báo fam thì vào Gom mời (lô vẫn còn đó, hoặc dán lại các mail này) chọn fam rồi bấm ghi.' });
+        this.openNotes++; this._notesOnce = false;
+        g.ccSent = at;
+        const m = { ...this.dlCopied }; xs.forEach(e => m[e.toLowerCase()] = 'gửi Cậu Chuột ' + at); this.dlCopied = m;
+        try { localStorage.setItem('tf_dlCopied', JSON.stringify(m)); } catch (_) { /* bỏ qua */ }
+        g.rn = ''; g.frRow = '';
+      } catch (e) { g.err = 'Chưa ghi được: ' + e.message; }
+      g.busy = false;
     },
     gmCopy(g) { const xs = g.members.filter(m => m.ok).map(m => m.email); this.copy(xs.join(', '), 'Đã copy ' + xs.length + ' mail — dán vào ô mời của Google'); },
     gmCan(g) { return !!g.rn && g.members.some(m => m.ok && !m.sent) && (this.gmOwn(g) || !!g.frRow) && !g.busy && !g.done; },
@@ -2944,8 +2967,8 @@ function app() {
       // nhờ Cậu Chuột mời: ghi chú ở Cần xử lý để quay lại kiểm tra ai đã vào
       if (g.cc && done.length) {
         const d = new Date(Date.now() + 7 * 3600e3), at = String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0') + ' ' + String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
-        const txt = '🐭 ' + at + ' nhờ Cậu Chuột mời ' + done.length + ' mail vào ' + f.rn + ': ' + done.map(m => m.email).join(', ') + ' → kiểm tra ai đã vào rồi đóng ghi chú này.';
-        try { await this.api({ action: 'note', rn: f.rn, text: txt }); this.openNotes++; this._notesOnce = false; g.ccNoted = true; if (g.done) g.done += ' 🐭 Đã ghi chú ở Cần xử lý để quay lại kiểm tra.'; }
+        const txt = '🐭 ' + at + ' Cậu Chuột đã mời ' + done.length + ' mail vào ' + f.rn + (g.ccSent ? ' (gửi lúc ' + g.ccSent + ')' : '') + ': ' + done.map(m => m.email).join(', ') + ' → kiểm tra ai đã vào rồi đóng ghi chú này (đóng luôn ghi chú "gửi Cậu Chuột" cũ).';
+        try { await this.api({ action: 'note', rn: f.rn, text: txt }); this.openNotes++; this._notesOnce = false; g.ccNoted = true; if (g.done) g.done += ' 🐭 Đã ghi chú ở Cần xử lý.'; }
         catch (e) { g.err = (g.err ? g.err + ' · ' : '') + 'Chưa ghi được ghi chú Cậu Chuột: ' + e.message; }
       }
       this.allStale = true; this.bg(() => this.loadAll()); this.bg(() => this.loadSlots());
