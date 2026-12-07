@@ -75,3 +75,8 @@ select cron.schedule('desk-inbox-retry', '*/10 * * * *',
 -- Tab Research (dự án crypto đã soi): cho phép kind 'research' trên bảng đã có
 alter table public.desk_docs drop constraint if exists desk_docs_kind_check;
 alter table public.desk_docs add constraint desk_docs_kind_check check (kind in ('settings','day','note','research'));
+
+-- Tab Mục tiêu: nhắc chấm điểm ngày 21:45 giờ VN (14:45 UTC) qua bot (3 việc chính buổi sáng đi kèm tin 8:05)
+select cron.unschedule('desk-coach-eve') where exists (select 1 from cron.job where jobname = 'desk-coach-eve');
+select cron.schedule('desk-coach-eve', '45 14 * * *',
+  $$ select net.http_get('https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/desk-bot?coach_eve=1') $$);
