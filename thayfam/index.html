@@ -332,6 +332,10 @@
         <span class="grow" x-text="'🔎 ' + checkDue().length + ' fam đã mời khách ≥' + slotPendingH + 'h mà chưa kiểm tra ai vào: ' + checkDue().map(f => f.rn).slice(0, 12).join(', ') + (checkDue().length > 12 ? '…' : '')"></span>
         <button class="btn sm" @click="view='main'; tab='slots'; once('slots'); slotFilter='late'">Kiểm tra</button>
       </div>
+      <div class="row" x-show="noOwnerFams().length && me.role!=='ctv'" style="background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:10px">
+        <span class="grow" x-text="'🐭 ' + noOwnerFams().length + ' fam có khách nhưng CHƯA CÓ CHỦ: ' + noOwnerFams().map(f => f.rn + (ccOf(f) ? (ccOf(f).fam ? ' (CC báo ' + ccOf(f).fam + ')' : ' (chờ Cậu Chuột)') : '')).join(', ')"></span>
+        <button class="btn sm" @click="view='main'; tabL='cc'; ccQ=''; once('notes')">Xem lô Cậu Chuột</button>
+      </div>
       <div class="row" x-show="blocksDue && can('blocks') && tabL!=='blocks'" style="background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:10px">
         <span class="grow" x-text="'⚠️ ' + blocksDue + ' fam đã đến hoặc sắp đến ngày mời lại (Google chặn mời trước đó).'"></span>
         <button class="btn sm" @click="view='main'; tabL='blocks'; loadBlocks()">Xem</button>
@@ -985,6 +989,13 @@
               <button class="btn sm" x-show="can('note')" @click="noteFor = noteFor===f.rn ? '' : f.rn; noteText=''" title="Ghi chú cho admin">Ghi chú</button>
               <button class="btn pri sm" x-show="can('complete')" @click="openSwap(f)" :disabled="!frs.length">Thay fam</button>
             </div>
+            <template x-if="noOwner(f)">
+              <div style="margin:0 14px 10px;padding:9px 12px;border-radius:6px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);font-size:13.5px">
+                <b x-text="ccOf(f) ? '🐭 Lô Cậu Chuột · ' : '⚠ '"></b><b>Fam chưa có chủ</b> — <span x-text="(f.customers || []).length + ' khách đang nằm đây nhưng chưa có ID / pass / ngày renew.'"></span>
+                <span x-show="ccOf(f)" x-text="ccOf(f) ? (ccOf(f).fam ? ' Cậu Chuột đã báo chủ fam: ' + ccOf(f).fam + ' (' + ccOf(f).famAt + ') — chưa nhập vào sheet.' : ' Gửi Cậu Chuột ' + ccOf(f).at + ', chờ báo mail chủ fam.') : ''"></span>
+                <button class="btn xs" x-show="ccOf(f)" style="margin-left:6px" @click="view='main'; tabL='cc'; ccQ = f.rn; once('notes')">Mở lô</button>
+              </div>
+            </template>
             <template x-if="botRep(f).length || (f.report && f.report.reinvites.length)">
               <div class="rep">
                 <div class="row" style="gap:8px;align-items:center" x-show="botRep(f).length">
@@ -2651,6 +2662,7 @@ function app() {
         if (this.can('all')) this.warmSearch();
         if (this.can('slots')) this.bg(() => { if (!this.slotsLoaded && !this.slotsLoading) return this.loadSlots(); });
         if (this.can('review') && !this._reviewed) { this._reviewed = true; this.bg(() => this.loadReview()); }
+        if (this.me.role === 'admin' && !this._notesOnce) { this._notesOnce = true; this.bg(() => this.loadNotes()); }
         if (this.can('mailLog') && !this._mailLoaded) { this._mailLoaded = true; this.bg(() => this.loadMailLog()); }
         this.frsAll = d.frs || [];
         this.frs = d.frs.filter(x => !this.skipped.includes(x.row));
@@ -2956,6 +2968,9 @@ function app() {
       } catch (e) { F.err = e.message; }
       F.busy = false;
     },
+    noOwner(f) { return !!f && !f.email && (f.customers || []).some(c => c.email); },
+    noOwnerFams() { return (this.allFams || []).filter(f => this.noOwner(f)); },
+    ccOf(f) { return this.ccLots().find(l => l.code === f.rn && l.open) || null; },
     ccMatch(l) { const q = this.ccQ.trim().toLowerCase(); return !q || l.code.toLowerCase() === q || l.mails.some(e => e.toLowerCase().indexOf(q) >= 0) || (l.fam || '').toLowerCase().indexOf(q) >= 0; },
     ccMsg(code, mails) { return 'Lô ' + code + ' — nhờ mời giùm ' + mails.length + ' mail (mời xong báo lại mình: ' + code + ' + mail chủ fam nhé):\n' + mails.join('\n'); },
     async ccNextCode() {
