@@ -1488,7 +1488,9 @@ async function tuanDone(x: { email?: string; months?: number; kind?: string; hsd
   }
   const bal = price ? await tdAdd({ at: Date.now(), email: e, kind, months, price, hsd: x.hsd, rn: x.rn, via: x.aid ? "tuan" : "web", aid: x.aid }) : tdBal(await tdGet());
   const txt = `✅ <b>${esc(e)}</b>: ${kind === "renew" ? `đã gia hạn ${months}th` : `đã mời + ghi đơn mới ${months}th${x.rn ? "" : ""}`}${x.hsd ? ` → HSD <b>${esc(x.hsd)}</b>` : ""}\n${price ? `+${money(price)} · ` : "⚠️ chưa có giá gói này (DNC cộng tay) · "}công nợ: <b>${money(bal)}</b>${kind === "new" ? "\nBáo khách mở Gmail bấm <b>Chấp nhận lời mời</b>." : ""}`;
-  const g = await tuanSay(txt, mid ? { reply_parameters: { message_id: mid, allow_sending_without_reply: true } } : {}).catch(() => ({ ok: false }));
+  let inv = false;
+  if (kind === "renew") { try { tfCache.clear(); inv = await pushInvite(e, await tfFind(e), x.hsd || ""); } catch (_) { /* tra lỗi thì thôi */ } }
+  const g = await tuanSay(txt + (inv ? "\n⏳ Khách chưa được mời — DNC mời ngay, mời xong bot báo." : ""), mid ? { reply_parameters: { message_id: mid, allow_sending_without_reply: true } } : {}).catch(() => ({ ok: false }));
   if (dmid) await tg("editMessageText", { chat_id: CHAT, message_id: dmid, text: `✅ <b>${esc(e)}</b>: đã ${kind === "renew" ? "gia hạn" : "ghi đơn mới"} trên web · +${money(price)} · công nợ Tuấn ${money(bal)}`, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => {});
   return { ok: !!g.ok, price, bal };
 }
@@ -2166,6 +2168,23 @@ async function renewPut(m: Record<string, RenewP>) {
 }
 const newHsdOf = (hsd: string, months: number, base: string) => { const v = base === "today" ? Date.parse(today() + "T00:00:00Z") : pDate(hsd); return v == null ? "—" : dmyU(addMonthsU(v, months)); };
 function famBadOf(f: any) { return f.famState || (f.status && !["FULL", "Còn slot", "Còn slot(đang check)"].includes(f.status)) || (f.daysToRenew != null && f.daysToRenew < 0); }
+/* gia hạn xong mà khách CHƯA MỜI (hoặc fam lỗi) → luôn push riêng cho DNC + ghi 1 việc vào Desk, không để trôi */
+const needInvite = (r: any) => !!(r && !r.phuOf && r.c && (r.c.invited === false || famBadOf(r.f)));
+async function pushInvite(email: string, r: any, hsd = "") {
+  if (!needInvite(r)) return false;
+  const f = r.f || {}, why = r.c.invited === false ? "đang <b>CHƯA MỜI</b>" : `fam ${esc(f.rn)} đang lỗi/Banned`;
+  const txt = `📨 <b>CẦN MỜI NGAY</b> · <code>${esc(email)}</code>
+Đã gia hạn${hsd ? ` → HSD <b>${esc(hsd)}</b>` : ""} nhưng khách ${why}.
+Fam: <b>${esc(f.rn || "—")}</b> · CTV ${esc(normCtv(r.c.ctv))}${f.status ? ` · ${esc(f.status)}` : ""}
+→ Mời trên Thay Fam (Cần mời) rồi bấm <i>Đã mời</i>.`;
+  await say(txt, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam · Cần mời", url: "https://godnc.com/thayfam/" }]] } }).catch(() => {});
+  try {   // việc trong Desk (shop, hạn hôm nay) — đã có việc mở cho mail này thì thôi
+    const uid = await owner(), title = `Mời ${email} (${f.rn || "fam?"}) — gia hạn rồi, chưa mời`;
+    const { data: ex } = await db.from("desk_inbox").select("id").eq("user_id", uid).in("status", ["inbox", "todo", "waiting"]).ilike("title", `Mời ${email}%`).limit(1);
+    if (!ex?.length) await db.from("desk_inbox").insert({ user_id: uid, src: "telegram", raw: title, title, kind: "shop", status: "todo", due: today(), ai: { src: title, title, kind: "shop", pending: false } });
+  } catch (e) { console.error("invite desk", (e as Error).message); }
+  return true;
+}
 function renewCard(p: RenewP, r: any): { text: string; kb: any } {
   const PL = p.product === "YoutubePlus" ? "YTB Plus" : "YTB";
   if (!r) return { text: p.isNew ? `🆕 <b>Đơn mới ${PL} ${p.months}th</b> · <code>${esc(p.email)}</code>\nĐã vào tab Lệnh → chọn fam rồi Duyệt ở đó.` : `❓ <b>${esc(p.email)}</b> — gia hạn ${p.months}th\nKhông có trong Kho TK → là đơn mới, xử lý ở tab Lệnh.`, kb: null };
@@ -2176,6 +2195,7 @@ function renewCard(p: RenewP, r: any): { text: string; kb: any } {
     `${esc(f.rn)} · CTV ${esc(normCtv(c.ctv))}${exp ? ` · <b>đã hết ${-c.daysLeft} ngày</b>` : ""}`,
     `HSD ${shortD(c.hsd) || "—"} → <b>${newHsdOf(c.hsd, p.months, p.base)}</b> ${p.base === "today" ? "(tính từ hôm nay)" : "(nối tiếp HSD cũ)"}`];
   if (c.daysLeft != null && c.daysLeft > 25) lines.push(`<i>Còn ${c.daysLeft} ngày — kiểm tra có phải đã gia hạn rồi không.</i>`);
+  if (c.invited === false) lines.push(`📨 Khách <b>CHƯA MỜI</b> → cứ Duyệt gia hạn trước, bot push nhắc mời ngay sau đó.`);
   if (famBadOf(f)) lines.push(`⚠️ Fam ${esc(f.rn)} đang lỗi/Banned → duyệt xong cần mời khách vào fam mới.`);
   const row1: any[] = [{ text: "✅ Duyệt", callback_data: "" }];
   if (exp) row1.push({ text: p.base === "today" ? "↩️ Nối HSD cũ" : "📅 Tính từ hôm nay", callback_data: "" });
@@ -2288,11 +2308,13 @@ async function renewCallback(q: any, a: string, id: string) {
       if (x.tcRow) lines.push(`Tài chính dòng ${x.tcRow}: giá ${vnd(x.price)}, HH ${vnd(x.hh)}, lãi ${vnd(x.profit)}`);
       lines.push(x.sync && x.sync.ok ? "Đã ghi data gốc." : `⚠️ CHƯA ghi data gốc${x.sync?.error ? ": " + esc(x.sync.error) : ""} → tab Đồng bộ đẩy lại.`);
     }
-    if (famBadOf(r.f) || p.base === "today") lines.push(famBadOf(r.f) ? `⚠️ Fam ${esc(r.f.rn)} đang lỗi → mời khách vào fam mới trên Thay Fam.` : `⚠️ Tính từ hôm nay (khách mua lại) → kiểm tra khách còn trong ${esc(r.f.rn)} không, không thì mời vào fam mới.`);
+    const inv = await pushInvite(r.c.email, r, x.hsd || x.newHsd || "");
+    if (inv) lines.push(r.c.invited === false ? `📨 Khách CHƯA MỜI → đã push nhắc mời + ghi việc vào Desk.` : `📨 Đã push nhắc mời + ghi việc vào Desk.`);
+    if (!inv && p.base === "today") lines.push(`⚠️ Tính từ hôm nay (khách mua lại) → kiểm tra khách còn trong ${esc(r.f.rn)} không, không thì mời vào fam mới.`);
     if (sent) lines.push("Đã nhắn khách lẻ qua bot.");
     if (p.tuan) {
       const bal = await tdAdd({ at: Date.now(), email: r.c.email, kind: "renew", months: p.months, price: p.tuan.price, old: x.oldHsd || r.c.hsd, hsd: x.hsd || x.newHsd, rn: r.f?.rn, via: "bot", product: p.product });
-      const g = await tuanSay(`✅ Đã gia hạn ${esc(r.c.email)} | ${p.product === "YoutubePlus" ? "ytb plus" : "ytb"} ${p.months}th | ${esc(x.oldHsd || r.c.hsd || "")} → <b>${esc(x.hsd || x.newHsd || "")}</b>\n+${money(p.tuan.price)} · công nợ: <b>${money(bal)}</b>`, { reply_parameters: { message_id: p.tuan.mid, allow_sending_without_reply: true } }).catch(() => ({ ok: false }));
+      const g = await tuanSay(`✅ Đã gia hạn ${esc(r.c.email)} | ${p.product === "YoutubePlus" ? "ytb plus" : "ytb"} ${p.months}th | ${esc(x.oldHsd || r.c.hsd || "")} → <b>${esc(x.hsd || x.newHsd || "")}</b>\n+${money(p.tuan.price)} · công nợ: <b>${money(bal)}</b>${inv ? "\n⏳ Khách chưa được mời — DNC mời ngay, mời xong bot báo." : ""}`, { reply_parameters: { message_id: p.tuan.mid, allow_sending_without_reply: true } }).catch(() => ({ ok: false }));
       lines.push(`Công nợ Tuấn: <b>${money(bal)}</b>${g.ok ? " · đã báo nhóm" : " · ⚠️ chưa báo được nhóm"}`);
       if (x.price != null && Number(x.price) !== p.tuan.price) lines.push(`⚠️ Tài chính ghi ${vnd(x.price)}, giá Tuấn ${money(p.tuan.price)} — sửa trong sheet`);
     }
