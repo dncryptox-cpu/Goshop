@@ -517,6 +517,7 @@ async function digest() {
   // Gộp: việc shop (Hôm nay) + Desk vào 1 tin buổi sáng
   const deskText = (L.late.length || L.dueToday.length || L.fresh.length) ? `${L.later ? `<i>${L.later} mục hẹn sau/đang chờ</i>\n` : ""}${L.text}` : "";
   await sendBrief(deskText);
+  try { await coachMorning(); } catch (e) { console.error("coach morning", (e as Error).message); await say(`⚠️ Trợ lý mục tiêu chưa lên được 3 việc: ${esc((e as Error).message)}`).catch(() => {}); }
   try { await cusRemind(); } catch (e) { console.error("cus remind", (e as Error).message); await say(`⚠️ Nhắc đến hạn qua bot khách lỗi: ${esc((e as Error).message)}`).catch(() => {}); }
   return { sent: true };
 }
@@ -2611,6 +2612,136 @@ async function brainToday() {
   return { shop, desk: { tre: desk.filter((x) => x.tre), hom_nay: desk.filter((x) => x.han === t), moi: desk.filter((x) => !x.han && x.trang_thai !== "waiting").slice(0, 15) } };
 }
 
+/* ---------- TRỢ LÝ MỤC TIÊU (tab Mục tiêu trên Desk + tin sáng 8:05 / tối 21:45 qua bot) ----------
+   Mục tiêu: desk_docs settings/goals. Số liệu từng ngày: desk_docs day/<ngày>.data.g = {top3, trades, shopMin, longv, shorts, note, coach}.
+   AI: Claude (ANTHROPIC_API_KEY) — không có key thì dùng Gemini. */
+const GOALS_DEF = { start: "2026-12-07", days: 90, trade: 1, shop: 60, longv: 2, shorts: 4, why: "" };
+type GDay = { date: string; top3?: { t: string; done?: boolean }[]; trades?: number | null; shopMin?: number; longv?: number; shorts?: number; note?: string; coach?: { score?: number; text?: string } };
+async function coachLoad(from: string, to: string) {
+  const uid = await owner();
+  const [{ data: g }, { data: ds }] = await Promise.all([
+    db.from("desk_docs").select("data").eq("user_id", uid).eq("kind", "settings").eq("key", "goals").maybeSingle(),
+    db.from("desk_docs").select("key,data").eq("user_id", uid).eq("kind", "day").gte("key", from).lte("key", to),
+  ]);
+  const goals = { ...GOALS_DEF, ...(g?.data?.goals || {}) };
+  const days: GDay[] = (ds || []).map((r: any) => ({ date: r.key, ...(r.data?.g || {}), trades: r.data?.g?.trades ?? (r.data?.tin != null || r.data?.tout != null ? (+r.data.tin || 0) + (+r.data.tout || 0) : null) }));
+  return { goals, days };
+}
+const monOf = (d: string) => { const x = new Date(d + "T00:00:00Z"); return new Date(x.getTime() - ((x.getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10); };
+const addD = (d: string, n: number) => new Date(new Date(d + "T00:00:00Z").getTime() + n * 864e5).toISOString().slice(0, 10);
+function coachFacts(goals: typeof GOALS_DEF, days: GDay[], date: string) {
+  const mon = monOf(date), dn = Math.floor((Date.parse(date) - Date.parse(goals.start)) / 864e5) + 1;
+  const wk = days.filter((d) => d.date >= mon && d.date <= date);
+  const sum = (k: "longv" | "shorts" | "shopMin") => wk.reduce((a, d) => a + (+(d[k] as number) || 0), 0);
+  const fmt = (d: GDay) => `${WD[new Date(d.date + "T00:00:00Z").getUTCDay()]} ${d.date.slice(8)}/${d.date.slice(5, 7)}: lệnh ${d.trades ?? "?"}, shop ${d.shopMin ?? 0}p, video dài ${d.longv || 0}, shorts ${d.shorts || 0}, 3 việc ${(d.top3 || []).filter((x) => x.done).length}/${(d.top3 || []).length}${(d.top3 || []).length ? " [" + d.top3!.map((x) => (x.done ? "✓ " : "✗ ") + x.t).join("; ") + "]" : ""}${d.coach?.score != null ? `, điểm ${d.coach.score}/10` : ""}${d.note ? `, ghi chú: "${d.note.slice(0, 200)}"` : ""}`;
+  return `MỤC TIÊU (thử thách ${goals.days} ngày, bắt đầu ${goals.start}, hôm nay là ngày ${dn}/${goals.days}):
+• Trading: tối đa ${goals.trade} lệnh/ngày, chỉ setup đã plan
+• Shop: tối đa ${goals.shop} phút/ngày
+• YouTube ONESTACK: ${goals.longv} video dài/tuần + ${goals.shorts} shorts/tuần (shorts và bài X cắt từ video dài)
+${goals.why ? `• Vì sao: ${goals.why}\n` : ""}TUẦN NÀY (từ T2 ${mon.slice(8)}/${mon.slice(5, 7)}): video dài ${sum("longv")}/${goals.longv}, shorts ${sum("shorts")}/${goals.shorts}, ngày vượt lệnh ${wk.filter((d) => (d.trades ?? 0) > goals.trade).length}, ngày shop quá giờ ${wk.filter((d) => (d.shopMin || 0) > goals.shop).length}, còn ${6 - Math.round((Date.parse(date) - Date.parse(mon)) / 864e5)} ngày sau hôm nay.
+NHẬT KÝ CÁC NGÀY GẦN ĐÂY:
+${days.filter((d) => d.date <= date).sort((a, b) => a.date.localeCompare(b.date)).slice(-14).map(fmt).join("\n") || "(chưa có)"}`;
+}
+const COACH_SYS = `Bạn là trợ lý mục tiêu của DNC (Dnc, solopreneur ở Nha Trang: shop bán slot YouTube Premium/Netflix/ChatGPT đang thu hẹp dần, đang dồn sức trade crypto 90 ngày và làm kênh YouTube faceless ONESTACK về crypto, đăng X song song).
+DNC tự nhận: làm nhiều việc cùng lúc, rối, không hiệu quả. Việc của bạn: giữ anh ấy bám đúng mục tiêu, cắt bớt việc thừa, nói thẳng như một huấn luyện viên — ngắn, cụ thể, có số, không khen sáo rỗng, không đạo lý dài dòng.
+Nguyên tắc: 1 ngày thắng = xong 3 việc chính. Shop gom làm 1 lần trong khung 1 tiếng. Trading: không có setup thì không vào lệnh — 0 lệnh vẫn là ngày đúng kỷ luật. Video dài là việc quan trọng nhất về dài hạn; shorts/X cắt từ video dài, không làm nội dung riêng.
+Tiếng Việt, không markdown (không **, #, bảng). Ngày dd/mm.`;
+async function coachAI(prompt: string, json: boolean, maxTok = 900) {
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  let text = "", model = "";
+  if (key) {
+    model = Deno.env.get("ANTHROPIC_MODEL") || "claude-sonnet-5-5";
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST", signal: AbortSignal.timeout(90000),
+      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model, max_tokens: maxTok, system: COACH_SYS, messages: [{ role: "user", content: prompt }] }),
+    });
+    if (!r.ok) { const t = (await r.text()).slice(0, 200); console.error("coach claude", r.status, t); throw new Error(r.status === 401 ? "ANTHROPIC_API_KEY sai" : r.status === 429 ? "Claude hết hạn mức, thử lại sau" : `Claude lỗi ${r.status}`); }
+    const j = await r.json(); text = (j.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim(); model = "claude";
+  } else {
+    const gk = Deno.env.get("GEMINI_API_KEY"); if (!gk) throw new Error("chưa có ANTHROPIC_API_KEY (Supabase → Edge Functions → Secrets)");
+    let err = "";
+    for (const m of MODELS) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${gk}`, {
+        method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(45000),
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: COACH_SYS }] }, contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4, ...(json ? { responseMimeType: "application/json" } : {}) } }),
+      });
+      if (!r.ok) { err = `Gemini ${r.status}`; if (r.status === 429) break; continue; }
+      const j = await r.json(); text = (j.candidates?.[0]?.content?.parts || []).map((p: any) => (p.thought ? "" : p.text || "")).join("").trim(); model = "gemini"; break;
+    }
+    if (!text) throw new Error(err || "AI không trả lời");
+  }
+  if (!json) return { text: text.replace(/\*\*/g, ""), model };
+  const m = text.match(/\{[\s\S]*\}/); if (!m) throw new Error("AI trả sai định dạng");
+  return { data: JSON.parse(m[0]), model };
+}
+async function coachRun(mode: string, date: string, body: any = {}) {
+  const ld = await coachLoad(addD(date, -20), date);
+  const goals = body.goals ? { ...GOALS_DEF, ...body.goals } : ld.goals;
+  let days = ld.days;
+  if (Array.isArray(body.days)) { const m = new Map(days.map((d) => [d.date, d])); body.days.forEach((d: GDay) => d?.date && m.set(d.date, d)); days = [...m.values()]; }
+  const facts = coachFacts(goals, days, date);
+  if (mode === "plan") {
+    let ctx = "";
+    try {
+      const t = await brainToday();
+      ctx = `\nVIỆC ĐANG CHỜ TRONG HỆ THỐNG (chỉ để tham khảo, gom các việc shop thành 1 việc ≤${goals.shop} phút):\nShop gấp: ${t.shop.gap.join("; ").replace(/<[^>]+>/g, "") || "không"}\nShop sáng nay: ${t.shop.nay.join("; ").replace(/<[^>]+>/g, "") || "không"}\nDesk trễ hạn: ${t.desk.tre.map((x: any) => x.viec).join("; ") || "không"}\nDesk hôm nay: ${t.desk.hom_nay.map((x: any) => x.viec).join("; ") || "không"}`;
+    } catch (_) { /* thiếu dữ liệu shop vẫn lên kế hoạch được */ }
+    const r = await coachAI(`${facts}${ctx}\n\nHôm nay ${date}. Chọn ĐÚNG 3 việc chính cho hôm nay để tiến gần mục tiêu tuần nhất (ưu tiên phần đang thiếu so với mục tiêu tuần). Mỗi việc cụ thể, làm xong được trong ngày, bắt đầu bằng động từ, ≤ 12 chữ. Thường là: 1 việc video (dài hoặc shorts), 1 việc shop gói gọn, 1 việc trading đúng kỷ luật — nhưng tuỳ tiến độ tuần mà đổi.
+Trả về JSON duy nhất: {"top3":["...","...","..."],"note":"1 câu nhắc quan trọng nhất hôm nay"}`, true, 500);
+    const top3 = (Array.isArray(r.data.top3) ? r.data.top3 : []).map((x: any) => String(typeof x === "string" ? x : x?.t || "").trim()).filter(Boolean).slice(0, 3);
+    if (!top3.length) throw new Error("AI không đưa ra được việc");
+    return { top3, note: String(r.data.note || "").trim(), model: r.model };
+  }
+  if (mode === "score") {
+    const r = await coachAI(`${facts}\n\nChấm điểm NGÀY ${date} theo thang 0–10 dựa trên: xong 3 việc chính, đúng giới hạn lệnh, shop trong giờ, có tiến video. Đưa nhận xét 2–4 câu: làm đúng gì, lệch gì (có số), và 1 điều chỉnh cụ thể cho ngày mai.
+Trả về JSON duy nhất: {"score":số nguyên 0-10,"text":"..."}`, true, 500);
+    const score = Math.max(0, Math.min(10, Math.round(+r.data.score || 0)));
+    return { score, text: String(r.data.text || "").trim(), model: r.model };
+  }
+  if (mode === "week") {
+    const r = await coachAI(`${facts}\n\nViết tổng kết tuần cho DNC (≤ 220 chữ), dùng gạch đầu dòng "• ", 4 phần:
+KẾT QUẢ: so từng mục tiêu tuần, có số.
+CHỖ RÒ RỈ: khuôn mẫu làm anh rối/mất hiệu quả nhìn từ nhật ký (nếu thiếu dữ liệu thì nói thẳng là thiếu, nhắc chấm điểm mỗi tối).
+TUẦN SAU: tối đa 2 thay đổi cụ thể — ưu tiên CẮT BỚT việc hơn là thêm.
+90 NGÀY: đang ở ngày mấy, nhịp hiện tại có kịp không.`, false, 900);
+    return { text: r.text, model: r.model };
+  }
+  throw new Error("mode sai");
+}
+async function coachSaveDay(date: string, patch: Partial<GDay>) {
+  const uid = await owner();
+  const { data } = await db.from("desk_docs").select("data").eq("user_id", uid).eq("kind", "day").eq("key", date).maybeSingle();
+  const cur = data?.data || { kind: "day", date, done: {} };
+  await db.from("desk_docs").upsert({ user_id: uid, kind: "day", key: date, data: { ...cur, g: { ...(cur.g || {}), ...patch } }, updated_at: new Date().toISOString() }, { onConflict: "user_id,kind,key" });
+  return cur.g || {};
+}
+/* tin sáng: chạy sau tin shop trong digest() */
+async function coachMorning() {
+  const date = today();
+  const ex = (await coachLoad(date, date)).days[0];
+  let top3 = (ex?.top3 || []).map((x) => x.t), note = "";
+  if (!top3.length) {
+    const r: any = await coachRun("plan", date);
+    top3 = r.top3; note = r.note;
+    await coachSaveDay(date, { top3: top3.map((t) => ({ t, done: false })) });
+  }
+  await say(`🎯 <b>3 việc chính hôm nay</b>\n${top3.map((t, i) => `${i + 1}. ${esc(t)}`).join("\n")}${note ? `\n\n<i>${esc(note)}</i>` : ""}\n\nXong 3 việc này là ngày thắng. Việc khác để Inbox.`, { reply_markup: { inline_keyboard: [[{ text: "Mở Mục tiêu", url: DESK + "#goal" }]] } });
+}
+/* tin tối 21:45 (pg_cron gọi ?coach_eve=1, mỗi ngày tối đa 1 lần) */
+async function coachEvening() {
+  const uid = await owner(), date = today();
+  const { data: s } = await db.from("desk_docs").select("data").eq("user_id", uid).eq("kind", "settings").eq("key", "coach_eve").maybeSingle();
+  if (s?.data?.last === date) return { skipped: "đã gửi hôm nay" };
+  await db.from("desk_docs").upsert({ user_id: uid, kind: "settings", key: "coach_eve", data: { last: date }, updated_at: new Date().toISOString() }, { onConflict: "user_id,kind,key" });
+  const { goals, days } = await coachLoad(monOf(date), date);
+  const d = days.find((x) => x.date === date) || { date } as GDay;
+  const wk = (k: "longv" | "shorts") => days.reduce((a, x) => a + (+(x[k] as number) || 0), 0);
+  const t3 = d.top3 || [];
+  await say(`🌙 <b>Chấm điểm ngày</b>\n${t3.length ? t3.map((x) => `${x.done ? "✅" : "⬜"} ${esc(x.t)}`).join("\n") : "Chưa đặt 3 việc chính."}\n\nLệnh: ${d.trades ?? 0}/${goals.trade} · Shop: ${d.shopMin || 0}/${goals.shop}p\nTuần: video dài ${wk("longv")}/${goals.longv} · shorts ${wk("shorts")}/${goals.shorts}\n\nĐánh dấu việc xong, ghi số liệu rồi bấm <b>Chấm điểm ngày</b>. Xong thì tắt máy.`, { reply_markup: { inline_keyboard: [[{ text: "Chấm điểm trên Desk", url: DESK + "#goal" }]] } });
+  return { sent: true };
+}
+
 /* Telegram: hội thoại gần nhất lưu ở desk_docs settings/tf_chat (hết hạn sau 2 tiếng) */
 async function tfChatGet() {
   const { data } = await db.from("desk_docs").select("data").eq("user_id", await owner()).eq("kind", "settings").eq("key", "tf_chat").maybeSingle();
@@ -2882,6 +3013,7 @@ Deno.serve(async (req) => {
       try {
         if (b.op === "models") return J({ ok: true, gemini: !!Deno.env.get("GEMINI_API_KEY"), claude: !!Deno.env.get("ANTHROPIC_API_KEY") });
         if (b.op === "today") { if (b.fresh) briefCache = null; return J({ ok: true, ...(await brainToday()) }); }
+        if (b.op === "coach") { const date = /^\d{4}-\d{2}-\d{2}$/.test(b.date || "") ? b.date : today(); return J({ ok: true, ...(await coachRun(String(b.mode || ""), date, b)) }); }
         const q = String(b.q || "").trim().slice(0, 3000); if (!q) return J({ ok: false, error: "trống" });
         const hist: Turn[] = (Array.isArray(b.history) ? b.history : []).filter((h: any) => (h.role === "user" || h.role === "model") && typeof h.text === "string").map((h: any) => ({ role: h.role, text: h.text.slice(0, 4000) }));
         const r = await askBrain(q, hist, b.model === "claude" ? "claude" : "gemini");
@@ -2901,6 +3033,7 @@ Deno.serve(async (req) => {
       catch (e) { return J({ ok: false, error: (e as Error).message }); }
     }
     if (url.searchParams.has("digest")) return ok(await digest());
+    if (url.searchParams.has("coach_eve")) return ok(await coachEvening());
     if (url.searchParams.has("retry")) {
       // cron gọi: trả lời ngay, thử lại chạy nền (mỗi mục có thể mất tới ~60s khi Gemini bận)
       const p = retryPending().catch((e) => console.error("retry", e));
