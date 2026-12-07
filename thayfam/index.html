@@ -328,17 +328,11 @@
       </div>
 
       <div class="err" x-show="error" x-text="error"></div>
-      <div class="row" x-show="checkDue().length && tab!=='slots' && me.role!=='ctv'" style="background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:10px">
-        <span class="grow" x-text="'🔎 ' + checkDue().length + ' fam đã mời khách ≥' + slotPendingH + 'h mà chưa kiểm tra ai vào: ' + checkDue().map(f => f.rn).slice(0, 12).join(', ') + (checkDue().length > 12 ? '…' : '')"></span>
-        <button class="btn sm" @click="view='main'; tab='slots'; once('slots'); slotFilter='late'">Kiểm tra</button>
-      </div>
-      <div class="row" x-show="noOwnerFams().length && me.role!=='ctv'" style="background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:10px">
-        <span class="grow" x-text="'🐭 ' + noOwnerFams().length + ' fam có khách nhưng CHƯA CÓ CHỦ: ' + noOwnerFams().map(f => f.rn + (ccOf(f) ? (ccOf(f).fam ? ' (CC đã mời' + (ccOf(f).fam.indexOf('@') > 0 ? ', chủ ' + ccOf(f).fam : '') + ')' : ' (chờ Cậu Chuột mời)') : '')).join(', ')"></span>
-        <button class="btn sm" @click="view='main'; tabL='cc'; ccQ=''; once('notes')">Xem lô Cậu Chuột</button>
-      </div>
-      <div class="row" x-show="blocksDue && can('blocks') && tabL!=='blocks'" style="background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:10px">
-        <span class="grow" x-text="'⚠️ ' + blocksDue + ' fam đã đến hoặc sắp đến ngày mời lại (Google chặn mời trước đó).'"></span>
-        <button class="btn sm" @click="view='main'; tabL='blocks'; loadBlocks()">Xem</button>
+      <!-- nhắc việc gọn 1 dòng (ít xem) — bấm chip để mở nơi xử lý, rê chuột xem danh sách fam -->
+      <div class="row" x-show="(checkDue().length && tab!=='slots' && me.role!=='ctv') || (noOwnerFams().length && me.role!=='ctv') || (blocksDue && can('blocks') && tabL!=='blocks')" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:12.5px">
+        <button class="btn xs" x-show="checkDue().length && tab!=='slots' && me.role!=='ctv'" style="color:var(--warn)" :title="'Đã mời ≥' + slotPendingH + 'h, chưa kiểm tra ai vào: ' + checkDue().map(f => f.rn).join(', ')" @click="view='main'; tab='slots'; once('slots'); slotFilter='late'" x-text="'🔎 ' + checkDue().length + ' fam chưa kiểm tra'"></button>
+        <button class="btn xs" x-show="noOwnerFams().length && me.role!=='ctv'" style="color:var(--warn)" :title="'Có khách nhưng chưa có chủ: ' + noOwnerFams().map(f => f.rn + (ccOf(f) ? (ccOf(f).fam ? ' (CC đã mời' + (ccOf(f).fam.indexOf('@') > 0 ? ', chủ ' + ccOf(f).fam : '') + ')' : ' (chờ Cậu Chuột mời)') : '')).join(', ')" @click="view='main'; tabL='cc'; ccQ=''; once('notes')" x-text="'🐭 ' + noOwnerFams().length + ' fam chưa có chủ'"></button>
+        <button class="btn xs" x-show="blocksDue && can('blocks') && tabL!=='blocks'" style="color:var(--warn)" title="Fam đã đến hoặc sắp đến ngày mời lại (Google chặn mời trước đó)" @click="view='main'; tabL='blocks'; loadBlocks()" x-text="'⚠️ ' + blocksDue + ' fam tới ngày mời lại'"></button>
       </div>
       <div class="okbox row" x-show="lastDone">
         <span class="grow"><span x-text="lastDone"></span><span x-show="syncInfo" :style="syncInfo.indexOf('⚠') === 0 ? 'color:var(--bad);font-weight:600' : 'color:var(--ok)'" x-text="' ' + syncInfo"></span>
@@ -592,11 +586,11 @@
         </div>
         <div class="cat-hint" x-show="cmdF && CMD_CAT[cmdF]" x-text="(CMD_CAT[cmdF] || {}).hint"></div>
         <template x-for="g in cmdGroups()" :key="g.key">
-          <div class="card" style="padding:10px 12px;margin-bottom:12px" :class="g.cards.some(c => cmdDead(c)) && 'dead-card'" :style="g.cards.some(c => cmdDead(c)) ? 'border:2px solid var(--bad, #c0392b);background:#fdf0ee' : ''">
+          <div class="card" style="padding:10px 12px;margin-bottom:12px" :class="cmdTone(g) && 'dead-card'" :style="cmdTone(g) === 'del' ? 'border:2px solid var(--bad, #c0392b);background:#fdf0ee' : (cmdTone(g) === 'bad' ? 'border:2px solid #d97706;background:#fff6e5' : '')">
             <div class="row" style="gap:8px;font-size:13px">
               <b x-text="(g.qid || g.from) ? '📨 ' + (g.from || 'Bot') : '📋 Dán tay'"></b>
               <span class="cat-tag" x-show="g.cat && CMD_CAT[g.cat] && !g.cards.some(c => cmdDead(c))" :class="'cat-' + g.cat" x-text="(CMD_CAT[g.cat] || {}).ic + ' ' + (CMD_CAT[g.cat] || {}).t"></span>
-              <span x-show="g.cards.some(c => cmdDead(c))" style="background:var(--bad, #c0392b);color:#fff;border-radius:6px;padding:1px 8px;font-weight:700;font-size:12px" x-text="cmdDead(g.cards[0]) || ''"></span>
+              <span x-show="g.cards.some(c => cmdDead(c))" :style="{ background: cmdTone(g) === 'del' ? 'var(--bad, #c0392b)' : '#d97706' }" style="color:#fff;border-radius:6px;padding:1px 8px;font-weight:700;font-size:12px" x-text="cmdDead(g.cards[0]) || ''"></span>
               <span class="mute" x-text="g.at || ''"></span>
               <span x-show="g.dupAt.length" class="dup-tag" style="background:#fff3cd;border-radius:6px;padding:1px 8px;font-size:12px" x-text="'Báo ' + (g.dupAt.length + 1) + ' lần · trước đó ' + g.dupAt.join(', ')"></span>
               <span class="grow"></span>
@@ -637,7 +631,7 @@
                       · <a href="https://myaccount.google.com/family/details" target="_blank" rel="noopener">Trang Gia đình ↗</a>
                     </div>
                   </template>
-                  <div x-show="c.note" :style="cmdDead(c) ? 'color:var(--bad, #c0392b);font-weight:600' : 'color:var(--warn)'" x-text="c.note"></div>
+                  <div x-show="c.note" :style="cmdDel(c) ? 'color:var(--bad, #c0392b);font-weight:600' : (cmdDead(c) ? 'color:#b45309;font-weight:600' : 'color:var(--warn)')" x-text="c.note"></div>
                   <!-- Đổi mail -->
                   <template x-if="c.type==='doimail'"><div style="margin-top:4px">
                     <div x-show="c.cus"><b x-text="(c.cus || {}).email"></b> → <input class="mono" x-model="c.newEmail" style="width:240px"> <span class="mute">(mail cũ lưu vào Mail phụ, HSD giữ nguyên)</span></div>
@@ -2776,7 +2770,8 @@ function app() {
     },
     // Loại của 1 thẻ (ưu tiên từ trên xuống: fam chết > vùng lưu > fam tới renew > khách hết hạn > chờ join > bình thường)
     CMD_CAT: {
-      dead: { ic: '🗑', t: 'Fam đã xoá / chết', hint: 'Fam đã xoá nhóm / bị quét / banned → không cần mở fam. Gom mời ở khung đỏ phía trên, hoặc Chuyển fam khác + mời từng khách.' },
+      dead: { ic: '🗑', t: 'Fam đã xoá nhóm', hint: 'Fam đã bấm Đã xoá nhóm → không cần mở fam. Gom mời ở khung đỏ phía trên, hoặc Chuyển fam khác + mời từng khách.' },
+      chuaxoa: { ic: '⚠', t: 'Fam lỗi · chưa xoá nhóm', hint: 'Fam bị quét / banned / lỗi nhưng CHƯA xoá nhóm → đăng nhập fam xoá nhóm rồi bấm 🗑 Đã xoá nhóm trên thẻ fam (khách tự vào khung Gom mời), hoặc Chuyển fam khác + mời từng khách.' },
       luu: { ic: '📦', t: 'Vùng lưu', hint: 'Khách chưa có slot → Tìm fam mời lại (hoặc gom mời ở khung đỏ).' },
       renew: { ic: '⏰', t: 'Fam tới hạn renew', hint: 'Đăng nhập fam xem Google One đã gia hạn chưa. Fam còn chạy thì mời lại khách rồi Xong; fam chết thì Chuyển fam khác + mời. Các khách cùng fam xếp cạnh nhau — xử lý 1 lần.' },
       hethan: { ic: '💸', t: 'Khách hết hạn', hint: 'Khách đã hết HSD → mất pre là đúng. Nhắn khách gia hạn, chưa cần mời lại.' },
@@ -2796,7 +2791,7 @@ function app() {
       if (c.type !== 'loi') return this.CMD_CAT[c.type] ? c.type : 'chon';
       const k = c.cus; if (!k) return 'khong';
       if (k.arch) return 'luu';
-      if (this.cmdDead(c)) return 'dead';
+      if (this.cmdDead(c)) return this.cmdDel(c) ? 'dead' : 'chuaxoa';
       if (k.famRenew != null && k.famRenew <= 0) return 'renew';
       if (k.daysLeft != null && k.daysLeft < 0) return 'hethan';
       if (k.nojoin || this.inviteLock(k)) return 'cho';
@@ -3344,10 +3339,14 @@ function app() {
     // Fam đã chết (đã xoá nhóm / bị quét / Banned / Trống) → bôi đỏ cả khung
     cmdDead(c) {
       const k = c && c.st === 'ready' && c.cus; if (!k || k.arch) return '';
-      if (k.famState) return k.famState.toUpperCase() + ' · ' + k.rn;
-      if (k.famStatus && !['FULL', 'Còn slot', 'Còn slot(đang check)'].includes(k.famStatus)) return String(k.famStatus).toUpperCase() + ' · ' + k.rn;
+      const chua = k.famState === 'Đã xoá nhóm' ? '' : ' · CHƯA XOÁ NHÓM';
+      if (k.famState) return k.famState.toUpperCase() + ' · ' + k.rn + chua;
+      if (k.famStatus && !['FULL', 'Còn slot', 'Còn slot(đang check)'].includes(k.famStatus)) return String(k.famStatus).toUpperCase() + ' · ' + k.rn + chua;
       return '';
     },
+    // fam đã bấm "Đã xoá nhóm" (đỏ, vào khung Gom mời) — khác fam lỗi chưa xoá (cam)
+    cmdDel(c) { const k = c && c.st === 'ready' && c.cus; return !!(k && !k.arch && k.famState === 'Đã xoá nhóm'); },
+    cmdTone(g) { const cs = g.cards.filter(c => this.cmdDead(c)); return !cs.length ? '' : (cs.some(c => this.cmdDel(c)) ? 'del' : 'bad'); },
     cmdParts(t) { const out = []; let i = 0; String(t).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, (m, at) => { if (at > i) out.push({ t: t.slice(i, at) }); out.push({ t: m, e: true }); i = at + m.length; return m; }); if (i < t.length) out.push({ t: t.slice(i) }); return out; },
     cmdLe(c) { const v = String((c.info || {}).ctv || '').trim().toLowerCase(); return !v || v === 'dnc'; },
     cmdMsg(c) {
