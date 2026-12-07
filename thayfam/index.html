@@ -446,6 +446,7 @@
         <div class="ptabs">
           <button class="pt" x-show="can('queue')" :class="tabL==='cmd' && 'on'" @click="tabL='cmd'">🛠 Lệnh<span class="n" :class="cmdOpen() && 'hot'" x-text="cmdOpen()"></span></button>
           <button class="pt" x-show="can('blocks')" :class="tabL==='blocks' && 'on'" @click="tabL='blocks'; once('blocks')">Chặn mời<span class="n" :class="blocksDue && 'hot'" x-text="blocksOpen"></span></button>
+          <button class="pt" x-show="can('complete')" :class="tabL==='cc' && 'on'" @click="tabL='cc'; once('notes')">🐭 Cậu Chuột<span class="n" :class="ccLots().filter(l => !l.fam && l.open).length && 'hot'" x-text="ccLots().filter(l => !l.fam && l.open).length"></span></button>
           <button class="pt" x-show="me.role==='admin'" :class="tabL==='notes' && 'on'" @click="tabL='notes'; once('notes')">Cần xử lý<span class="n" :class="openNotes && 'hot'" x-text="openNotes"></span></button>
         </div>
       <section x-show="tabL==='cmd'">
@@ -481,7 +482,7 @@
           <template x-for="(g, gi) in gm.groups" :key="g.key">
             <div class="card" style="margin:10px 0 0;padding:10px 12px" :style="g.done ? 'opacity:.7' : ''">
               <div class="row" style="gap:6px;flex-wrap:wrap;font-size:13px">
-                <b x-text="'Fam mới ' + (gi + 1) + ' · ' + g.members.filter(m => m.ok).length + ' khách'"></b>
+                <b x-text="(g.ccLot ? '🐭 Lô ' + g.ccLot : 'Fam mới ' + (gi + 1)) + ' · ' + g.members.filter(m => m.ok).length + ' khách'"></b>
                 <span class="mute" x-show="!(g.cc && !g.ccSent)">vào</span>
                 <span class="mute" x-show="(g.cc && !g.ccSent)">→ gửi Cậu Chuột, chưa chọn fam</span>
                 <select x-show="!(g.cc && !g.ccSent)" x-model="g.rn" @change="g.cf = false" :disabled="!!g.done || !!g.busy || !!g.frDone || g.members.some(m => m.sent)" style="max-width:260px">
@@ -498,7 +499,7 @@
                 </span></template>
               </div>
               <label class="row" style="gap:6px;font-size:13px;margin-top:6px;cursor:pointer;width:fit-content"><input type="checkbox" x-model="g.cc" :disabled="!!g.done || !!g.busy || !!g.ccSent || g.members.some(m => m.sent)"> 🐭 Nhờ Cậu Chuột mời giùm (Cậu Chuột tự chọn fam)</label>
-              <div x-show="g.ccSent" style="font-size:13px;margin:6px 0;padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn)" x-text="'🐭 Đã gửi Cậu Chuột lúc ' + g.ccSent + ' · chờ Cậu Chuột báo fam. Báo rồi thì chọn fam ở trên (fam Cậu Chuột đã mời) rồi bấm 3.'"></div>
+              <div x-show="g.ccSent" style="font-size:13px;margin:6px 0;padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn)" x-text="'🐭 Lô ' + (g.ccLot || '') + ' · gửi Cậu Chuột lúc ' + g.ccSent + '. Chọn fam Cậu Chuột báo ở trên rồi bấm nút xanh bên dưới.'"></div>
               <div class="err" x-show="!(g.cc && !g.ccSent) && !gmFamOpts(g).length && !g.rn && !g.done" style="margin-top:4px">Không còn fam trống (0 khách, đủ 5 slot). Thêm dòng fam vào Kho TK trước.</div>
               <div class="err" x-show="!(g.cc && !g.ccSent) && g.rn && !gmOwn(g) && !gmFrOpts(g).length && !g.frRow && !g.done" style="margin-top:4px">Hết FR sẵn sàng. Nhập FR vào Kho TK trước.</div>
               <template x-if="!g.cc && gmLogin(g)">
@@ -793,6 +794,33 @@
             <span class="badge" :class="bk.daysLeft <= 0 ? 'ok' : (bk.daysLeft <= 1 ? 'warn' : 'bad')" x-text="bk.daysLeft <= 0 ? 'Đến ngày mời lại' : 'Mời lại từ ' + bk.due + ' (còn ' + bk.daysLeft + ' ngày)'"></span>
             <button class="btn sm pri" @click="blockOp('done', bk.id)" :disabled="!!blocksBusy">Đã mời được</button>
             <button class="btn sm" @click="blockOp('extend', bk.id)" :disabled="!!blocksBusy">Vẫn bị chặn</button>
+          </div>
+        </template>
+      </section>
+      <!-- 🐭 CẬU CHUỘT: các lô đã gửi nhờ mời (lưu bằng ghi chú trên server) -->
+      <section x-show="tabL==='cc'">
+        <div class="row" style="gap:8px;margin-bottom:10px">
+          <input type="search" x-model="ccQ" placeholder="Tìm mã lô (CC3) hoặc email…" style="flex:1;padding:7px 10px">
+          <button class="btn sm" @click="_notesOnce = true; loadNotes()" x-text="notesLoading ? 'Đang tải…' : 'Tải lại'"></button>
+        </div>
+        <div class="mute" style="font-size:12.5px;margin-bottom:10px">Gửi lô ở <b>Lệnh → Gom mời</b> (tick 🐭). Mỗi lô có mã <b>CC…</b> nằm trong tin gửi Cậu Chuột — Cậu Chuột báo lại theo mã thì bấm <b>Cậu Chuột đã báo fam</b> ở lô đó.</div>
+        <template x-if="notesLoading && !notes.length"><div class="empty">Đang tải…</div></template>
+        <template x-if="!notesLoading && !ccLots().length"><div class="empty">Chưa có lô nào gửi Cậu Chuột.</div></template>
+        <template x-for="l in ccLots().filter(l => ccMatch(l))" :key="l.id">
+          <div class="card" :style="!l.open && 'opacity:.6'">
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <b style="font-size:15px" x-text="l.code"></b>
+              <span class="badge" :class="l.fam ? 'ok' : (l.open ? 'warn' : '')" x-text="l.fam ? '✓ vào ' + l.fam : (l.open ? '⏳ chờ Cậu Chuột báo fam' : 'đã đóng')"></span>
+              <span class="mute grow" style="font-size:12.5px" x-text="'gửi ' + l.at + ' · ' + l.mails.length + ' mail' + (l.famAt ? ' · ghi fam ' + l.famAt : '')"></span>
+            </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px;font-size:13px">
+              <template x-for="e in l.mails" :key="e"><span class="mono cp" style="background:var(--chip);border-radius:5px;padding:1px 7px" @click="copy(e, 'Đã copy ' + e)" x-text="e"></span></template>
+            </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
+              <button class="btn sm" @click="copy(ccMsg(l.code, l.mails), 'Đã copy tin lô ' + l.code)">Copy lại tin</button>
+              <button class="btn sm pri" x-show="l.open && !l.fam" @click="ccResolve(l)">Cậu Chuột đã báo fam →</button>
+              <button class="btn sm" x-show="l.open" @click="noteOp('done', l.fam ? l.resId : l.id)" :disabled="noteBusy" x-text="l.fam ? 'Đã kiểm tra xong' : 'Đóng lô'"></button>
+            </div>
           </div>
         </template>
       </section>
@@ -2317,7 +2345,7 @@ function app() {
     review: [], reviewLoading: false, syncConfirm: '', openRows: [],
     q: '', results: [], searching: false, searchTotal: 0,
     me: { name: '', role: '', perms: [] },
-    notes: [], notesLoading: false, openNotes: 0, noteBusy: false, noteFor: '', noteText: '',
+    ccQ: '', notes: [], notesLoading: false, openNotes: 0, noteBusy: false, noteFor: '', noteText: '',
     users: [], usersLoading: false, usersBusy: false, usersLimit: 10, limitInput: 10,
     newUser: { name: '', role: 'outsource', ctv: '' }, newKeyMsg: '', userConfirm: '',
     pull: null, pulling: false, pullConfirm: false, pushAllConfirm: false, pullShow: false, lastPull: '',
@@ -2896,24 +2924,53 @@ function app() {
     gmPickFr(g, row) { g.frRow = row; g.renew = this.gmNextMonth(this.gmFr(g)); g.cf = false; },
     async gmCode(g) { const L = this.gmLogin(g); if (!L || !L.twofa) return; g.code = await totp(L.twofa); this.copy(g.code, 'Đã copy mã 2FA ' + g.code); },
     gmNow() { const d = new Date(Date.now() + 7 * 3600e3); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0') + ' ' + String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0'); },
-    gmCcCopy(g) {
-      const xs = g.members.filter(m => m.ok).map(m => m.email);
-      this.copy('Nhờ mời giùm ' + xs.length + ' mail:\n' + xs.join('\n'), 'Đã copy ' + xs.length + ' mail gửi Cậu Chuột'); g.ccCopied = true;
+    // ===== Cậu Chuột: mỗi lô = 1 ghi chú "🐭 Lô CC3 · gửi … · n mail: …"; khi Cậu Chuột báo fam = ghi chú "🐭 Lô CC3 → RN50 …" =====
+    ccLots() {
+      const res = {}, out = [];
+      (this.notes || []).forEach(n => { const m = /🐭 Lô (CC\d+) → (\S+)/.exec(n.text || ''); if (m) res[m[1]] = { fam: m[2], famAt: n.time, open: n.status === 'Mở', id: n.id }; });
+      (this.notes || []).forEach(n => {
+        const m = /🐭 Lô (CC\d+) · gửi ([^·]+)·/.exec(n.text || ''); if (!m) return;
+        const r = res[m[1]] || {}, mails = ((n.text.split(':').slice(1).join(':')).match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []);
+        out.push({ id: n.id, code: m[1], at: m[2].trim(), mails, open: n.status === 'Mở' || !!r.open, lotOpen: n.status === 'Mở', fam: r.fam || '', famAt: r.famAt || '', resId: r.id || '' });
+      });
+      return out.sort((x, y) => (+y.code.slice(2)) - (+x.code.slice(2)));
     },
-    // đã gửi Cậu Chuột (chưa biết fam): ghi chú ở Cần xử lý, giữ lô ở đây chờ Cậu Chuột báo fam
+    ccMatch(l) { const q = this.ccQ.trim().toLowerCase(); return !q || l.code.toLowerCase() === q || l.mails.some(e => e.toLowerCase().indexOf(q) >= 0) || (l.fam || '').toLowerCase() === q; },
+    ccMsg(code, mails) { return 'Lô ' + code + ' — nhờ mời giùm ' + mails.length + ' mail (báo lại giúp mình mã ' + code + ' vào fam nào nhé):\n' + mails.join('\n'); },
+    async ccNextCode() {
+      if (!this._notesOnce && !this.notesLoading) { this._notesOnce = true; await this.loadNotes(); }
+      const used = this.ccLots().map(l => +l.code.slice(2)).concat(this.gm.groups.filter(o => o.ccLot).map(o => +o.ccLot.slice(2)));
+      return 'CC' + (Math.max(0, ...used) + 1);
+    },
+    async gmCcCopy(g) {
+      if (!g.ccLot) g.ccLot = await this.ccNextCode();
+      const xs = g.members.filter(m => m.ok).map(m => m.email);
+      this.copy(this.ccMsg(g.ccLot, xs), 'Đã copy tin lô ' + g.ccLot); g.ccCopied = true;
+    },
+    // đã gửi Cậu Chuột (chưa biết fam): lưu lô thành ghi chú trên server → hiện ở tab 🐭 Cậu Chuột
     async gmCcSent(g) {
       if (!g.cf) { g.cf = true; setTimeout(() => { g.cf = false; }, 4000); return; }
       g.cf = false; g.busy = true; g.err = '';
-      const xs = g.members.filter(m => m.ok).map(m => m.email), at = this.gmNow();
       try {
-        await this.api({ action: 'note', rn: 'Cậu Chuột', text: '🐭 ' + at + ' gửi Cậu Chuột mời ' + xs.length + ' mail (chưa biết fam): ' + xs.join(', ') + ' → Cậu Chuột báo fam thì vào Gom mời (lô vẫn còn đó, hoặc dán lại các mail này) chọn fam rồi bấm ghi.' });
-        this.openNotes++; this._notesOnce = false;
-        g.ccSent = at;
-        const m = { ...this.dlCopied }; xs.forEach(e => m[e.toLowerCase()] = 'gửi Cậu Chuột ' + at); this.dlCopied = m;
+        if (!g.ccLot) g.ccLot = await this.ccNextCode();
+        const xs = g.members.filter(m => m.ok).map(m => m.email), at = this.gmNow();
+        await this.api({ action: 'note', rn: g.ccLot, text: '🐭 Lô ' + g.ccLot + ' · gửi ' + at + ' · ' + xs.length + ' mail: ' + xs.join(', ') });
+        const m = { ...this.dlCopied }; xs.forEach(e => m[e.toLowerCase()] = 'gửi Cậu Chuột lô ' + g.ccLot); this.dlCopied = m;
         try { localStorage.setItem('tf_dlCopied', JSON.stringify(m)); } catch (_) { /* bỏ qua */ }
-        g.rn = ''; g.frRow = '';
+        this.gm.groups = this.gm.groups.filter(o => o !== g);
+        this.gm.items.forEach(x => { if (x.cus && xs.some(e => e.toLowerCase() === String(x.cus.email).toLowerCase())) { x.kind = 'sent'; x.why = 'Đã gửi Cậu Chuột lô ' + g.ccLot; } });
+        this._notesOnce = true; await this.loadNotes();
+        this.toast = '🐭 Đã lưu lô ' + g.ccLot + ' ở tab Cậu Chuột'; setTimeout(() => this.toast = '', 2500);
       } catch (e) { g.err = 'Chưa ghi được: ' + e.message; }
       g.busy = false;
+    },
+    // Cậu Chuột báo fam: mở lô trong Gom mời, chọn fam rồi bấm ghi
+    async ccResolve(l) {
+      this.tabL = 'cmd'; this.gm.open = true; this.gm.text = l.mails.join('\n');
+      await this.gmScan();
+      const ems = new Set(l.mails.map(e => e.toLowerCase()));
+      this.gm.groups.filter(o => !o.done && o.members.some(m => ems.has(String(m.email).toLowerCase()))).forEach(o => Object.assign(o, { cc: true, ccSent: l.at, ccLot: l.code, ccNote: l.id, rn: '', frRow: '' }));
+      this.$nextTick(() => { const el = document.getElementById('gmBox'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
     },
     gmCopy(g) { const xs = g.members.filter(m => m.ok).map(m => m.email); this.copy(xs.join(', '), 'Đã copy ' + xs.length + ' mail — dán vào ô mời của Google'); },
     gmCan(g) { return !!g.rn && g.members.some(m => m.ok && !m.sent) && (this.gmOwn(g) || !!g.frRow) && !g.busy && !g.done; },
@@ -2967,8 +3024,9 @@ function app() {
       // nhờ Cậu Chuột mời: ghi chú ở Cần xử lý để quay lại kiểm tra ai đã vào
       if (g.cc && done.length) {
         const d = new Date(Date.now() + 7 * 3600e3), at = String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0') + ' ' + String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
-        const txt = '🐭 ' + at + ' Cậu Chuột đã mời ' + done.length + ' mail vào ' + f.rn + (g.ccSent ? ' (gửi lúc ' + g.ccSent + ')' : '') + ': ' + done.map(m => m.email).join(', ') + ' → kiểm tra ai đã vào rồi đóng ghi chú này (đóng luôn ghi chú "gửi Cậu Chuột" cũ).';
-        try { await this.api({ action: 'note', rn: f.rn, text: txt }); this.openNotes++; this._notesOnce = false; g.ccNoted = true; if (g.done) g.done += ' 🐭 Đã ghi chú ở Cần xử lý.'; }
+        const txt = g.ccLot ? '🐭 Lô ' + g.ccLot + ' → ' + f.rn + ' · ghi ' + at + ' · ' + done.length + ' mail: ' + done.map(m => m.email).join(', ') + ' → kiểm tra ai đã vào.'
+          : '🐭 ' + at + ' Cậu Chuột đã mời ' + done.length + ' mail vào ' + f.rn + ': ' + done.map(m => m.email).join(', ') + ' → kiểm tra ai đã vào.';
+        try { await this.api({ action: 'note', rn: f.rn, text: txt }); if (g.ccNote) await this.api({ action: 'notes', op: 'done', id: g.ccNote }).catch(() => {}); this._notesOnce = true; this.bg(() => this.loadNotes()); this.openNotes++; this._notesOnce = false; g.ccNoted = true; if (g.done) g.done += ' 🐭 Đã ghi chú ở Cần xử lý.'; }
         catch (e) { g.err = (g.err ? g.err + ' · ' : '') + 'Chưa ghi được ghi chú Cậu Chuột: ' + e.message; }
       }
       this.allStale = true; this.bg(() => this.loadAll()); this.bg(() => this.loadSlots());
