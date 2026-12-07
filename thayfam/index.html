@@ -1594,7 +1594,7 @@
         </div>
         <!-- GOM MỜI: lô mail rải rác → mời 1 lần vào fam mới (≤5/fam), data khách đi theo; khoá khách đang chờ join ở fam khác -->
         <div id="gmBox" class="card" x-show="gm.open" style="padding:10px 12px;margin-bottom:12px;border:2px solid var(--acc)">
-          <div class="row" style="gap:8px"><b>📦 Gom mời vào fam mới</b><span class="grow"></span><button class="btn xs" @click="gm.open = false">Đóng</button></div>
+          <div class="row" style="gap:8px"><b>📦 Gom mời vào fam mới</b><span class="grow"></span><button class="btn xs" x-show="gm.items.length || gm.text" :disabled="gm.groups.some(o => o.busy)" @click="gmClear()">Làm lô mới</button><button class="btn xs" @click="gm.open = false">Đóng</button></div>
           <div class="mute" style="font-size:12px;margin:4px 0 6px">Dán mail (dán nguyên tin cũng được). Mỗi fam mới nhận tối đa 5 khách, không nhét slot lẻ. HSD, CTV, mail phụ của khách đi theo; dòng cũ thành trống. Khách đã được mời ở fam khác chưa đủ 5 ngày sẽ bị <b>khoá</b>.</div>
           <textarea x-model="gm.text" rows="4" style="width:100%;font-family:inherit;font-size:13px;padding:8px;border:1px solid var(--line);border-radius:8px" placeholder="luonghuunhon2001@gmail.com&#10;hong922398555@gmail.com&#10;…"></textarea>
           <div class="row" style="gap:8px;margin:6px 0">
@@ -2265,6 +2265,8 @@ function app() {
           if (this.swap && this.swap.f.customers.some(c => c.email === txt) && !this.swap.copied.includes(txt)) this.swap.copied.push(txt);
         }
       });
+      this.gmRestore(); this.$watch('gm', () => this.gmSave());
+      if (this.pass && location.hash === '#lenh') this.tab = 'cmd';
       if (this.pass) { this.snapRestore(); this.load().then(() => { if (this.allFams) this.warmSearch(); }); }
       // Quay lại tab sau ≥60s (iPhone treo tab khi chuyển app): tự tải lại
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { this._hid = Date.now(); return; } if (this.pass && this._hid && Date.now() - this._hid > 300000) this.refreshAll(); }); setInterval(() => this.tickOtp(), 1000);
@@ -2279,8 +2281,6 @@ function app() {
       setInterval(() => { if (this.me.role === 'ctv' && this.tu.st) this.tuOtp(); }, 3000);
       this.$watch('tu.si', () => this.tuOtp());
       setInterval(() => { if (this.pass && document.visibilityState === 'visible' && this.can('all')) { this.allStale = true; this.warmSearch(); } }, 10 * 60000);
-      // mở app là tải sẵn toàn bộ fam về máy (nền) để tìm tức thì
-      setTimeout(() => { if (this.pass && this.can('all')) this.warmSearch(); }, 4000);
     },
     onTab(t) {
       if (t === 'slots' && this._slotsStale && !this.slotsLoading) { this._slotsStale = false; this.bg(() => this.loadSlots()); }
@@ -2466,8 +2466,11 @@ function app() {
       if (!this.can('all')) return;
       try {
         const d = await this.api({ action: 'all' });
-        this.allFams = d.items; this.allArch = d.archive || null; this.allStale = false; this.snapSave('all', d.items); if (d.archive) this.snapSave('arch', d.archive);
+        this.allFams = d.items; this.allArch = d.archive || null; this.allStale = false; this._allAt = Date.now(); this.snapSave('all', d.items); if (d.archive) this.snapSave('arch', d.archive);
         if (this.searchOn()) this.doSearch();
+        // thẻ Lệnh đã giải bằng bản cũ → giải lại bằng bản mới (im lặng)
+        this._cusCache = {};
+        this.cmdCards.filter(c => c._stale && c.st === 'ready' && !c.busy && !c.confirm).forEach(c => { c.note = ''; c.err = ''; this.cmdResolve(c); });
       } catch (e) {}
     },
     snapKey(k) { return 'tf_snap_' + k + '_' + String(this.pass).slice(-6); },
@@ -2481,7 +2484,29 @@ function app() {
       const w = this.snapGet('week'); if (w) this.wk = w;
       const al = this.snapGet('all'); if (al) this.allFams = al; const aa = this.snapGet('arch'); if (aa) this.allArch = aa;
       if (al) this.allStale = true; // bản lưu có thể từ hôm trước: tìm qua server cho tới khi tải xong bản mới
+      // tab Lệnh: hiện ngay hàng chờ đã lưu (giải khách bằng bản trong máy), bản mới về thì đồng bộ lại
+      const q = this.snapGet('queue');
+      if (q && q.open && !this.cmdCards.length) {
+        this.qOpen = q.open.map(x => Object.assign(x, { lines: x.lines || String(x.text || '').split(/\r?\n/).map(y => y.trim()).filter(Boolean) })); this.qDone = q.done || [];
+        this.qOpen.forEach(x => this.cmdAdd(x.lines, x)); this.cmdCards.forEach(c => { c._snap = true; });
+      }
     },
+    // Gom mời: giữ nguyên lô đang làm qua lần tải lại / mở lại app
+    gmSave() {
+      {
+        const g = this.gm;
+        const keep = { open: g.open, text: g.text, items: g.items, groups: g.groups.map(o => Object.assign({}, o, { busy: false, cf: false })) };
+        try { if (!g.text && !g.items.length && !g.groups.length) localStorage.removeItem('tf_gm'); else localStorage.setItem('tf_gm', JSON.stringify(keep)); } catch (e) {}
+      }
+    },
+    gmRestore() {
+      try {
+        const k = JSON.parse(localStorage.getItem('tf_gm') || 'null'); if (!k) return;
+        Object.assign(this.gm, { open: !!k.open, text: k.text || '', items: k.items || [], groups: (k.groups || []).map(o => Object.assign(o, { busy: false, cf: false })), busy: false, err: '' });
+      } catch (e) {}
+    },
+    gmClear() { Object.assign(this.gm, { text: '', items: [], groups: [], err: '' }); },
+    allFresh() { return !!this._allAt && !this.allStale && Date.now() - this._allAt < 180000; },
 
     async api(body) {
       // các lệnh chỉ đọc (không làm cũ dữ liệu)
@@ -2513,10 +2538,11 @@ function app() {
         // Tab đang mở: tải ngay. Còn lại: xếp hàng tải nền lần lượt. Tab Tuần / Tất cả: chỉ tải khi mở.
         if (this.tab === 'week' && this.can('week') && !this._wkInit) { this._wkInit = true; this.loadWeek(); }
         if (this.tab === 'slots' && this.can('slots') && !this.slotsLoaded && !this.slotsLoading) this.loadSlots();
+        if (this.can('queue') && !this._qLoaded) { this._qLoaded = true; if (location.hash === '#lenh') this.tab = 'cmd'; this.bg(() => this.loadQueue()); }
+        if (this.can('all')) this.warmSearch();
+        if (this.can('slots')) this.bg(() => { if (!this.slotsLoaded && !this.slotsLoading) return this.loadSlots(); });
         if (this.can('review') && !this._reviewed) { this._reviewed = true; this.bg(() => this.loadReview()); }
         if (this.can('mailLog') && !this._mailLoaded) { this._mailLoaded = true; this.bg(() => this.loadMailLog()); }
-        if (this.can('queue') && !this._qLoaded) { this._qLoaded = true; if (location.hash === '#lenh') this.tab = 'cmd'; this.bg(() => this.loadQueue()); }
-        if (this.can('slots')) this.bg(() => { if (!this.slotsLoaded && !this.slotsLoading) return this.loadSlots(); });
         this.frsAll = d.frs || [];
         this.frs = d.frs.filter(x => !this.skipped.includes(x.row));
       } catch (e) {
@@ -2704,7 +2730,11 @@ function app() {
     async gmScan() {
       const g = this.gm; g.err = ''; g.busy = true;
       try {
-        await Promise.all([this.loadAll(), this.loadSlots()]);
+        // bản trong máy mới (<3 phút) thì soát luôn, khỏi chờ server
+        const need = [];
+        if (!this.allFresh()) need.push(this.loadAll());
+        if (!this.slotsLoaded || this._slotsStale) need.push(this.loadSlots());
+        await Promise.all(need);
         if (!this.allFams) throw new Error('Chưa tải được Kho TK (cần quyền xem tất cả).');
         const lc = x => String(x || '').trim().toLowerCase(), mails = s => (String(s || '').match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map(lc);
         const byEmail = {}, byPhu = {};
@@ -2788,6 +2818,8 @@ function app() {
       if (!this.gmCan(g)) return;
       if (!g.cf) { g.cf = true; setTimeout(() => { g.cf = false; }, 4000); return; }
       g.cf = false; g.busy = true; g.err = ''; this.error = '';
+      if (!this.allFresh()) { g.busy = 'Đang tải lại Kho TK…'; await this.loadAll(); g.busy = true; }
+      if (!this.gmFam(g)) { g.err = 'Không thấy ' + g.rn + ' trong Kho TK.'; g.busy = false; return; }
       const f = this.gmFam(g), own = this.gmOwn(g), fr = this.gmFr(g);
       const mem = g.members.filter(m => m.ok && !m.sent);
       const usedRows = new Set(g.members.filter(m => m.sent).map(m => m.toRow));
@@ -2841,6 +2873,14 @@ function app() {
         const d = await this.api({ action: 'queue', op: 'list' });
         this.qOpen = (d.open || []).map(q => Object.assign(q, { lines: q.text.split(/\r?\n/).map(x => x.trim()).filter(Boolean) }));
         this.qDone = d.done || [];
+        // thẻ hiện từ bản lưu: tin đã xử lý ở nơi khác (bot / máy khác) → bỏ hoặc đánh dấu xong
+        const live = new Map(this.qOpen.map(q => [q.id, q]));
+        this.cmdCards = this.cmdCards.filter(c => !c._snap || c.busy || live.has(c.qid));
+        this.cmdCards.forEach(c => {
+          if (!c._snap) return; c._snap = false;
+          const r = (live.get(c.qid) || {}).res, x = r && r[c.li];
+          if (x && !['done', 'skip'].includes(c.st) && !c.busy) { c.st = x.s === 'bỏ' ? 'skip' : 'done'; c.result = x.note; }
+        });
         const have = new Set(this.cmdCards.filter(c => c.qid).map(c => c.qid));
         this.qOpen.filter(q => !have.has(q.id)).forEach(q => this.cmdAdd(q.lines, q));
         this.snapSave('queue', { open: this.qOpen, done: this.qDone });
@@ -2900,7 +2940,15 @@ function app() {
     },
     async cmdFind(e) {
       if (this._cusCache[e] !== undefined) return this._cusCache[e];
-      const d = await this.api({ action: 'search', q: e });
+      // tra trên bản Kho TK trong máy trước (tức thì); bản cũ mà không thấy thì mới hỏi server
+      let d = null;
+      if (this.allFams && this.allArch) {
+        const lc = x => String(x || '').toLowerCase();
+        const items = this.allFams.filter(f => (f.customers || []).some(c => lc(c.email) === e || lc(c.mailPhu).indexOf(e) >= 0));
+        const archived = this.allArch.filter(a => lc(a.email) === e);
+        if (items.length || archived.length || !this.allStale) d = { items, archived };
+      }
+      if (!d) d = await this.api({ action: 'search', q: e });
       let hit = null;
       const mk = (f, c) => ({ rn: f.rn, row: c.row, email: c.email, hsd: c.hsd, daysLeft: c.daysLeft, ctv: c.ctv, mailPhu: c.mailPhu || '', months: c.months, famStatus: f.status, famRenew: f.daysToRenew, famRenewDate: f.renew || '', fam: { email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa }, famState: f.famState ? ({ deleted: 'Đã xoá nhóm', scanned: 'Bị quét' }[f.famState.state] || f.famState.state) : '', report: !!f.report, nojoin: c.nojoin || '', invitedAt: c.invitedAt || '' });
       (d.items || []).forEach(f => (f.customers || []).forEach(c => { if (!hit && String(c.email).toLowerCase() === e) hit = mk(f, c); }));
@@ -2910,6 +2958,7 @@ function app() {
       return (this._cusCache[e] = hit ? hit : (phuOf ? { phuOf: phuOf } : null));
     },
     async cmdResolve(c) {
+      c._stale = !!(this.allStale && this.allFams);
       try {
         const found = [];
         for (const e of c.emails) found.push([e, await this.cmdFind(e)]);
