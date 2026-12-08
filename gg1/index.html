@@ -189,7 +189,14 @@
             <select x-model="famForm.plan"><option>2TB</option><option>5TB</option><option>1TB</option><option>500GB</option></select>
             <label class="mute" style="font-size:13px">Renew <input type="date" x-model="famForm.renewIso"></label>
             <select x-model="famForm.status"><option>Hoạt động</option><option>Bán full</option><option>Tạm dừng</option><option>Đã đóng</option></select>
-            <input placeholder="Ghi chú" x-model="famForm.note" style="flex:1;min-width:160px">
+            <input placeholder="Ghi chú" x-model="famForm.txt" style="flex:1;min-width:160px">
+            <div class="row" style="width:100%;gap:6px">
+              <label class="mute" style="font-size:13px">Lỗi ngày <input type="date" x-model="famForm.loiIso"></label>
+              <button class="btn sm" type="button" @click="famForm.loiIso = todayIso()">Hôm nay</button>
+              <input placeholder="Bán ra sao (full cho ai, bán lẻ, giá bán…)" x-model="famForm.ban" style="flex:1;min-width:200px">
+              <input placeholder="Mua từ ai" x-model="famForm.mua" style="width:150px">
+              <input placeholder="Giá mua (vd 300000)" x-model="famForm.gia" style="width:150px" class="mono">
+            </div>
             <button class="btn" style="color:var(--bad)" x-show="famForm.row" @click="delFam(famForm)" :disabled="busy" x-text="famForm.cf ? 'Bấm lần nữa để xoá' : 'Xoá fam'"></button>
             <button class="btn" @click="famForm = null">Huỷ</button>
             <button class="btn pri" @click="saveFam()" :disabled="busy" x-text="busy ? 'Đang lưu…' : 'Lưu'"></button>
@@ -223,7 +230,7 @@
                     <button class="ic" style="font-size:12px;color:var(--r-ink)" x-show="!f.customers.length" @click="delFam(f)" :disabled="busy" x-text="f.cf ? 'Bấm lần nữa' : 'Xoá fam'"></button>
                     <button class="ic" style="font-size:12px" @click="famForm = editFam(f); $nextTick(() => window.scrollTo({ top: 0, behavior: 'smooth' }))">✎ Sửa fam</button>
                   </div>
-                  <div class="meta" x-show="f.note" x-text="f.note"></div>
+                  <div class="meta" x-show="infoLine(f)" x-html="infoLine(f)"></div>
                 </div>
                 <div style="padding:4px 0">
                   <template x-for="(c, i) in f.customers" :key="c.row || ('t' + c.tmp)">
@@ -311,7 +318,7 @@
                   <div class="todo">
                     <b x-text="f.id"></b><span class="pill p-n" x-text="f.plan"></span>
                     <span class="mono own cp" style="color:var(--r-ink);font-weight:700" @click="copy(f.email, 'Đã copy email chủ')" x-text="f.email"></span>
-                    <span class="mute" x-show="f.note" x-text="f.note"></span>
+                    <span class="mute" x-show="infoLine(f)" x-html="infoLine(f)"></span>
                     <span class="faint mono" style="font-size:11.5px" x-show="f.renew" x-text="'renew ' + f.renew"></span>
                     <div class="sp"></div>
                     <button class="btn sm" @click="setFull(f, false)" :disabled="busy">Bỏ full</button>
@@ -350,11 +357,25 @@ function lsSet(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.remov
 const iso = s => { const p = String(s || '').split('/'); return p.length === 3 ? p[2] + '-' + p[1] + '-' + p[0] : ''; };
 const dmy = s => { const p = String(s || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : ''; };
 const todayIso = () => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+// Ghi chú fam: lưu chung cột note dạng "text [Lỗi: dd/mm/yyyy] [Bán: …] [Mua: …] [Giá: …]"
+const INFO_KEYS = { loi: 'Lỗi', ban: 'Bán', mua: 'Mua', gia: 'Giá' };
+function parseNote(n) {
+  const o = { loi: '', ban: '', mua: '', gia: '' }; let txt = String(n || '');
+  txt = txt.replace(/\[(Lỗi|Bán|Mua|Giá):\s*([^\]]*)\]/g, (m, k, v) => { const key = Object.keys(INFO_KEYS).find(x => INFO_KEYS[x] === k); o[key] = v.trim(); return ''; });
+  o.txt = txt.replace(/\s+/g, ' ').trim(); return o;
+}
+function buildNote(f) {
+  const clean = v => String(v || '').replace(/[\[\]]/g, '').trim();
+  const tags = Object.keys(INFO_KEYS).map(k => { const v = clean(k === 'loi' ? dmy(f.loiIso) : f[k]); return v ? '[' + INFO_KEYS[k] + ': ' + v + ']' : ''; }).filter(Boolean);
+  return [clean(f.txt), ...tags].filter(Boolean).join(' ');
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const money = v => /^\d{4,}$/.test(String(v).replace(/[.,\s]/g, '')) ? Number(String(v).replace(/[.,\s]/g, '')).toLocaleString('vi-VN') + 'đ' : v;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
 function gg() {
   return {
-    FULL, pass: lsGet('thayfam_pass') || '', passInput: '', fams: [], loose: [], skus: [], max: 5, sheetUrl: '',
+    FULL, todayIso, pass: lsGet('thayfam_pass') || '', passInput: '', fams: [], loose: [], skus: [], max: 5, sheetUrl: '',
     loading: false, busy: false, error: '', done: '', undo: null, q: '', view: 'fam', famForm: null, otp: {},
     addText: '', adding: '', onlyFree: false, otpLeft: 30, def: { months: 12, ctv: '', sku: '', buyIso: todayIso() }, saving: 0, seq: 0, jobs: Promise.resolve(), needLoad: false,
     init() {
@@ -478,11 +499,20 @@ function gg() {
     delCus(c) { if (!c.dx) { c.dx = true; setTimeout(() => { c.dx = false; }, 4000); return; } const old = c.status; this.run(() => this.api({ action: 'gg_set', row: c.row, email: c.email, status: DEL }), '✓ Đã xoá ' + c.email, { fn: () => this.api({ action: 'gg_set', row: c.row, email: c.email, status: old }), msg: '↶ Đã khôi phục ' + c.email }); },
     rejoin(c) { this.run(() => this.api({ action: 'gg_set', row: c.row, email: c.email, status: 'Đã mời', toFam: c.to }), '✓ ' + c.email + ' → ' + c.to + ' (Đã mời)'); },
     // ---- fam ----
-    blankFam() { return { row: 0, id: '', email: '', pass: '', mkp: '', twofa: '', plan: '2TB', renewIso: '', status: 'Hoạt động', note: '' }; },
-    editFam(f) { return { row: f.row, id: f.id, email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa, plan: f.plan, renewIso: iso(f.renew), status: f.status, note: f.note }; },
+    blankFam() { return { row: 0, id: '', email: '', pass: '', mkp: '', twofa: '', plan: '2TB', renewIso: '', status: 'Hoạt động', txt: '', loiIso: '', ban: '', mua: '', gia: '' }; },
+    editFam(f) { const n = parseNote(f.note); return { row: f.row, id: f.id, email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa, plan: f.plan, renewIso: iso(f.renew), status: f.status, txt: n.txt, loiIso: iso(n.loi), ban: n.ban, mua: n.mua, gia: n.gia }; },
+    infoLine(f) {
+      const n = parseNote(f.note), b = [];
+      if (n.loi) b.push('<b style="color:var(--r-ink)">Lỗi ' + esc(n.loi) + '</b>');
+      if (n.ban) b.push('Bán: ' + esc(n.ban));
+      if (n.mua) b.push('Mua: ' + esc(n.mua));
+      if (n.gia) b.push('<span class="mono">' + esc(money(n.gia)) + '</span>');
+      if (n.txt) b.push(esc(n.txt));
+      return b.join(' · ');
+    },
     famPayload(f, status) { return { row: f.row, id: f.id, email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa, plan: f.plan, renew: f.renew !== undefined ? f.renew : dmy(f.renewIso), status, note: f.note }; },
-    saveFam() { const f = this.famForm; this.run(() => this.api({ action: 'gg_fam', fam: { ...f, renew: dmy(f.renewIso) } }), r => '✓ Đã lưu fam ' + r.id).then(() => { if (!this.error) this.famForm = null; }); },
-    setFull(f, on) { const body = this.famPayload(f, on ? FULL : 'Hoạt động'); this.run(() => this.api({ action: 'gg_fam', fam: body }), on ? '✓ ' + f.id + ' → Bán full (ghi người mua ở Sửa fam › Ghi chú)' : '✓ ' + f.id + ' mở lại để bán lẻ', { fn: () => this.api({ action: 'gg_fam', fam: { ...body, status: f.status } }), msg: '↶ ' + f.id + ' về như cũ' }); },
+    saveFam() { const f = this.famForm, body = { row: f.row, id: f.id, email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa, plan: f.plan, renew: dmy(f.renewIso), status: f.status, note: buildNote(f) }; this.run(() => this.api({ action: 'gg_fam', fam: body }), r => '✓ Đã lưu fam ' + r.id).then(() => { if (!this.error) this.famForm = null; }); },
+    setFull(f, on) { const body = this.famPayload(f, on ? FULL : 'Hoạt động'); this.run(() => this.api({ action: 'gg_fam', fam: body }), on ? '✓ ' + f.id + ' → Bán full (ghi bán ra sao ở Sửa fam)' : '✓ ' + f.id + ' mở lại để bán lẻ', { fn: () => this.api({ action: 'gg_fam', fam: { ...body, status: f.status } }), msg: '↶ ' + f.id + ' về như cũ' }); },
     delFam(f) {
       const live = this.fams.find(x => x.row === f.row) || f;
       if (live.customers && live.customers.length) { this.error = live.id + ' còn ' + live.customers.length + ' khách — chuyển hoặc cho rời fam hết rồi mới xoá được.'; return; }
