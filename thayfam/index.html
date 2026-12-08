@@ -2357,6 +2357,11 @@ const ASK_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/desk-bot?
 const CUS_ADMIN_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/desk-bot?cus_admin=1';
 const CUS_BOT_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/desk-bot?cus_notify=1';
 const TUAN_BOT_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/desk-bot?tuan_notify=1';
+// CTV có nhóm Telegram + công nợ (phải khớp CTVS trong desk-bot). code = giá trị ghi cột CTV khi ghi đơn.
+const CTV_GROUPS = {
+  tuan: { name: 'Tuấn', code: 'Tuan', from: 'Nhóm Tuấn', re: /^tu[aấ]n/i },
+  vuong: { name: 'Vương', code: 'Vương', from: 'Nhóm Vương', re: /^v[uư][oơ]ng/i },
+};
 const TUAN_ACT_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/desk-bot?tuan_act=1';
 
 const PRICES = [['1 tháng', '30k'], ['3 tháng', '80k'], ['6 tháng', '150k'], ['12 tháng', '280k']];
@@ -3152,7 +3157,7 @@ function app() {
           if (have.has(o.ma)) continue;
           this.cmdAdd([o.email + ' đơn mới ' + o.months + ' tháng' + (o.plus ? ' plus' : '')], null);
           const c = this.cmdCards[this.cmdCards.length - 1];
-          Object.assign(c, { key: 'bot:' + o.ma, botMa: o.ma, from: o.from + ' · đơn ' + o.ma + ' · đã nhận ' + Number(o.price || 0).toLocaleString('vi-VN') + 'đ' + (o.who && o.ctv !== 'Tuan' ? ' · ' + o.who : ''), at: o.at, ctv: o.ctv, months: o.months });
+          Object.assign(c, { key: 'bot:' + o.ma, botMa: o.ma, from: o.from + ' · đơn ' + o.ma + ' · đã nhận ' + Number(o.price || 0).toLocaleString('vi-VN') + 'đ' + (o.who && !this.ctvKey(o.ctv) ? ' · ' + o.who : ''), at: o.at, ctv: o.ctv, months: o.months });
         }
       } catch (e) {}
     },
@@ -3183,7 +3188,7 @@ function app() {
           key: (q ? q.id : 'w' + Date.now()) + ':' + i, qid: q ? q.id : '', from: q ? q.from : '', at: q ? q.at : '', li: i, raw: raw,
           emails: emails, months: months, product: /plus/i.test(raw) ? 'YoutubePlus' : 'Youtube', start: dates[0] || '', end: dates[1] || '', code: code,
           type: type, st: done ? (done.s === 'bỏ' ? 'skip' : 'done') : (type ? 'loading' : 'ready'), result: done ? done.note : '', cus: null, ok: false, newEmail: '', note: type ? '' : 'Không đọc được loại việc: chọn tay ở trên.',
-          base: 'old', buy: iso(dates[0] || '') || today, ctv: 'Tuan', toRow: '', invited: false, finance: true, oldRemoved: false, confirm: false, busy: false, err: '',
+          base: 'old', buy: iso(dates[0] || '') || today, ctv: (CTV_GROUPS[this.fromKey(q ? q.from : '')] || CTV_GROUPS.tuan).code, toRow: '', invited: false, finance: true, oldRemoved: false, confirm: false, busy: false, err: '',
         };
         this.cmdCards.push(c);
         if (c.st === 'loading') this.cmdResolve(this.cmdCards[this.cmdCards.length - 1]);
@@ -3353,10 +3358,11 @@ function app() {
           : c.type === 'donmoi' ? { kind: 'donmoi', email: r.email, rn: r.rn, hsd: r.hsd, ctv: r.ctv, invited: true } : null;
         this.lastDone = '✓ ' + msg + '. Hoàn tác được ở tab Lịch sử.';
         this._cusCache = {};
-        const tuanKind = c.type === 'giahan' && this.isTuan(c.cus.ctv) ? 'renew' : c.type === 'donmoi' && this.isTuan(c.ctv) ? 'new' : '';
-        if (tuanKind) { c.tuanSent = true; this.tuanDone({ email: c.type === 'giahan' ? c.cus.email : r.email, months: c.months, kind: tuanKind, hsd: c.type === 'giahan' ? (r.newHsd || r.hsd) : r.hsd, rn: r.rn }).then(t => { c.result = (c.result || '') + t; }); }
+        const gKey = c.type === 'giahan' ? this.ctvKey(c.cus.ctv) : c.type === 'donmoi' ? this.ctvKey(c.ctv) : '';
+        const tuanKind = gKey ? (c.type === 'giahan' ? 'renew' : 'new') : '';
+        if (tuanKind) { c.tuanSent = true; this.tuanDone({ email: c.type === 'giahan' ? c.cus.email : r.email, months: c.months, kind: tuanKind, hsd: c.type === 'giahan' ? (r.newHsd || r.hsd) : r.hsd, rn: r.rn }, gKey).then(t => { c.result = (c.result || '') + t; }); }
         if (c.qid) await this.queueMark(c, 'xong', msg);
-        if (c.botMa && c.type === 'donmoi' && !this.isTuan(c.ctv)) fetch(CUS_ADMIN_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass: this.pass, op: 'new_done', ma: c.botMa, rn: r.rn, hsd: r.hsd }) }).then(x => x.json()).then(d => { c.result = (c.result || msg) + (d.sent ? ' · bot đã nhắn khách' : ''); }).catch(() => {});
+        if (c.botMa && c.type === 'donmoi' && !this.ctvKey(c.ctv)) fetch(CUS_ADMIN_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass: this.pass, op: 'new_done', ma: c.botMa, rn: r.rn, hsd: r.hsd }) }).then(x => x.json()).then(d => { c.result = (c.result || msg) + (d.sent ? ' · bot đã nhắn khách' : ''); }).catch(() => {});
       } catch (e) { c.err = e.message; }
       c.busy = false;
     },
@@ -3431,10 +3437,12 @@ function app() {
         const ems = [...(c.emails || []), c.cus && c.cus.email].filter(Boolean);
         if (ems.length) this.cusNotify(ems, 'fixed').then(n => { if (n) c.result = (c.result || '') + ' · đã nhắn khách qua bot'; });
       }
-      // Tin từ nhóm Tuấn: xong thì bot tự báo lại nhóm
-      if (status === 'xong' && !opt.silent && !c.tuanSent && (c.from === 'Nhóm Tuấn' || dups.some(d => d.from === 'Nhóm Tuấn'))) {
+      // Tin từ nhóm CTV (Tuấn, Vương): xong thì bot tự báo lại đúng nhóm
+      const fk = !opt.silent && !c.tuanSent && status === 'xong' ? (this.fromKey(c.from) || dups.map(d => this.fromKey(d.from)).find(Boolean)) : '';
+      if (fk) {
         const msg = '✅ ' + (c.info ? this.cmdMsg(c) : (c.emails[0] || '') + ': DNC đã xử lý xong, báo khách kiểm tra lại giúp nhé.');
-        this.tuanNotify(msg, c.emails).then(ok => { c.result = (c.result || '') + (ok ? ' · đã báo nhóm Tuấn' : ' · chưa báo được nhóm Tuấn'); });
+        const gn = CTV_GROUPS[fk].name;
+        this.tuanNotify(msg, c.emails, fk).then(ok => { c.result = (c.result || '') + (ok ? ' · đã báo nhóm ' + gn : ' · chưa báo được nhóm ' + gn); });
       }
     },
     // Thay fam xong: các tin báo lỗi đang chờ của khách vừa được mời lại → tự đánh Xong (không báo nhóm lần nữa, list đã gửi)
@@ -3446,19 +3454,21 @@ function app() {
       try { await this.loadQueue(); } catch (e) { return; }   // luôn tải mới: trang mở lâu có thể chưa có tin mới báo
       const hit = this.cmdCards.filter(c => c.qid && c.type === 'loi' && !['done', 'skip'].includes(c.st) && (c.emails.some(e => set.has(e)) || (c.cus && set.has(String(c.cus.email).toLowerCase()))));
       let n = 0;
-      const tuanSet = new Set();   // chỉ khách do nhóm Tuấn báo — không đưa khách của CTV khác vào tin nhóm Tuấn
+      const sets = {};   // key CTV → mail khách do nhóm CTV đó báo — không đưa khách của CTV khác vào tin nhóm
       for (const c of hit) {
         if (['done', 'skip'].includes(c.st)) continue;
         c.st = 'done'; c.result = note; c.err = '';
-        if (c.from === 'Nhóm Tuấn' && !(c.cus && c.cus.ctv && !this.isTuan(c.cus.ctv))) { c.emails.forEach(e => { if (set.has(e)) tuanSet.add(e); }); if (c.cus && set.has(String(c.cus.email).toLowerCase())) tuanSet.add(String(c.cus.email).toLowerCase()); }
+        const fk = this.fromKey(c.from);
+        if (fk && !(c.cus && c.cus.ctv && this.ctvKey(c.cus.ctv) !== fk)) { const st = (sets[fk] = sets[fk] || new Set()); c.emails.forEach(e => { if (set.has(e)) st.add(e); }); if (c.cus && set.has(String(c.cus.email).toLowerCase())) st.add(String(c.cus.email).toLowerCase()); }
         try { await this.queueMark(c, 'xong', note, { silent: true }); n++; } catch (e) { c.err = e.message; }
       }
       if (n) this.lastDone += ' Đã đánh Xong ' + n + ' tin báo lỗi ở tab Lệnh.';
-      const ctvOf = opt.ctv || {};   // email → CTV đã biết: khách CTV khác Tuấn thì không bao giờ báo nhóm Tuấn
-      const tEm = emails.filter(e => { const k = String(e).toLowerCase(), cv = ctvOf[k]; return tuanSet.has(k) && !(cv && !this.isTuan(cv)); });
-      if (opt.tuanMsg && tEm.length) {
-        const txt = typeof opt.tuanMsg === 'function' ? opt.tuanMsg(tEm) : opt.tuanMsg;
-        this.tuanNotify(txt, tEm).then(ok => { this.lastDone += ok ? ' Đã báo nhóm Tuấn (' + tEm.length + ' khách).' : ' (Chưa báo được nhóm Tuấn.)'; });
+      const ctvOf = opt.ctv || {};   // email → CTV đã biết: khách của CTV khác thì không bao giờ báo vào nhóm này
+      for (const fk of Object.keys(sets)) {
+        const tEm = emails.filter(e => { const k = String(e).toLowerCase(), cv = ctvOf[k]; return sets[fk].has(k) && !(cv && this.ctvKey(cv) !== fk); });
+        if (!opt.tuanMsg || !tEm.length) continue;
+        const txt = typeof opt.tuanMsg === 'function' ? opt.tuanMsg(tEm) : opt.tuanMsg, gn = CTV_GROUPS[fk].name;
+        this.tuanNotify(txt, tEm, fk).then(ok => { this.lastDone += ok ? ' Đã báo nhóm ' + gn + ' (' + tEm.length + ' khách).' : ' (Chưa báo được nhóm ' + gn + '.)'; });
       }
       if (opt.cus) this.cusNotify(emails, 'invited').then(k => { if (k) this.lastDone += ' Bot đã nhắn khách lẻ.'; });
     },
@@ -3469,19 +3479,23 @@ function app() {
         const d = await r.json(); return d.ok ? (d.sent || 0) : 0;
       } catch (e) { return 0; }
     },
-    // Gửi tin vào nhóm Telegram của Tuấn (qua bot). Trả true/false, không làm hỏng thao tác chính.
+    // Gửi tin vào nhóm Telegram của CTV (qua bot). Trả true/false, không làm hỏng thao tác chính.
     isTuan(ctv) { return /^tu[aấ]n/i.test(String(ctv || '').trim()); },
-    // khách CTV Tuấn: gia hạn / đơn mới xong trên web → bot cộng công nợ + báo nhóm Tuấn
-    async tuanDone(done) {
+    // CTV có nhóm Telegram + công nợ: 'tuan' | 'vuong' | '' (CTV khác)
+    ctvKey(ctv) { const s = String(ctv || '').trim(); return Object.keys(CTV_GROUPS).find(k => CTV_GROUPS[k].re.test(s)) || ''; },
+    fromKey(from) { const s = String(from || ''); return Object.keys(CTV_GROUPS).find(k => s.startsWith(CTV_GROUPS[k].from)) || ''; },
+    // khách CTV có nhóm: gia hạn / đơn mới xong trên web → bot cộng công nợ + báo nhóm CTV đó
+    async tuanDone(done, key) {
+      key = key || 'tuan'; const gn = CTV_GROUPS[key].name;
       try {
-        const r = await fetch(TUAN_BOT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass: this.pass, done: done }) });
+        const r = await fetch(TUAN_BOT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass: this.pass, done: done, ctv: key }) });
         const d = await r.json();
-        return d.price != null ? ' · báo nhóm Tuấn' + (d.ok ? '' : ' ⚠️ lỗi') + ', cộng nợ ' + Number(d.price).toLocaleString('vi-VN') + 'đ → ' + Number(d.bal).toLocaleString('vi-VN') + 'đ' : ' · ⚠️ chưa cộng công nợ Tuấn: ' + (d.error || '');
-      } catch (e) { return ' · ⚠️ chưa cộng công nợ Tuấn'; }
+        return d.price != null ? ' · báo nhóm ' + gn + (d.ok ? '' : ' ⚠️ lỗi') + ', cộng nợ ' + Number(d.price).toLocaleString('vi-VN') + 'đ → ' + Number(d.bal).toLocaleString('vi-VN') + 'đ' : ' · ⚠️ chưa cộng công nợ ' + gn + ': ' + (d.error || '');
+      } catch (e) { return ' · ⚠️ chưa cộng công nợ ' + gn; }
     },
-    async tuanNotify(text, emails) {
+    async tuanNotify(text, emails, key) {
       try {
-        const r = await fetch(TUAN_BOT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass: this.pass, text: text, emails: emails || [] }) });
+        const r = await fetch(TUAN_BOT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass: this.pass, text: text, emails: emails || [], ctv: key || 'tuan' }) });
         const d = await r.json(); return !!d.ok;
       } catch (e) { return false; }
     },
@@ -3713,7 +3727,7 @@ function app() {
         // Dòng gửi khách: email HSD cũ + Nth → HSD mới (tự copy, có nút copy lại)
         const msg = x.email + ' HSD ' + x.oldHsd + ' + ' + g.months + 'th' + (x.bonus ? ' + ' + x.bonus + ' ngày' : '') + ' → ' + x.hsd;
         r.copyMsg = msg;
-        if (this.isTuan(r.ctv)) this.tuanDone({ email: x.email || r.email, months: g.months, kind: 'renew', hsd: x.hsd }).then(t => { r.done = (r.done || '') + t; });
+        if (this.ctvKey(r.ctv)) this.tuanDone({ email: x.email || r.email, months: g.months, kind: 'renew', hsd: x.hsd }, this.ctvKey(r.ctv)).then(t => { r.done = (r.done || '') + t; });
         r.hsd = x.hsd; r.daysLeft = hsdDays(x.hsd); r.gh = null;
         this.lastDone = x.email + ' · ' + r.done; this.lastActionId = x.actionId || '';
         this.lastCopy = msg; this.lastCopyFor = this.lastDone;
@@ -3941,7 +3955,7 @@ function app() {
       try {
         const res = await this.api({ action: 'newOrder', email: m.email.trim(), toRow: r.row, buy: n.buy, months: n.months, product: n.product, ctv: n.ctv.trim(), mailPhu: (n.phu || '').trim(), note: n.note || '', finance: !!n.finance, invited: !!m.invited, replace: !!m.replace, replaceEmail: m.replace || '' });
         this.lastActionId = res.actionId;
-        if (this.isTuan(n.ctv)) this.tuanDone({ email: res.email, months: n.months, kind: 'new', hsd: res.hsd, rn: res.rn }).then(t => { this.lastDone = (this.lastDone || '') + t; });
+        if (this.ctvKey(n.ctv)) this.tuanDone({ email: res.email, months: n.months, kind: 'new', hsd: res.hsd, rn: res.rn }, this.ctvKey(n.ctv)).then(t => { this.lastDone = (this.lastDone || '') + t; });
         this.lastDone = '✓ Đơn mới ' + res.email + ' → ' + res.rn + ' · ' + res.sku + ' · HSD ' + res.hsd + ' · CTV ' + res.ctv + (res.tcRow ? ' · Tài chính dòng ' + res.tcRow + (res.price ? ' (giá ' + res.price.toLocaleString('vi-VN') + 'đ, lãi ' + res.profit.toLocaleString('vi-VN') + 'đ)' : '') : ' · không ghi tài chính') + (res.overwrote ? ' · ' + res.overwrote + ' đã chép xuống cuối sheet' : '') + '. Hoàn tác được ở tab Lịch sử.';
         this.mv = {};
       } catch (e) { m.error = e.message; }
@@ -4454,11 +4468,12 @@ function app() {
         const nowStr = new Date().toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' });
         this.notify = { rn: r.rn, at: nowStr, url: r.fixUrl || FIXYTB_URL, sent: [], ctvSent: [], items: s.f.customers.filter(c => s.sel.includes(c.email)).map(c => ({ email: c.email, ctv: c.ctv, hsd: c.hsd, zalo: zaloOf(c.email) })) };
         if (!this.notify.items.length) this.notify = null;
-        // Khách của Tuấn đã mời lại → bot gửi list vào nhóm Tuấn
-        const tl = this.notify ? this.notify.items.filter(i => /^tu[aấ]n/i.test(String(i.ctv || '').trim())) : [];
-        if (tl.length) {
-          const n = this.notify, txt = '🔄 Thay fam ' + n.rn + ' xong, đã mời lại lúc ' + n.at + ' (' + tl.length + ' khách của Tuấn):\n' + tl.map(i => '- ' + i.email + (i.hsd ? ' · HSD ' + i.hsd : '')).join('\n') + '\nBáo khách mở Gmail bấm Chấp nhận lời mời giúp nhé.';
-          this.tuanNotify(txt, tl.map(i => i.email)).then(ok => { if (ok) n.ctvSent.push(tl[0].ctv); this.lastDone += ok ? ' Đã gửi list ' + tl.length + ' khách cho nhóm Tuấn.' : ' (Chưa gửi được list cho nhóm Tuấn — copy tay.)'; });
+        // Khách của CTV có nhóm (Tuấn, Vương) đã mời lại → bot gửi list vào đúng nhóm
+        for (const gk of Object.keys(CTV_GROUPS)) {
+          const tl = this.notify ? this.notify.items.filter(i => this.ctvKey(i.ctv) === gk) : [];
+          if (!tl.length) continue;
+          const gn = CTV_GROUPS[gk].name, n = this.notify, txt = '🔄 Thay fam ' + n.rn + ' xong, đã mời lại lúc ' + n.at + ' (' + tl.length + ' khách của ' + gn + '):\n' + tl.map(i => '- ' + i.email + (i.hsd ? ' · HSD ' + i.hsd : '')).join('\n') + '\nBáo khách mở Gmail bấm Chấp nhận lời mời giúp nhé.';
+          this.tuanNotify(txt, tl.map(i => i.email), gk).then(ok => { if (ok) n.ctvSent.push(tl[0].ctv); this.lastDone += ok ? ' Đã gửi list ' + tl.length + ' khách cho nhóm ' + gn + '.' : ' (Chưa gửi được list cho nhóm ' + gn + ' — copy tay.)'; });
         }
         if (this.notify) { const n2 = this.notify; this.cusNotify(n2.items.map(i => i.email), 'invited').then(k => { if (k) this.lastDone += ' Bot đã nhắn ' + k + ' khách lẻ đang chờ.'; }); }
         if (this.notify) this.cmdCloseInvited(this.notify.items.map(i => i.email), 'Đã mời lại khi thay fam ' + this.notify.rn);

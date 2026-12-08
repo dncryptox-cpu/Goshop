@@ -317,7 +317,7 @@ async function listOpen() {
   return { late, dueToday, fresh, later, text: (sec("🔴 Quá hạn", late) + sec("📌 Hôm nay", dueToday) + sec("📥 Mới vào / đang làm", fresh)).trim() };
 }
 async function help() {
-  return say(`<b>Desk Inbox</b>\nNhắn bất cứ thứ gì cho bot — chữ, ảnh chụp, file, voice, tin chuyển tiếp — nó lưu vào <a href="${DESK}">godnc.com/desk</a> và tự đặt tiêu đề, loại, hạn.\n\n/homnay — việc shop sáng nay (YTB, Netflix, GPT, GG1, CapCut)\n/viec — xem việc cần xử lý\n/hoi + câu hỏi (hoặc tin bắt đầu bằng ?) — hỏi trợ lý Thay Fam: khách ở fam nào, fam nào cần thay, khách Tuấn sắp hết hạn…\n/xong 12 — đánh dấu mục #12 xong\n/nhac — xem khách sắp/đã đến hạn bot sẽ nhắc (/nhac gui để gửi ngay; mỗi sáng bot tự gửi) · /lich_&lt;id&gt; xem trò chuyện với khách\n/aikhach — bật/tắt/chạy thử AI tự trả lời khách lẻ\n/tuan — công nợ CTV Tuấn (/tuan clear khi Tuấn trả hết, /tuan help xem hướng dẫn)\n/tf + tin — đưa lệnh đổi mail / gia hạn / đơn mới / hủy vào Thay Fam. Tin có email khách (đổi mail, gia hạn, hủy, mất pre…) tự vào Thay Fam, không vào Desk. Muốn lưu Desk thì gõ /desk + tin.\nHoặc bấm nút ngay dưới mỗi tin xác nhận.`);
+  return say(`<b>Desk Inbox</b>\nNhắn bất cứ thứ gì cho bot — chữ, ảnh chụp, file, voice, tin chuyển tiếp — nó lưu vào <a href="${DESK}">godnc.com/desk</a> và tự đặt tiêu đề, loại, hạn.\n\n/homnay — việc shop sáng nay (YTB, Netflix, GPT, GG1, CapCut)\n/viec — xem việc cần xử lý\n/hoi + câu hỏi (hoặc tin bắt đầu bằng ?) — hỏi trợ lý Thay Fam: khách ở fam nào, fam nào cần thay, khách Tuấn sắp hết hạn…\n/xong 12 — đánh dấu mục #12 xong\n/nhac — xem khách sắp/đã đến hạn bot sẽ nhắc (/nhac gui để gửi ngay; mỗi sáng bot tự gửi) · /lich_&lt;id&gt; xem trò chuyện với khách\n/aikhach — bật/tắt/chạy thử AI tự trả lời khách lẻ\n/tuan — công nợ CTV Tuấn (/tuan clear khi Tuấn trả hết, /tuan help xem hướng dẫn) · /vuong — công nợ CTV Vương (giống /tuan)\n/tf + tin — đưa lệnh đổi mail / gia hạn / đơn mới / hủy vào Thay Fam. Tin có email khách (đổi mail, gia hạn, hủy, mất pre…) tự vào Thay Fam, không vào Desk. Muốn lưu Desk thì gõ /desk + tin.\nHoặc bấm nút ngay dưới mỗi tin xác nhận.`);
 }
 async function setStatus(id: number, patch: any) {
   if (patch.status) patch.done_at = patch.status === "done" ? new Date().toISOString() : null;
@@ -583,14 +583,31 @@ async function tfReport(text: string) {
    - chưa fix → "đợi DNC check" + đưa vào tab Lệnh Thay Fam (from = "Nhóm Tuấn")
    DNC bấm Xong trên Thay Fam → web gọi ?tuan_notify → bot báo lại nhóm.
    Nối nhóm: anh gõ /ketnoi trong nhóm (chỉ tài khoản anh mới nối được). */
-const TUAN_FROM = "Nhóm Tuấn";
+/* Các CTV có nhóm Telegram riêng + công nợ cộng dồn. Thêm CTV mới: thêm 1 dòng ở đây (+ Thay Fam CTV_GROUPS).
+   Dữ liệu mỗi CTV ở desk_docs settings: <key>_group (nhóm đã nối), <key>_debt (công nợ + đơn mới chờ). */
+type Ctv = { key: string; name: string; code: string; from: string; prefix: string; price: Record<number, number> };
+const CTVS: Record<string, Ctv> = {
+  tuan: { key: "tuan", name: "Tuấn", code: "Tuan", from: "Nhóm Tuấn", prefix: "T", price: { 3: 90000, 6: 150000, 12: 290000 } },
+  vuong: { key: "vuong", name: "Vương", code: "Vương", from: "Nhóm Vương", prefix: "V", price: { 3: 90000, 6: 150000, 12: 290000 } },
+};
+const TU = CTVS.tuan;
+const cvOf = (k: unknown): Ctv => CTVS[String(k || "")] || TU;
+/* CTV có nhóm theo tên trong Kho TK ("Tuan", "Vương"…) → null nếu không phải CTV có nhóm */
+const cvByName = (ctv: unknown): Ctv | null => { const n = normCtv(ctv); return Object.values(CTVS).find((c) => c.name === n) || null; };
+const TUAN_FROM = TU.from;
 const ttg = (method: string, body: Record<string, unknown>) => tg(method, body);
-async function tuanGroup(): Promise<string> {
-  const { data } = await db.from("desk_docs").select("data").eq("user_id", await owner()).eq("kind", "settings").eq("key", "tuan_group").maybeSingle();
+async function ctvGroup(cv: Ctv): Promise<string> {
+  const { data } = await db.from("desk_docs").select("data").eq("user_id", await owner()).eq("kind", "settings").eq("key", cv.key + "_group").maybeSingle();
   return data?.data?.chat ? String(data.data.chat) : "";
 }
-async function tuanSay(text: string, extra: Record<string, unknown> = {}) {
-  const chat = await tuanGroup(); if (!chat) throw new Error("chưa nối nhóm Tuấn (gõ /ketnoi trong nhóm)");
+/* chat id nhóm → CTV của nhóm đó */
+async function cvOfChat(chat: unknown): Promise<Ctv | null> {
+  for (const cv of Object.values(CTVS)) if (await ctvGroup(cv) === String(chat)) return cv;
+  return null;
+}
+const tuanSay = (text: string, extra: Record<string, unknown> = {}) => ctvSay(TU, text, extra);
+async function ctvSay(cv: Ctv, text: string, extra: Record<string, unknown> = {}) {
+  const chat = await ctvGroup(cv); if (!chat) throw new Error(`chưa nối nhóm ${cv.name} (gõ /ketnoi ${cv.key} trong nhóm)`);
   // tin DNC tự gõ ở chat riêng → không có tin gốc trong nhóm để trả lời → gửi thường
   const rp = extra.reply_parameters as { message_id?: number } | undefined;
   if (rp && !rp.message_id) { extra = { ...extra }; delete extra.reply_parameters; }
@@ -642,13 +659,13 @@ function tuanInfo(r: any) {
   else if (st?.state === "scanned") line += `\n⚠️ Fam bị quét${st.at ? " lúc " + esc(st.at) : ""}`;
   return line;
 }
-async function tuanCheck(e: string, raw: string, openText: string, fixed: Fixed = {}): Promise<{ text: string; queue: boolean }> {
+async function tuanCheck(e: string, raw: string, openText: string, fixed: Fixed = {}, cv: Ctv = TU): Promise<{ text: string; queue: boolean }> {
   const r0 = await tfFind(e);
-  const res = await tuanCheck0(e, raw, openText, fixed, r0);
-  const info = r0 && (r0.arch ? !(r0.arch.ctv && normCtv(r0.arch.ctv) !== "Tuấn") : normCtv(r0.c.ctv) === "Tuấn") ? tuanInfo(r0) : "";
+  const res = await tuanCheck0(e, raw, openText, fixed, r0, cv);
+  const info = r0 && (r0.arch ? !(r0.arch.ctv && normCtv(r0.arch.ctv) !== cv.name) : normCtv(r0.c.ctv) === cv.name) ? tuanInfo(r0) : "";
   return info ? { ...res, text: res.text + "\n" + info } : res;
 }
-async function tuanCheck0(e: string, raw: string, openText: string, fixed: Fixed, r: any): Promise<{ text: string; queue: boolean }> {
+async function tuanCheck0(e: string, raw: string, openText: string, fixed: Fixed, r: any, cv: Ctv = TU): Promise<{ text: string; queue: boolean }> {
   const fx = fixed[e], line = raw.split(/\r?\n/).find((l) => l.toLowerCase().includes(e)) || raw;
   if (fx && Date.now() - fx.at < 3 * 864e5 && !STILL.test(line))
     return { text: `✅ <b>${esc(e)}</b>: DNC đã fix lúc ${fmtAt(fx.at)}.\nBáo khách kiểm tra lại (mở Gmail bấm Chấp nhận lời mời). Khách vẫn lỗi thì gõ: <code>${esc(e)} vẫn lỗi</code>`, queue: false };
@@ -656,12 +673,12 @@ async function tuanCheck0(e: string, raw: string, openText: string, fixed: Fixed
   if (r.arch) {
     // khách ở vùng lưu: hết hạn thì báo hết hạn (không phải chờ xếp fam)
     const a = r.arch, v = pDate(a.hsd), left = v == null ? null : daysU(v);
-    if (a.ctv && normCtv(a.ctv) !== "Tuấn") return { text: `ℹ️ <b>${esc(e)}</b>: không phải khách của Tuấn.`, queue: false };
+    if (a.ctv && normCtv(a.ctv) !== cv.name) return { text: `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name}.`, queue: false };
     if (left != null && left < 0) return { text: `⛔ <b>${esc(e)}</b>: <b>hết hạn ${shortD(a.hsd)}</b>. Khách cần gia hạn.`, queue: false };
     return { text: `⏳ <b>${esc(e)}</b>: đang chờ xếp fam mới, chưa mời${a.hsd ? ` · HSD ${shortD(a.hsd)}` : ""}. Đợi DNC xử lý.`, queue: true };
   }
   const { f, c } = r;
-  if (normCtv(c.ctv) !== "Tuấn") return { text: `ℹ️ <b>${esc(e)}</b>: không phải khách của Tuấn.`, queue: false };
+  if (normCtv(c.ctv) !== cv.name) return { text: `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name}.`, queue: false };
   const who = r.phuOf ? ` (mail phụ của ${esc(c.email)})` : "";
   const hsd = c.hsd ? ` · HSD ${shortD(c.hsd)}` : "";
   if (c.daysLeft != null && c.daysLeft < 0) return { text: `⛔ <b>${esc(e)}</b>${who}: <b>hết hạn ${shortD(c.hsd)}</b>. Khách cần gia hạn.`, queue: false };
@@ -674,17 +691,26 @@ async function tuanCheck0(e: string, raw: string, openText: string, fixed: Fixed
 async function tuanHandle(m: any) {
   const text = String(m.text || m.caption || "").trim();
   const isOwner = String(m.from?.id) === CHAT;
-  if (/^\/ketnoi\b/i.test(text)) {
+  const km = text.match(/^\/ketnoi(?:@\w+)?\b\s*(\S*)/i);
+  if (km) {
     if (!isOwner || m.chat.type === "private") return ttg("sendMessage", { chat_id: m.chat.id, text: "Chỉ DNC mới nối được bot, và phải gõ trong nhóm." });
-    await db.from("desk_docs").upsert({ user_id: await owner(), kind: "settings", key: "tuan_group", data: { chat: m.chat.id, title: m.chat.title || "" }, updated_at: new Date().toISOString() }, { onConflict: "user_id,kind,key" });
+    const want = km[1].toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+    const cv0 = want ? CTVS[want] : TU;
+    if (!cv0) return ttg("sendMessage", { chat_id: m.chat.id, text: `Không có CTV "${km[1]}". Gõ: ${Object.keys(CTVS).map((k) => "/ketnoi " + k).join(" · ")}` });
+    // 1 nhóm chỉ thuộc 1 CTV: nhóm này đang nối CTV khác → gỡ ra
+    for (const o of Object.values(CTVS)) if (o.key !== cv0.key && await ctvGroup(o) === String(m.chat.id)) await db.from("desk_docs").delete().eq("user_id", await owner()).eq("kind", "settings").eq("key", o.key + "_group");
+    await db.from("desk_docs").upsert({ user_id: await owner(), kind: "settings", key: cv0.key + "_group", data: { chat: m.chat.id, title: m.chat.title || "" }, updated_at: new Date().toISOString() }, { onConflict: "user_id,kind,key" });
     // menu lệnh trong nhóm chỉ còn /help (ẩn /homnay, /viec… của Desk)
-    await ttg("setMyCommands", { commands: [{ command: "help", description: "Cách dùng" }], scope: { type: "chat", chat_id: m.chat.id } });
-    return ttg("sendMessage", { chat_id: m.chat.id, text: "✅ Đã nối nhóm. Tuấn gõ email khách (vd: abc@gmail.com chưa có lời mời) để bot kiểm tra." });
+    await ttg("setMyCommands", { commands: [{ command: "help", description: "Cách dùng" }, { command: "congno", description: "Xem công nợ" }], scope: { type: "chat", chat_id: m.chat.id } });
+    await say(`🔗 Đã nối nhóm <b>${esc(m.chat.title || String(m.chat.id))}</b> cho CTV <b>${cv0.name}</b>.
+Công nợ: <code>/${cv0.key}</code> · link sổ: <code>/${cv0.key} link</code>`).catch(() => {});
+    return ttg("sendMessage", { chat_id: m.chat.id, text: `✅ Đã nối nhóm cho CTV ${cv0.name}. ${cv0.name} gõ email khách (vd: abc@gmail.com chưa có lời mời) để bot kiểm tra. Gõ /help xem cách dùng.` });
   }
-  const grp = await tuanGroup();
-  if (!grp || String(m.chat.id) !== grp) return; // chỉ trả lời trong nhóm đã nối
+  const cv = await cvOfChat(m.chat.id);
+  if (!cv) return; // chỉ trả lời trong nhóm đã nối
+  const tuanSay = (t: string, extra: Record<string, unknown> = {}) => ctvSay(cv, t, extra);
   if (/^\/(start|help)\b/i.test(text)) return tuanSay("Gõ email khách (1 hoặc nhiều mail, kèm mô tả lỗi nếu có). Bot báo: ✅ đã fix · ⏳ đợi DNC check · ⛔ hết hạn.\nGia hạn: <code>abc@gmail.com gia hạn 6 tháng</code> · Đơn mới: <code>abc@gmail.com đơn mới 3 tháng</code> — DNC duyệt xong bot báo, tiền cộng vào công nợ.\nXem công nợ: /congno");
-  if (/^\/?(congno|công nợ|cong no)\b/i.test(text)) return tuanSay(tdSummary(await tdGet()) + `\n\n📒 Sổ chi tiết: ${await tuanBookUrl()}`, { reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true }, link_preview_options: { is_disabled: true } });
+  if (/^\/?(congno|công nợ|cong no)\b/i.test(text)) return tuanSay(tdSummary(await tdGet(cv), 15, cv) + `\n\n📒 Sổ chi tiết: ${await tuanBookUrl(cv)}`, { reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true }, link_preview_options: { is_disabled: true } });
   const ems = [...new Set((text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map((x) => x.toLowerCase()))].slice(0, 8);
   if (!ems.length) return;
   let openText = "";
@@ -699,21 +725,21 @@ async function tuanHandle(m: any) {
     const ln1 = ln0.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ");   // bỏ email trước khi đoán (vd "new.abc@…", "loi@…")
     if (k && TUAN_ORDER.test(ln1) && !TUAN_FIX.test(ln1)) {
       if (doneLines.has(ln0)) continue;   // 1 dòng nhiều email (mail chính / MKP…) → chỉ 1 đơn
-      doneLines.add(ln0); try { const t = await tuanOrder(m, ln0, k); if (t) { out.push(t); continue; } } catch (err) { console.error("tuan order", (err as Error).message); } }
+      doneLines.add(ln0); try { const t = await tuanOrder(m, ln0, k, cv); if (t) { out.push(t); continue; } } catch (err) { console.error("tuan order", (err as Error).message); } }
     try {
-      const r = await tuanCheck(e, text, openText, fixed);
+      const r = await tuanCheck(e, text, openText, fixed, cv);
       const ln = lines.find((l) => l.toLowerCase().includes(e)) || e;
-      // đã có tin đang chờ cùng mail → không tạo việc trùng (trừ khi Tuấn ghi "vẫn lỗi")
+      // đã có tin đang chờ cùng mail → không tạo việc trùng (trừ khi CTV ghi "vẫn lỗi")
       if (r.queue && openText.includes(e) && !STILL.test(ln)) { out.push(`⏳ <b>${esc(e)}</b>: đã báo rồi, đang đợi DNC check.`); continue; }
       out.push(r.text);
       if (r.queue) toQ.push(ln);
     } catch (err) { out.push(`⚠️ <b>${esc(e)}</b>: chưa tra được, đợi DNC check.`); toQ.push(e); console.error("tuan", e, (err as Error).message); }
   }
   if (toQ.length) {
-    try { await tf({ action: "queue", op: "add", text: toQ.join("\n"), from: TUAN_FROM, src: "tuan" }); }
-    catch (err) { console.error("tuan queue", (err as Error).message); await say(`⚠️ Nhóm Tuấn báo nhưng chưa vào được Thay Fam:\n${esc(toQ.join("\n"))}`); }
+    try { await tf({ action: "queue", op: "add", text: toQ.join("\n"), from: cv.from, src: cv.key }); }
+    catch (err) { console.error("tuan queue", (err as Error).message); await say(`⚠️ ${cv.from} báo nhưng chưa vào được Thay Fam:\n${esc(toQ.join("\n"))}`); }
     // báo DNC trên bot riêng
-    await say(`👥 <b>Tuấn báo</b> (${toQ.length}) — đã vào tab Lệnh Thay Fam:\n${esc(toQ.join("\n"))}`, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } }).catch(() => {});
+    await say(`👥 <b>${cv.name} báo</b> (${toQ.length}) — đã vào tab Lệnh Thay Fam:\n${esc(toQ.join("\n"))}`, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } }).catch(() => {});
   }
   return tuanSay(out.join("\n\n"), { reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
 }
@@ -1165,10 +1191,11 @@ async function nfOpts(months: number) {
   const need = months * 30;   // ưu tiên fam còn đủ ngày cho gói
   return out.sort((a, b) => (Number(b.days >= need) - Number(a.days >= need)) || (a.reuse ? 1 : 0) - (b.reuse ? 1 : 0) || b.days - a.days).slice(0, 10);
 }
-/* đơn cho bước chọn fam: khách lẻ (YT…) nằm trong cus_bot, CTV Tuấn (T…) nằm trong tuan_debt */
-async function nfLoad(ma: string): Promise<{ o: any; save: () => Promise<void>; tuan: boolean } | null> {
-  if (/^T\d/.test(ma)) { const d = await tdGet(), o = d.orders[ma]; return o ? { o, save: () => tdPut(d), tuan: true } : null; }
-  const d = await cusGet(), o = d.orders[ma]; return o ? { o, save: () => cusPut(d), tuan: false } : null;
+/* đơn cho bước chọn fam: khách lẻ (YT…) nằm trong cus_bot, CTV có nhóm (T… Tuấn, V… Vương) nằm trong <ctv>_debt */
+async function nfLoad(ma: string): Promise<{ o: any; save: () => Promise<void>; tuan: boolean; cv: Ctv } | null> {
+  const cv = Object.values(CTVS).find((c) => new RegExp("^" + c.prefix + "\\d").test(ma));
+  if (cv) { const d = await tdGet(cv), o = d.orders[ma]; return o ? { o, save: () => tdPut(d, cv), tuan: true, cv } : null; }
+  const d = await cusGet(), o = d.orders[ma]; return o ? { o, save: () => cusPut(d), tuan: false, cv: TU } : null;
 }
 async function nfAsk(ma: string, note = "", mid?: number) {
   const L = await nfLoad(ma);
@@ -1176,13 +1203,13 @@ async function nfAsk(ma: string, note = "", mid?: number) {
   const o = L.o;
   const head = `${L.tuan ? "👥" : "💰"} <b>Đơn mới ${esc(ma)}</b>${note ? " — " + note : ""}
 <code>${esc(o.email)}</code> · ${esc(o.pack)} · <b>${money(o.got || o.price)}</b>
-${L.tuan ? "CTV Tuấn (cộng công nợ)" : "Khách: " + whoOf(o)}`;
+${L.tuan ? `CTV ${L.cv.name} (cộng công nợ)` : "Khách: " + whoOf(o)}`;
   let rows: any[] = [];
   try {
     const opts = await nfOpts(o.months || 1);
     rows = opts.map((f) => [{ text: `${f.rn} · còn ${f.days} ngày${f.reuse ? " (thế slot hết hạn)" : ""}${f.days < (o.months || 1) * 30 ? " ⚠️" : ""}`, callback_data: `nf:p:${ma}:${f.row}` }]);
   } catch (e) { rows = []; note = (e as Error).message; }
-  const text = head + (rows.length ? `\n\n👉 Mời khách vào fam rồi bấm <b>fam đã mời</b> — bot ghi khách vào fam đó + ghi Tài chính + ${L.tuan ? "báo nhóm Tuấn" : "nhắn khách"}.`
+  const text = head + (rows.length ? `\n\n👉 Mời khách vào fam rồi bấm <b>fam đã mời</b> — bot ghi khách vào fam đó + ghi Tài chính + ${L.tuan ? "báo nhóm " + L.cv.name : "nhắn khách"}.`
     : `\n\n⚠️ Không lấy được fam còn slot${note ? ": " + esc(note) : ""} → làm ở Thay Fam.`);
   const kb = { inline_keyboard: [...rows, [{ text: "↻ Tải lại fam", callback_data: `nf:r:${ma}` }, { text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }], ...(L.tuan ? [[{ text: "✖️ Bỏ đơn này", callback_data: `nf:x:${ma}` }]] : [])] };
   if (mid) return tg("editMessageText", { chat_id: CHAT, message_id: mid, text, parse_mode: "HTML", reply_markup: kb });
@@ -1193,7 +1220,7 @@ async function nfCallback(q: any, a: string, ma: string, row: number) {
   const edit = (text: string, kb?: any) => tg("editMessageText", { chat_id: CHAT, message_id: mid, text, parse_mode: "HTML", reply_markup: kb || { inline_keyboard: [] } });
   const L = await nfLoad(ma);
   if (!L) return ans("Không thấy đơn " + ma);
-  const o = L.o, ctv = L.tuan ? "Tuan" : NF_CTV;
+  const o = L.o, ctv = L.tuan ? L.cv.code : NF_CTV, tuanSay = (t: string, x: Record<string, unknown> = {}) => ctvSay(L.cv, t, x);
   if (o.st === "done" || o.st === "cancel") return ans(o.st === "done" ? "Đơn đã xong rồi" : "Đơn đã huỷ");
   if (a === "x" && L.tuan) { o.st = "cancel"; await L.save(); await ans("Đã bỏ"); if (o.tchat) await tuanSay(`✖️ <b>${esc(o.email)}</b>: DNC chưa nhận đơn này, liên hệ DNC.`, { reply_parameters: { message_id: o.tmid, allow_sending_without_reply: true } }).catch(() => {}); return edit(`✖️ Đã bỏ đơn ${esc(ma)} · ${esc(o.email)}`); }
   if (a === "r") { await ans("Đang tải fam…"); return nfAsk(ma, "", mid); }
@@ -1203,7 +1230,7 @@ async function nfCallback(q: any, a: string, ma: string, row: number) {
     return edit(`❓ Đã mời <code>${esc(o.email)}</code> vào <b>${esc(f ? f.rn : "dòng " + row)}</b>${f ? ` (còn ${f.days} ngày${f.reuse ? ", thế slot hết hạn" : ""})` : ""}?
 Đơn ${esc(ma)} · ${esc(o.pack)} · ${money(o.got || o.price)}
 
-Bấm Ghi → ghi khách vào fam + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? "cộng công nợ Tuấn + báo nhóm" : "nhắn khách"}.`,
+Bấm Ghi → ghi khách vào fam + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? `cộng công nợ ${L.cv.name} + báo nhóm` : "nhắn khách"}.`,
       { inline_keyboard: [[{ text: "✅ Ghi", callback_data: `nf:ok:${ma}:${row}` }, { text: "↩ Chọn fam khác", callback_data: `nf:r:${ma}` }]] });
   }
   if (a !== "ok") return ans("");
@@ -1212,7 +1239,7 @@ Bấm Ghi → ghi khách vào fam + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? "c
   await ans("Đang ghi…");
   await edit(`⏳ <b>Đang ghi đơn mới</b> ${esc(o.email)} → dòng ${row}… (thường 5–30 giây)`).catch(() => {});
   try {
-    const x = await tf({ action: "newOrder", email: o.email, toRow: row, buy: today(), months: o.months, product: o.product || "Youtube", ctv, mailPhu: "", note: L.tuan ? `Tuấn ${ma}` : `bot ${ma}${o.zalo ? " · zalo " + o.zalo : ""}`, finance: true, invited: true, replace: false, price: o.got || o.price }).catch(async (e) => {
+    const x = await tf({ action: "newOrder", email: o.email, toRow: row, buy: today(), months: o.months, product: o.product || "Youtube", ctv, mailPhu: "", note: L.tuan ? `${L.cv.name} ${ma}` : `bot ${ma}${o.zalo ? " · zalo " + o.zalo : ""}`, finance: true, invited: true, replace: false, price: o.got || o.price }).catch(async (e) => {
       if (!isTimeout(e)) throw e;
       await new Promise((ok) => setTimeout(ok, 8000));   // chậm quá: xem Apps Script đã ghi chưa
       const r2 = await tfFind(String(o.email).toLowerCase()).catch(() => null);
@@ -1222,7 +1249,7 @@ Bấm Ghi → ghi khách vào fam + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? "c
     { const L2 = await nfLoad(ma); if (L2) { L2.o.nf = o.nf; L2.o.st = "done"; await L2.save(); } }
     let sent = 0, bal: number | null = null;
     if (L.tuan) {
-      bal = await tdAdd({ at: Date.now(), ma, email: o.email, kind: "new", months: o.months, price: o.price, hsd: x.hsd, rn: x.rn, via: "bot", product: o.product });
+      bal = await tdAdd({ at: Date.now(), ma, email: o.email, kind: "new", months: o.months, price: o.price, hsd: x.hsd, rn: x.rn, via: "bot", product: o.product }, L.cv);
       const r = await tuanSay(`✅ <b>${esc(o.email)}</b>: đã mời + ghi đơn mới ${o.months}th · HSD ${esc(x.hsd || "")}\n+${money(o.price)} · công nợ: <b>${money(bal)}</b>\nBáo khách mở Gmail bấm <b>Chấp nhận lời mời</b>.`, { reply_parameters: { message_id: o.tmid, allow_sending_without_reply: true } }).catch(() => ({ ok: false }));
       sent = r.ok ? 1 : 0;
     } else sent = await cusNotify([o.email], "order");
@@ -1233,7 +1260,7 @@ Bấm Ghi → ghi khách vào fam + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? "c
     else if (x.tcRow) out.push(`Tài chính dòng ${x.tcRow}: giá ${vnd(x.price)}${x.profit != null ? `, lãi ${vnd(x.profit)}` : ""}${x.price != null && Number(x.price) !== Number(o.got || o.price) ? ` ⚠️ giá đúng ${money(o.got || o.price)} — sửa trong sheet` : ""}`);
     else out.push("⚠️ Không thấy dòng Tài chính trả về — kiểm tra sheet Tài chính.");
     if (x.sync) out.push(x.sync.ok ? "Đã ghi data gốc." : `⚠️ CHƯA ghi data gốc${x.sync.error ? ": " + esc(x.sync.error) : ""} → tab Đồng bộ đẩy lại.`);
-    if (L.tuan) out.push(`Công nợ Tuấn: <b>${money(bal || 0)}</b>${sent ? " · đã báo nhóm" : " · ⚠️ chưa báo được nhóm"}`);
+    if (L.tuan) out.push(`Công nợ ${L.cv.name}: <b>${money(bal || 0)}</b>${sent ? " · đã báo nhóm" : " · ⚠️ chưa báo được nhóm"}`);
     else out.push(sent ? "Đã nhắn khách qua bot." : "⚠️ Chưa nhắn được khách.");
     return edit(out.join("\n"));
   } catch (e) {
@@ -1244,82 +1271,84 @@ Bấm Ghi → ghi khách vào fam + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? "c
 
 /* ---------- Công nợ CTV Tuấn: Tuấn gõ gia hạn / đơn mới trong nhóm → DNC duyệt trên bot → cộng dồn, Tuấn trả gộp ----------
    Giá bán cho Tuấn (YouTube): 3th 90k · 6th 150k · 12th 290k. Tháng khác chưa có giá → DNC sửa bằng /tuan them. */
-const TUAN_PRICE: Record<number, number> = { 3: 90000, 6: 150000, 12: 290000 };
+const TUAN_PRICE: Record<number, number> = TU.price;
 type TItem = { at: number; ma?: string; email?: string; kind: "renew" | "new" | "them"; months?: number; price: number; note?: string; old?: string; hsd?: string; rn?: string; via?: string; product?: string; aid?: string };
 type TDebt = { items: TItem[]; pays: { at: number; amt: number; note?: string }[]; orders: Record<string, any> };
-async function tdGet(): Promise<TDebt> { const d = await docGet<TDebt>("tuan_debt", {} as TDebt); d.items ||= []; d.pays ||= []; d.orders ||= {}; return d; }
-async function tdPut(d: TDebt) { for (const k of Object.keys(d.orders)) if (Date.now() - (d.orders[k].at || 0) > 60 * 864e5) delete d.orders[k]; await docPut("tuan_debt", d); }
+async function tdGet(cv: Ctv = TU): Promise<TDebt> { const d = await docGet<TDebt>(cv.key + "_debt", {} as TDebt); d.items ||= []; d.pays ||= []; d.orders ||= {}; return d; }
+async function tdPut(d: TDebt, cv: Ctv = TU) { for (const k of Object.keys(d.orders)) if (Date.now() - (d.orders[k].at || 0) > 60 * 864e5) delete d.orders[k]; await docPut(cv.key + "_debt", d); }
 const tdBal = (d: TDebt) => d.items.reduce((s, x) => s + (x.price || 0), 0) - d.pays.reduce((s, x) => s + (x.amt || 0), 0);
-async function tdAdd(it: TItem) { const d = await tdGet(); d.items.push(it); await tdPut(d); return tdBal(d); }
+async function tdAdd(it: TItem, cv: Ctv = TU) { const d = await tdGet(cv); d.items.push(it); await tdPut(d, cv); return tdBal(d); }
 function parseMoney(s: string): number | null {
   const m = String(s).toLowerCase().replace(/,/g, ".").match(/(\d+(?:\.\d+)*)\s*(k|tr|triệu|m)?/); if (!m) return null;
   let n = m[2] ? parseFloat(m[1]) : Number(m[1].replace(/\./g, ""));
   if (m[2] === "k") n *= 1e3; else if (m[2]) n *= 1e6; else if (n < 10000) n *= 1e3;   // "90" = 90k
   return isFinite(n) && n > 0 ? Math.round(n) : null;
 }
-function tdSummary(d: TDebt, n = 15) {
+function tdSummary(d: TDebt, n = 15, cv: Ctv = TU) {
   const lastPay = d.pays[d.pays.length - 1], since = d.items.filter((x) => !lastPay || x.at > lastPay.at);
   const fmt = (x: TItem) => `• ${fmtAt(x.at).split(" ").pop()} ${x.kind === "them" ? esc(x.note || "khoản thêm") : `${esc(x.email || "")} ${x.kind === "renew" ? "gia hạn" : "đơn mới"} ${x.months}th`} · ${money(x.price)}`;
-  return [`💼 <b>Công nợ Tuấn: ${money(tdBal(d))}</b>`,
+  return [`💼 <b>Công nợ ${cv.name}: ${money(tdBal(d))}</b>`,
     lastPay ? `Trả gần nhất: ${money(lastPay.amt)} lúc ${fmtAt(lastPay.at)}` : "",
     since.length ? `\nĐơn từ lần trả trước (${since.length}):\n` + since.slice(-n).map(fmt).join("\n") + (since.length > n ? `\n…và ${since.length - n} đơn trước đó` : "") : ""].filter(Boolean).join("\n");
 }
-/* Sổ công nợ Tuấn (trang godnc.com/congno/?k=…): khoá đọc riêng, suy ra từ TF_PASS — đổi TF_PASS là link cũ hết hiệu lực */
-async function tuanBookKey() {
-  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("tuanbook:" + (Deno.env.get("TF_PASS") || "")));
+/* Sổ công nợ CTV (trang godnc.com/congno/?k=…[&c=vuong]): khoá đọc riêng mỗi CTV, suy ra từ TF_PASS — đổi TF_PASS là link cũ hết hiệu lực */
+async function tuanBookKey(cv: Ctv = TU) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(cv.key + "book:" + (Deno.env.get("TF_PASS") || "")));
   return [...new Uint8Array(h)].slice(0, 9).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-const tuanBookUrl = async () => "https://godnc.com/congno/?k=" + await tuanBookKey();
-async function tuanBook() {
-  const d = await tdGet();
+const tuanBookUrl = async (cv: Ctv = TU) => "https://godnc.com/congno/?k=" + await tuanBookKey(cv) + (cv.key === "tuan" ? "" : "&c=" + cv.key);
+async function tuanBook(cv: Ctv = TU) {
+  const d = await tdGet(cv);
   const pending = Object.entries(d.orders).filter(([, o]) => o.st === "paid").map(([ma, o]) => ({ ma, email: o.email, months: o.months, price: o.price, at: o.at, kind: "new" }));
   const st = await renewGet();
-  for (const p of Object.values(st)) if (p.tuan && !p.done) pending.push({ ma: "", email: p.email, months: p.months, price: p.tuan.price, at: p.at, kind: "renew" } as any);
-  return { ok: true, now: Date.now(), bal: tdBal(d), items: d.items, pays: d.pays, pending, price: TUAN_PRICE };
+  for (const p of Object.values(st)) if (p.tuan && !p.done && (p.tuan.c || "tuan") === cv.key) pending.push({ ma: "", email: p.email, months: p.months, price: p.tuan.price, at: p.at, kind: "renew" } as any);
+  return { ok: true, now: Date.now(), name: cv.name, key: cv.key, bal: tdBal(d), items: d.items, pays: d.pays, pending, price: cv.price };
 }
-/* DNC: /tuan · /tuan tt 500k (Tuấn đã trả) · /tuan them 90k ghi chú · /tuan bot 90k ghi chú (trừ bớt) */
-const TUAN_GUIDE = `<b>Cách dùng công nợ Tuấn</b>
-• Tuấn gõ trong nhóm <code>abc@gmail.com gia hạn 6 tháng</code> / <code>abc@gmail.com đơn mới 3 tháng</code> → bạn Duyệt / chọn fam trên bot → tự cộng công nợ (3th 90k · 6th 150k · 12th 290k) + báo nhóm.
-• <code>/tuan</code> — xem công nợ + nút <b>Đã trả hết</b> (clear về 0, báo nhóm).
-• <code>/tuan tt 500k</code> — Tuấn trả 1 phần.
-• <code>/tuan clear</code> — Tuấn trả hết, công nợ về 0.
-• <code>/tuan them 90k ghi chú</code> — cộng tay (đơn làm trên web, gói 1 tháng…).
-• <code>/tuan bot 90k ghi chú</code> — trừ bớt (hoàn tiền, ghi nhầm).
-• Tuấn tự làm trên Thay Fam → bot gửi thẻ <b>✅ Duyệt / ↩️ Hoàn tác</b> (cũng có ở tab Lệnh). Tuấn hoàn tác được tới khi bạn duyệt.
-• Tuấn gõ <code>/congno</code> trong nhóm để xem.
-• <code>/tuan link</code> — link sổ chi tiết (đơn, thanh toán, công nợ, hướng dẫn) cho bạn + Tuấn.`;
-const tdKb = (d: TDebt) => tdBal(d) > 0 ? { reply_markup: { inline_keyboard: [[{ text: `💵 Tuấn đã trả hết ${money(tdBal(d))}`, callback_data: `td:c:${tdBal(d)}` }]] } } : {};
-async function tdPay(amt: number, note = "") {
-  const d = await tdGet(); d.pays.push({ at: Date.now(), amt, note }); await tdPut(d);
-  const bal = tdBal(d), msg = `💵 DNC đã nhận ${money(amt)} từ Tuấn${note ? " (" + esc(note) + ")" : ""}. Công nợ còn: <b>${money(bal)}</b>${bal === 0 ? " — đã clear ✅" : ""}`;
-  let g = false; try { g = !!(await tuanSay(msg)).ok; } catch (_) { /* chưa nối nhóm */ }
+/* DNC: /tuan · /tuan tt 500k (Tuấn đã trả) · /tuan them 90k ghi chú · /tuan bot 90k ghi chú (trừ bớt) — /vuong … tương tự */
+const kPrice = (cv: Ctv) => Object.entries(cv.price).map(([m, p]) => `${m}th ${p / 1000}k`).join(" · ");
+const ctvGuide = (cv: Ctv) => { const c = "/" + cv.key, N = cv.name; return `<b>Cách dùng công nợ ${N}</b>
+• ${N} gõ trong nhóm <code>abc@gmail.com gia hạn 6 tháng</code> / <code>abc@gmail.com đơn mới 3 tháng</code> → bạn Duyệt / chọn fam trên bot → tự cộng công nợ (${kPrice(cv)}) + báo nhóm.
+• <code>${c}</code> — xem công nợ + nút <b>Đã trả hết</b> (clear về 0, báo nhóm).
+• <code>${c} tt 500k</code> — ${N} trả 1 phần.
+• <code>${c} clear</code> — ${N} trả hết, công nợ về 0.
+• <code>${c} them 90k ghi chú</code> — cộng tay (đơn làm trên web, gói 1 tháng…).
+• <code>${c} bot 90k ghi chú</code> — trừ bớt (hoàn tiền, ghi nhầm).${cv.key === "tuan" ? "\n• Tuấn tự làm trên Thay Fam → bot gửi thẻ <b>✅ Duyệt / ↩️ Hoàn tác</b> (cũng có ở tab Lệnh). Tuấn hoàn tác được tới khi bạn duyệt." : ""}
+• ${N} gõ <code>/congno</code> trong nhóm để xem.
+• <code>${c} link</code> — link sổ chi tiết (đơn, thanh toán, công nợ, hướng dẫn) cho bạn + ${N}.
+• Nối nhóm: thêm bot vào nhóm rồi gõ <code>/ketnoi ${cv.key}</code> trong nhóm.`; };
+const TUAN_GUIDE = ctvGuide(TU);
+const tdKb = (d: TDebt, cv: Ctv = TU) => tdBal(d) > 0 ? { reply_markup: { inline_keyboard: [[{ text: `💵 ${cv.name} đã trả hết ${money(tdBal(d))}`, callback_data: `td:c:${tdBal(d)}:${cv.key}` }]] } } : {};
+async function tdPay(amt: number, note = "", cv: Ctv = TU) {
+  const d = await tdGet(cv); d.pays.push({ at: Date.now(), amt, note }); await tdPut(d, cv);
+  const bal = tdBal(d), msg = `💵 DNC đã nhận ${money(amt)} từ ${cv.name}${note ? " (" + esc(note) + ")" : ""}. Công nợ còn: <b>${money(bal)}</b>${bal === 0 ? " — đã clear ✅" : ""}`;
+  let g = false; try { g = !!(await ctvSay(cv, msg)).ok; } catch (_) { /* chưa nối nhóm */ }
   return msg + (g ? " · đã báo nhóm" : "");
 }
 /* nút "Đã trả hết": bấm 1 lần → hỏi lại, bấm Xác nhận → clear */
-async function tdCallback(q: any, a: string, amt: number) {
+async function tdCallback(q: any, a: string, amt: number, cv: Ctv = TU) {
   const ans = (t: string) => tg("answerCallbackQuery", { callback_query_id: q.id, text: t });
   const edit = (text: string, kb: any = { inline_keyboard: [] }) => tg("editMessageText", { chat_id: CHAT, message_id: q.message.message_id, text, parse_mode: "HTML", reply_markup: kb });
-  const d = await tdGet(), bal = tdBal(d);
-  if (bal !== amt) { await ans("Công nợ đã đổi, xem lại"); return edit(tdSummary(d), tdKb(d).reply_markup || { inline_keyboard: [] }); }
-  if (a === "c") { await ans(""); return edit(`❓ Xác nhận đã nhận đủ <b>${money(amt)}</b> từ Tuấn? Công nợ sẽ về 0 và bot báo nhóm.`, { inline_keyboard: [[{ text: "✅ Xác nhận", callback_data: `td:ok:${amt}` }, { text: "Huỷ", callback_data: `td:no:${amt}` }]] }); }
-  if (a === "no") { await ans("Đã huỷ"); return edit(tdSummary(d), tdKb(d).reply_markup); }
-  if (a === "ok") { await ans("Đã clear"); return edit(await tdPay(amt, "trả hết")); }
+  const d = await tdGet(cv), bal = tdBal(d);
+  if (bal !== amt) { await ans("Công nợ đã đổi, xem lại"); return edit(tdSummary(d, 15, cv), tdKb(d, cv).reply_markup || { inline_keyboard: [] }); }
+  if (a === "c") { await ans(""); return edit(`❓ Xác nhận đã nhận đủ <b>${money(amt)}</b> từ ${cv.name}? Công nợ sẽ về 0 và bot báo nhóm.`, { inline_keyboard: [[{ text: "✅ Xác nhận", callback_data: `td:ok:${amt}:${cv.key}` }, { text: "Huỷ", callback_data: `td:no:${amt}:${cv.key}` }]] }); }
+  if (a === "no") { await ans("Đã huỷ"); return edit(tdSummary(d, 15, cv), tdKb(d, cv).reply_markup); }
+  if (a === "ok") { await ans("Đã clear"); return edit(await tdPay(amt, "trả hết", cv)); }
   return ans("");
 }
-async function tuanCmd(arg: string) {
-  const d = await tdGet(), a0 = arg.trim().toLowerCase();
-  if (/^(clear|xong|het|hết|trả hết|tra het)$/.test(a0)) { const bal = tdBal(d); if (bal <= 0) return say("Công nợ đang 0, không cần clear."); return say(await tdPay(bal, "trả hết")); }
-  if (/^(help|hd|huongdan|hướng dẫn)$/.test(a0)) return say(TUAN_GUIDE);
-  if (/^(link|so|sổ|sheet)$/.test(a0)) return say(`📒 Sổ công nợ Tuấn (gửi Tuấn link này):\n${await tuanBookUrl()}`);
+async function tuanCmd(arg: string, cv: Ctv = TU) {
+  const d = await tdGet(cv), a0 = arg.trim().toLowerCase(), c = "/" + cv.key;
+  if (/^(clear|xong|het|hết|trả hết|tra het)$/.test(a0)) { const bal = tdBal(d); if (bal <= 0) return say("Công nợ đang 0, không cần clear."); return say(await tdPay(bal, "trả hết", cv)); }
+  if (/^(help|hd|huongdan|hướng dẫn)$/.test(a0)) return say(ctvGuide(cv));
+  if (/^(link|so|sổ|sheet)$/.test(a0)) return say(`📒 Sổ công nợ ${cv.name} (gửi ${cv.name} link này):\n${await tuanBookUrl(cv)}`);
   const m = arg.trim().match(/^(tt|tra|trả|them|thêm|bot|bớt)\s+(\S+)\s*([\s\S]*)$/i);
-  if (!m) return say(tdSummary(d) + "\n\n" + TUAN_GUIDE, tdKb(d));
-  const amt = parseMoney(m[2]); if (!amt) return say("Số tiền không đọc được, vd: <code>/tuan tt 500k</code>");
+  if (!m) return say(tdSummary(d, 15, cv) + (await ctvGroup(cv) ? "" : `\n\n⚠️ Chưa nối nhóm ${cv.name}: thêm bot vào nhóm rồi gõ <code>/ketnoi ${cv.key}</code> trong nhóm.`) + "\n\n" + ctvGuide(cv), tdKb(d, cv));
+  const amt = parseMoney(m[2]); if (!amt) return say(`Số tiền không đọc được, vd: <code>${c} tt 500k</code>`);
   const op = m[1].toLowerCase(), note = m[3].trim();
-  if (/^t(t|ra|rả)$/.test(op)) return say(await tdPay(amt, note));
+  if (/^t(t|ra|rả)$/.test(op)) return say(await tdPay(amt, note, cv));
   d.items.push({ at: Date.now(), kind: "them", price: /^b/.test(op) ? -amt : amt, note: note || (/^b/.test(op) ? "trừ bớt" : "cộng thêm") });
-  await tdPut(d);
+  await tdPut(d, cv);
   const msg = `📝 ${/^b/.test(op) ? "Trừ" : "Cộng"} ${money(amt)}${note ? " (" + esc(note) + ")" : ""}. Công nợ: <b>${money(tdBal(d))}</b>`;
-  let g = ""; try { const r = await tuanSay(msg); g = r.ok ? " · đã báo nhóm" : ""; } catch (_) { /* chưa nối nhóm */ }
+  let g = ""; try { const r = await ctvSay(cv, msg); g = r.ok ? " · đã báo nhóm" : ""; } catch (_) { /* chưa nối nhóm */ }
   return say(msg + g);
 }
 /* key Thay Fam của Tuấn (vai trò CTV): hỏi Apps Script 1 lần rồi nhớ trong ngày */
@@ -1476,31 +1505,32 @@ async function tuanAct(b: any, who: "dnc" | "tuan" = "tuan") {
   return { ok: false, error: "Lệnh không đúng" };
 }
 /* Thay Fam (web) gia hạn / đơn mới cho khách CTV Tuấn → cộng công nợ + báo nhóm (trả lời tin Tuấn nếu đang chờ) + đóng thẻ trên bot */
-async function tuanDone(x: { email?: string; months?: number; kind?: string; hsd?: string; rn?: string; aid?: string }) {
+async function tuanDone(x: { email?: string; months?: number; kind?: string; hsd?: string; rn?: string; aid?: string }, cv: Ctv = TU) {
   const e = String(x.email || "").toLowerCase().trim(), months = Number(x.months) || 0, kind = x.kind === "new" ? "new" : "renew";
   if (!e) return { ok: false, error: "thiếu email" };
-  let price = TUAN_PRICE[months] || 0, mid = 0, dmid = 0;
+  const tuanSay = (t: string, xx: Record<string, unknown> = {}) => ctvSay(cv, t, xx);
+  let price = cv.price[months] || 0, mid = 0, dmid = 0;
   if (kind === "renew") {
-    const store = await renewGet(), k = Object.keys(store).reverse().find((i) => store[i].tuan && !store[i].done && store[i].email === e);
+    const store = await renewGet(), k = Object.keys(store).reverse().find((i) => store[i].tuan && (store[i].tuan!.c || "tuan") === cv.key && !store[i].done && store[i].email === e);
     if (k) { store[k].done = "web"; price = store[k].tuan!.price || price; mid = store[k].tuan!.mid; dmid = store[k].dmid || 0; await renewPut(store); }
   } else {
-    const d = await tdGet(), k = Object.keys(d.orders).reverse().find((i) => d.orders[i].email === e && d.orders[i].st === "paid");
-    if (k) { d.orders[k].st = "done"; price = d.orders[k].price || price; mid = d.orders[k].tmid || 0; dmid = d.orders[k].dmid || 0; await tdPut(d); }
+    const d = await tdGet(cv), k = Object.keys(d.orders).reverse().find((i) => d.orders[i].email === e && d.orders[i].st === "paid");
+    if (k) { d.orders[k].st = "done"; price = d.orders[k].price || price; mid = d.orders[k].tmid || 0; dmid = d.orders[k].dmid || 0; await tdPut(d, cv); }
   }
-  const bal = price ? await tdAdd({ at: Date.now(), email: e, kind, months, price, hsd: x.hsd, rn: x.rn, via: x.aid ? "tuan" : "web", aid: x.aid }) : tdBal(await tdGet());
+  const bal = price ? await tdAdd({ at: Date.now(), email: e, kind, months, price, hsd: x.hsd, rn: x.rn, via: x.aid ? cv.key : "web", aid: x.aid }, cv) : tdBal(await tdGet(cv));
   const txt = `✅ <b>${esc(e)}</b>: ${kind === "renew" ? `đã gia hạn ${months}th` : `đã mời + ghi đơn mới ${months}th${x.rn ? "" : ""}`}${x.hsd ? ` → HSD <b>${esc(x.hsd)}</b>` : ""}\n${price ? `+${money(price)} · ` : "⚠️ chưa có giá gói này (DNC cộng tay) · "}công nợ: <b>${money(bal)}</b>${kind === "new" ? "\nBáo khách mở Gmail bấm <b>Chấp nhận lời mời</b>." : ""}`;
   let inv = false;
   if (kind === "renew") { try { tfCache.clear(); inv = await pushInvite(e, await tfFind(e), x.hsd || ""); } catch (_) { /* tra lỗi thì thôi */ } }
   const g = await tuanSay(txt + (inv ? "\n⏳ Khách chưa được mời — DNC mời ngay, mời xong bot báo." : ""), mid ? { reply_parameters: { message_id: mid, allow_sending_without_reply: true } } : {}).catch(() => ({ ok: false }));
-  if (dmid) await tg("editMessageText", { chat_id: CHAT, message_id: dmid, text: `✅ <b>${esc(e)}</b>: đã ${kind === "renew" ? "gia hạn" : "ghi đơn mới"} trên web · +${money(price)} · công nợ Tuấn ${money(bal)}`, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => {});
+  if (dmid) await tg("editMessageText", { chat_id: CHAT, message_id: dmid, text: `✅ <b>${esc(e)}</b>: đã ${kind === "renew" ? "gia hạn" : "ghi đơn mới"} trên web · +${money(price)} · công nợ ${cv.name} ${money(bal)}`, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => {});
   return { ok: !!g.ok, price, bal };
 }
 // nhóm Tuấn: chỉ coi là đơn khi ghi rõ gia hạn / đơn mới / số tháng; "fix ytb", "chưa có lời mời", "check"… là báo lỗi
 const TUAN_ORDER = /gia\s*h[aạ]n|giahan|\bgh\b|đơn\s*mới|don\s*moi|\bmua\b|\bnew\b|\d{1,2}\s*(?:th|tháng|thang)\b/i;
 const TUAN_FIX = /\bfix\b|lời mời|loi moi|\bcheck\b|kiểm tra|kiem tra|chưa có|chua co|không có|ko có|k có|vẫn lỗi|van loi|chưa vào|chưa nhận|mất|\bmat\b|lỗi|\bloi\b/i;
 /* Tuấn gõ gia hạn / đơn mới trong nhóm → thẻ duyệt cho DNC. Trả về text trả lời nhóm (null = không phải đơn, để kiểm tra lỗi như cũ) */
-async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof lineKind>>): Promise<string | null> {
-  const e = k.email, price = TUAN_PRICE[k.months] || 0, pl = k.product === "YoutubePlus" ? "YTB Plus" : "YTB";
+async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof lineKind>>, cv: Ctv = TU): Promise<string | null> {
+  const e = k.email, price = cv.price[k.months] || 0, pl = k.product === "YoutubePlus" ? "YTB Plus" : "YTB";
   const r0 = await tfFind(e);
   /* tự kiểm trước khi tạo đơn:
      · dòng dạng bản ghi "… | ytb 12th | 01/08/2026 → 01/08/2027 | …" mà KHÔNG ghi rõ "gia hạn / đơn mới" → chỉ là thông tin, không tạo đơn
@@ -1511,17 +1541,17 @@ async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof li
   const curHsd = r0 ? (r0.arch ? r0.arch.hsd : r0.c.hsd) : "";
   if (range && !explicit) return `ℹ️ <b>${esc(e)}</b>: tin giống thông tin đơn (${esc(range[1])} → ${esc(range[2])}), bot <b>không</b> tạo gia hạn.${curHsd ? ` HSD hiện tại: <b>${esc(curHsd)}</b>.` : ""}\nCần gia hạn thì gõ: <code>${esc(e)} gia hạn ${k.months} tháng</code>`;
   if (range && r0 && curHsd) { const end = pDate(range[2]), cur = pDate(curHsd); if (end != null && cur != null && cur >= end - 3 * 864e5) return `ℹ️ <b>${esc(e)}</b>: HSD hiện tại <b>${esc(curHsd)}</b> đã tới ${esc(range[2])} như trong tin → đã gia hạn rồi, bot không gia hạn thêm. Sai thì nhắn DNC.`; }
-  if (r0 && !r0.arch && !r0.phuOf && normCtv(r0.c.ctv) !== "Tuấn") return `ℹ️ <b>${esc(e)}</b>: không phải khách của Tuấn — DNC kiểm tra.`;
+  if (r0 && !r0.arch && !r0.phuOf && normCtv(r0.c.ctv) !== cv.name) return `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name} — DNC kiểm tra.`;
   if (!r0) {   // chưa có trong Kho → đơn mới: DNC chọn fam đã mời
-    const d = await tdGet(); let ma = ""; do { ma = "T" + Math.floor(10000 + Math.random() * 90000); } while (d.orders[ma]);
+    const d = await tdGet(cv); let ma = ""; do { ma = cv.prefix + Math.floor(10000 + Math.random() * 90000); } while (d.orders[ma]);
     d.orders[ma] = { email: e, months: k.months, product: k.product, pack: `${pl} ${k.months} tháng`, price, at: Date.now(), st: "paid", tchat: m.chat.id, tmid: m.message_id, line: ln };
-    await tdPut(d);
+    await tdPut(d, cv);
     const sr = await nfAsk(ma, esc(ln) + (price ? "" : " · ⚠️ chưa có giá cho gói này"));
-    if (sr?.result?.message_id) { const d2 = await tdGet(); if (d2.orders[ma]) { d2.orders[ma].dmid = sr.result.message_id; await tdPut(d2); } }
+    if (sr?.result?.message_id) { const d2 = await tdGet(cv); if (d2.orders[ma]) { d2.orders[ma].dmid = sr.result.message_id; await tdPut(d2, cv); } }
     return `⏳ <b>${esc(e)}</b>: đơn mới ${pl} ${k.months}th${price ? ` · ${money(price)}` : ""} — đợi DNC mời. Xong bot báo.`;
   }
   if (r0.arch || r0.phuOf) return null;   // vùng lưu / mail phụ → tab Lệnh như cũ
-  const p: RenewP = { qid: "", li: 0, email: e, months: k.months, base: "old", product: k.product, at: Date.now(), tuan: { mid: m.message_id, price }, hsd0: r0.c.hsd };
+  const p: RenewP = { qid: "", li: 0, email: e, months: k.months, base: "old", product: k.product, at: Date.now(), tuan: { mid: m.message_id, price, c: cv.key }, hsd0: r0.c.hsd };
   // mặc định nối HSD cũ; khách nghỉ >7 ngày rồi mua lại = như đơn mới → tính từ hôm nay (vẫn đổi được trên thẻ)
   const lapsed = r0.c.daysLeft != null && r0.c.daysLeft < -7;
   if (lapsed) p.base = "today";
@@ -1530,7 +1560,7 @@ async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof li
   const store = await renewGet(), id = Date.now().toString(36) + "t"; store[id] = p; await renewPut(store);
   cd.kb[0].callback_data = `g:ok:${id}`; if (cd.kb[1]) cd.kb[1].callback_data = `g:base:${id}`;
   const sum = `${lapsed ? "mua lại" : "gia hạn"} ${esc(e)} | ${pl.toLowerCase()} ${k.months}th | ${lapsed ? "hôm nay (hết hạn " + esc(r0.c.hsd) + ")" : esc(r0.c.hsd || "?")} → ${esc(newHsdOf(r0.c.hsd, k.months, p.base))}`;
-  const sr = await say(`👥 <b>Tuấn: gia hạn</b> · ${price ? money(price) + " (cộng công nợ)" : "⚠️ chưa có giá gói " + k.months + "th"}\n<code>${sum}</code>\n📝 Tin Tuấn: <i>${esc(ln.slice(0, 200))}</i>\n\n${cd.text}`, { reply_markup: { inline_keyboard: [cd.kb, [{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } });
+  const sr = await say(`👥 <b>${cv.name}: gia hạn</b> · ${price ? money(price) + " (cộng công nợ)" : "⚠️ chưa có giá gói " + k.months + "th"}\n<code>${sum}</code>\n📝 Tin ${cv.name}: <i>${esc(ln.slice(0, 200))}</i>\n\n${cd.text}`, { reply_markup: { inline_keyboard: [cd.kb, [{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } });
   if (sr?.result?.message_id) { const st2 = await renewGet(); if (st2[id]) { st2[id].dmid = sr.result.message_id; await renewPut(st2); } }
   return `⏳ ${sum}${price ? ` · ${money(price)}` : ""} — đợi DNC duyệt. Xong bot báo.`;
 }
@@ -1965,19 +1995,18 @@ async function cusAdmin(b: any) {
   const op = String(b.op || "get");
   // Đơn mới YouTube đã nhận tiền, chưa xếp fam (khách lẻ + Tuấn) → hiện ở tab Lệnh để làm trên web
   if (op === "pending_new") {
-    const d = await cusGet(), t = await tdGet(), out: any[] = [];
+    const d = await cusGet(), out: any[] = [];
     for (const [ma, o] of Object.entries(d.orders || {})) if (o.ytb !== false && o.kind !== "renew" && o.st === "paid" && !o.nf && o.email?.includes("@"))
       out.push({ ma, email: o.email, months: o.months, plus: /plus/i.test(o.pack || ""), from: "Khách lẻ (bot)", at: fmtAt(o.at), ctv: "Dnc", who: o.name || "", price: o.got || o.price });
-    for (const [ma, o] of Object.entries(t.orders || {})) if (o.st === "paid" && !o.nf)
-      out.push({ ma, email: o.email, months: o.months, plus: o.product === "YoutubePlus", from: "Nhóm Tuấn", at: fmtAt(o.at), ctv: "Tuan", who: "Tuấn", price: o.price });
+    for (const cv of Object.values(CTVS)) { const t = await tdGet(cv); for (const [ma, o] of Object.entries(t.orders || {})) if (o.st === "paid" && !o.nf)
+      out.push({ ma, email: o.email, months: o.months, plus: o.product === "YoutubePlus", from: cv.from, at: fmtAt(o.at), ctv: cv.code, who: cv.name, price: o.price }); }
     return { ok: true, items: out };
   }
   // web bấm Bỏ qua / Đóng thẻ đơn mới → không hiện lại ở tab Lệnh (không nhắn khách, không ghi sheet)
   if (op === "new_skip") {
     const ma = String(b.ma || ""), d = await cusGet();
     if (d.orders?.[ma]) { (d.orders[ma] as any).st = "skip"; await cusPut(d); return { ok: true }; }
-    const t = await tdGet();
-    if (t.orders?.[ma]) { (t.orders[ma] as any).st = "skip"; await tdPut(t); return { ok: true }; }
+    for (const cv of Object.values(CTVS)) { const t = await tdGet(cv); if (t.orders?.[ma]) { (t.orders[ma] as any).st = "skip"; await tdPut(t, cv); return { ok: true }; } }
     return { ok: false, error: "Không thấy đơn " + ma };
   }
   // web đã ghi đơn mới (khách lẻ) → đóng đơn bot, sửa tin trên bot DNC, nhắn khách
@@ -2146,7 +2175,7 @@ async function spCallback(q: any, a: string, id: string) {
 /* ---------- Gia hạn duyệt ngay trên bot ----------
    Gõ "abc@gmail.com gia hạn 12 tháng" → vào hàng chờ Lệnh như cũ + bot gửi thẻ xem trước HSD mới có nút ✅ Duyệt.
    Bấm Duyệt = đúng như Duyệt trên web (renewCus): HSD bản sao + data gốc + dòng Tài chính, rồi đánh Xong dòng lệnh. */
-type RenewP = { qid: string; li: number; email: string; months: number; base: "old" | "today"; product: string; at: number; done?: string; isNew?: boolean; tuan?: { mid: number; price: number }; hsd0?: string; dmid?: number; busy?: number };
+type RenewP = { qid: string; li: number; email: string; months: number; base: "old" | "today"; product: string; at: number; done?: string; isNew?: boolean; tuan?: { mid: number; price: number; c?: string }; hsd0?: string; dmid?: number; busy?: number };
 // khách dính giới hạn đổi gia đình 12 tháng (giống K12_RE trên web Thay Fam)
 const K12_RE = /dính\s*(?:12|1\s*năm)|(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b.{0,40}(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join)|(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join).{0,40}(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b|(?:giới hạn|limit)\s*12|12\s*month/i;
 function lineKind(raw: string) { // giống cmdAdd trên web
@@ -2219,12 +2248,13 @@ async function renewCards(body: string, from: string) {
     try { r = await tfFind(k.email); } catch (e) { out.push({ text: `⚠️ <b>${esc(k.email)}</b>: không tra được (${esc((e as Error).message)})`, kb: null }); continue; }
     if (r?.phuOf) r = { phuOf: true, c: r.c };
     if (r?.c?.hsd) p.hsd0 = r.c.hsd;
-    // khách của Tuấn mà DNC tự gõ ở chat riêng → duyệt xong vẫn cộng công nợ + báo nhóm Tuấn như khi Tuấn gõ trong nhóm
-    if (r?.c && !r.arch && !r.phuOf && normCtv(r.c.ctv) === "Tuấn") p.tuan = { mid: 0, price: TUAN_PRICE[k.months] || 0 };
+    // khách của CTV có nhóm (Tuấn, Vương) mà DNC tự gõ ở chat riêng → duyệt xong vẫn cộng công nợ + báo nhóm như khi CTV gõ trong nhóm
+    const pcv = r?.c && !r.arch && !r.phuOf ? cvByName(r.c.ctv) : null;
+    if (pcv) p.tuan = { mid: 0, price: pcv.price[k.months] || 0, c: pcv.key };
     // khách hết hạn mà ngày mua ghi trong tin ≈ hôm nay → mua lại, tính từ hôm nay (giống web)
     // mặc định nối HSD cũ; muốn tính từ hôm nay thì bấm nút "Tính từ hôm nay"
     const cd = renewCard(p, r);
-    if (p.tuan && cd.kb) cd.text = `👥 <b>Khách Tuấn</b> · ${p.tuan.price ? money(p.tuan.price) : "⚠️ chưa có giá gói " + p.months + "th"} — Duyệt xong bot cộng công nợ + báo nhóm Tuấn.\n\n` + cd.text;
+    if (p.tuan && cd.kb) { const N = cvOf(p.tuan.c).name; cd.text = `👥 <b>Khách ${N}</b> · ${p.tuan.price ? money(p.tuan.price) : "⚠️ chưa có giá gói " + p.months + "th"} — Duyệt xong bot cộng công nợ + báo nhóm ${N}.\n\n` + cd.text; }
     if (cd.kb) {
       const id = Date.now().toString(36) + w.i; store[id] = p;
       cd.kb[0].callback_data = `g:ok:${id}`; if (cd.kb[1]) cd.kb[1].callback_data = `g:base:${id}`;
@@ -2245,16 +2275,17 @@ async function renewCallback(q: any, a: string, id: string) {
     p.base = p.base === "today" ? "old" : "today"; await renewPut(store);
     await tg("answerCallbackQuery", { callback_query_id: q.id, text: p.base === "today" ? "Tính từ hôm nay" : "Nối tiếp HSD cũ" });
     const cd = renewCard(p, await tfFind(p.email));
-    if (p.tuan && !p.tuan.mid && cd.kb) cd.text = `👥 <b>Khách Tuấn</b> · ${p.tuan.price ? money(p.tuan.price) : "⚠️ chưa có giá gói " + p.months + "th"} — Duyệt xong bot cộng công nợ + báo nhóm Tuấn.\n\n` + cd.text;
+    if (p.tuan && !p.tuan.mid && cd.kb) { const N = cvOf(p.tuan.c).name; cd.text = `👥 <b>Khách ${N}</b> · ${p.tuan.price ? money(p.tuan.price) : "⚠️ chưa có giá gói " + p.months + "th"} — Duyệt xong bot cộng công nợ + báo nhóm ${N}.\n\n` + cd.text; }
     if (cd.kb) { cd.kb[0].callback_data = `g:ok:${id}`; if (cd.kb[1]) cd.kb[1].callback_data = `g:base:${id}`; }
     return edit(cd.text, cd.kb ? { inline_keyboard: [cd.kb, [{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } : undefined);
   }
   if (a === "debt" && p.tuan) {   // đã gia hạn ở web → chỉ cộng công nợ + báo nhóm
     p.done = "debt"; await renewPut(store);
-    const bal = await tdAdd({ at: Date.now(), email: p.email, kind: "renew", months: p.months, price: p.tuan.price, old: p.hsd0, via: "web", product: p.product });
-    const g = await tuanSay(`✅ <b>${esc(p.email)}</b>: đã gia hạn ${p.months}th\n+${money(p.tuan.price)} · công nợ: <b>${money(bal)}</b>`, { reply_parameters: { message_id: p.tuan.mid, allow_sending_without_reply: true } }).catch(() => ({ ok: false }));
+    const pcv = cvOf(p.tuan.c);
+    const bal = await tdAdd({ at: Date.now(), email: p.email, kind: "renew", months: p.months, price: p.tuan.price, old: p.hsd0, via: "web", product: p.product }, pcv);
+    const g = await ctvSay(pcv, `✅ <b>${esc(p.email)}</b>: đã gia hạn ${p.months}th\n+${money(p.tuan.price)} · công nợ: <b>${money(bal)}</b>`, { reply_parameters: { message_id: p.tuan.mid, allow_sending_without_reply: true } }).catch(() => ({ ok: false }));
     await tg("answerCallbackQuery", { callback_query_id: q.id, text: "Đã cộng công nợ" });
-    return edit(`✅ <b>${esc(p.email)}</b>: đã cộng ${money(p.tuan.price)} · công nợ Tuấn <b>${money(bal)}</b>${g.ok ? " · đã báo nhóm" : " · ⚠️ chưa báo được nhóm"}`);
+    return edit(`✅ <b>${esc(p.email)}</b>: đã cộng ${money(p.tuan.price)} · công nợ ${pcv.name} <b>${money(bal)}</b>${g.ok ? " · đã báo nhóm" : " · ⚠️ chưa báo được nhóm"}`);
   }
   if (p.busy && Date.now() - p.busy < 180000) return tg("answerCallbackQuery", { callback_query_id: q.id, text: "Đang gia hạn, đợi chút…" });
   p.busy = Date.now(); await renewPut(store);
@@ -2314,10 +2345,11 @@ async function renewCallback(q: any, a: string, id: string) {
     if (!inv && p.base === "today") lines.push(`⚠️ Tính từ hôm nay (khách mua lại) → kiểm tra khách còn trong ${esc(r.f.rn)} không, không thì mời vào fam mới.`);
     if (sent) lines.push("Đã nhắn khách lẻ qua bot.");
     if (p.tuan) {
-      const bal = await tdAdd({ at: Date.now(), email: r.c.email, kind: "renew", months: p.months, price: p.tuan.price, old: x.oldHsd || r.c.hsd, hsd: x.hsd || x.newHsd, rn: r.f?.rn, via: "bot", product: p.product });
-      const g = await tuanSay(`✅ Đã gia hạn ${esc(r.c.email)} | ${p.product === "YoutubePlus" ? "ytb plus" : "ytb"} ${p.months}th | ${esc(x.oldHsd || r.c.hsd || "")} → <b>${esc(x.hsd || x.newHsd || "")}</b>\n+${money(p.tuan.price)} · công nợ: <b>${money(bal)}</b>${inv ? "\n⏳ Khách chưa được mời — DNC mời ngay, mời xong bot báo." : ""}`, { reply_parameters: { message_id: p.tuan.mid, allow_sending_without_reply: true } }).catch(() => ({ ok: false }));
-      lines.push(`Công nợ Tuấn: <b>${money(bal)}</b>${g.ok ? " · đã báo nhóm" : " · ⚠️ chưa báo được nhóm"}`);
-      if (x.price != null && Number(x.price) !== p.tuan.price) lines.push(`⚠️ Tài chính ghi ${vnd(x.price)}, giá Tuấn ${money(p.tuan.price)} — sửa trong sheet`);
+      const pcv = cvOf(p.tuan.c);
+      const bal = await tdAdd({ at: Date.now(), email: r.c.email, kind: "renew", months: p.months, price: p.tuan.price, old: x.oldHsd || r.c.hsd, hsd: x.hsd || x.newHsd, rn: r.f?.rn, via: "bot", product: p.product }, pcv);
+      const g = await ctvSay(pcv, `✅ Đã gia hạn ${esc(r.c.email)} | ${p.product === "YoutubePlus" ? "ytb plus" : "ytb"} ${p.months}th | ${esc(x.oldHsd || r.c.hsd || "")} → <b>${esc(x.hsd || x.newHsd || "")}</b>\n+${money(p.tuan.price)} · công nợ: <b>${money(bal)}</b>${inv ? "\n⏳ Khách chưa được mời — DNC mời ngay, mời xong bot báo." : ""}`, { reply_parameters: { message_id: p.tuan.mid, allow_sending_without_reply: true } }).catch(() => ({ ok: false }));
+      lines.push(`Công nợ ${pcv.name}: <b>${money(bal)}</b>${g.ok ? " · đã báo nhóm" : " · ⚠️ chưa báo được nhóm"}`);
+      if (x.price != null && Number(x.price) !== p.tuan.price) lines.push(`⚠️ Tài chính ghi ${vnd(x.price)}, giá ${pcv.name} ${money(p.tuan.price)} — sửa trong sheet`);
     }
     lines.push(`\n📋 <code>${esc(msg)}</code>`);
     return edit(lines.join("\n"));
@@ -2475,7 +2507,7 @@ function brainTools(ctx: { all?: any; queued: string[]; added: string[] }) {
     netflix: (a) => modList(`${MOD_API}?module=netflix`, "nf", a),
     chatgpt: (a) => modList(`${MOD_API}?action=list`, "gpt", a),
     capcut: async (a) => { let r = (await capcutRows()).map((c) => ({ khach: c.who, ctv: c.ctv, hsd: c.hsd, con_ngay: c.days })); if (a.con_ngay_den != null) r = r.filter((c) => c.con_ngay <= +a.con_ngay_den); r.sort((x, y) => x.con_ngay - y.con_ngay); return { tong: r.length, khach: r.slice(0, 120) }; },
-    cong_no_tuan: async () => { const b: any = await tuanBook(); return { con_no: b.bal, cho_ghi: b.pending, gan_day: (b.items || []).slice(-30), da_tra: (b.pays || []).slice(-15), bang_gia: b.price }; },
+    cong_no_tuan: async (a) => { const b: any = await tuanBook(cvByName(a?.ctv) || TU); return { con_no: b.bal, cho_ghi: b.pending, gan_day: (b.items || []).slice(-30), da_tra: (b.pays || []).slice(-15), bang_gia: b.price }; },
     kho_fam_moi: async () => khoFamMoi(),
     cau_chuot: async (a) => sheetSafe(CAUCHUOT_SHEET, a.tab || undefined),
     viec_desk: async (a) => { let r = await deskOpen(); if (a.mang) { const k = noAcc(a.mang); r = r.filter((x) => noAcc(x.mang).startsWith(k)); } return { tong: r.length, viec: r.slice(0, 80) }; },
@@ -2502,7 +2534,7 @@ function brainTools(ctx: { all?: any; queued: string[]; added: string[] }) {
     { name: "netflix", description: "Khách Netflix (thiết bị Netflix). con_ngay âm = đã hết hạn.", parameters: S({ con_ngay_den: num("chỉ lấy khách còn ≤ N ngày"), ctv: str("lọc CTV"), q: str("tìm theo tên/email/mã khách") }) },
     { name: "chatgpt", description: "Khách ChatGPT dùng chung (thiết bị GPT, mã KH). con_ngay âm = đã hết hạn.", parameters: S({ con_ngay_den: num("chỉ lấy khách còn ≤ N ngày"), ctv: str("lọc CTV"), q: str("tìm theo tên/email/mã khách") }) },
     { name: "capcut", description: "Khách CapCut (từ sheet Tài chính).", parameters: S({ con_ngay_den: num("chỉ lấy khách còn ≤ N ngày") }) },
-    { name: "cong_no_tuan", description: "Công nợ CTV Tuấn: còn nợ bao nhiêu, đơn/gia hạn đang chờ ghi, lịch sử gần đây, các lần đã trả.", parameters: S({}) },
+    { name: "cong_no_tuan", description: "Công nợ CTV có nhóm (Tuấn hoặc Vương): còn nợ bao nhiêu, đơn/gia hạn đang chờ ghi, lịch sử gần đây, các lần đã trả.", parameters: S({ ctv: str("Tuấn (mặc định) hoặc Vương") }) },
     { name: "kho_fam_moi", description: "Kho fam mới trong FamRenew (KHO_RENEW): tổng, đếm theo trạng thái (Sẵn sàng / Đã dùng / đang nâng cấp…), danh sách fam chưa dùng.", parameters: S({}) },
     { name: "cau_chuot", description: "Sheet 'DNC x Cậu Chuột': fam gửi Cậu Chuột nâng cấp (đã gửi, đã xong, chưa trả…). Không truyền tab thì đọc tab đầu.", parameters: S({ tab: str("tên tab, bỏ trống = tab đầu") }) },
     { name: "viec_desk", description: "Việc đang mở trong Inbox Desk của DNC (mọi mảng: shop, cá nhân, trading, crypto, nhớ), có hạn / trễ hạn.", parameters: S({ mang: str("Shop, Cá nhân, Trading, Crypto, Nhớ") }) },
@@ -2523,7 +2555,7 @@ Ngăn SHOP (bán slot dùng chung YouTube Premium, Netflix, ChatGPT, GG1/Google 
 - Luồng fam: fam mới (chưa nâng cấp) nằm ở FamRenew (KHO_RENEW) → gửi sang sheet "DNC x Cậu Chuột" để nâng cấp → trả về FamRenew, sẵn sàng → dùng trên Thay Fam làm FR thay RN tới hạn hoặc fam lỗi.
 - RN = fam đang mời khách; FR = fam chờ thay. Thay fam: RN cũ → Banned, FR thành RN, mời lại khách còn hạn. Fam có khách hết hạn không mời lại → "Còn slot". Google giới hạn ~6-7 lời mời/tuần/fam, bị chặn thì 4-5 ngày sau mời lại; mời xong phải kiểm tra lại khách đã vào chưa.
 - "Mất pre" = khách chưa được mời lại hoặc fam hỏng → cần fix.
-- Khách báo lỗi / mua qua bot khách lẻ @trolygoshopbot và nhóm Telegram của CTV Tuấn (Tuấn có công nợ cộng dồn). CTV: Dnc (khách của DNC), Tuấn, Vương, Lộc.
+- Khách báo lỗi / mua qua bot khách lẻ @trolygoshopbot và nhóm Telegram của CTV Tuấn, CTV Vương (mỗi người có công nợ cộng dồn riêng). CTV: Dnc (khách của DNC), Tuấn, Vương, Lộc.
 - Netflix và ChatGPT: khách tự lấy mã ở godnc.com/vnetflix, godnc.com/vgpt. Đơn/doanh thu ở sheet Tài chính Goshop.
 Ngăn DESK: Inbox (mọi thứ DNC nhắn cho bot @goshopassistantbot, có mảng + hạn), Ghi chú, Research.
 (Các ngăn trading, tiền cá nhân, sức khoẻ sẽ thêm sau — nếu hỏi tới thì nói chưa nối dữ liệu.)
@@ -2792,7 +2824,7 @@ async function handle(u: any) {
       return;
     }
     if (String(q.data || "").startsWith("ta:")) { const [, aa, aid] = String(q.data).split(":"); return taCallback(q, aa, aid); }
-    if (String(q.data || "").startsWith("td:")) { const [, ta, tam] = String(q.data).split(":"); return tdCallback(q, ta, Number(tam) || 0); }
+    if (String(q.data || "").startsWith("td:")) { const [, ta, tam, tck] = String(q.data).split(":"); return tdCallback(q, ta, Number(tam) || 0, cvOf(tck)); }
     if (String(q.data || "").startsWith("nf:")) { const [, na, nma, nrow] = String(q.data).split(":"); return nfCallback(q, na, nma, Number(nrow) || 0); }
     if (String(q.data || "").startsWith("g:")) { const [, ga, gid] = String(q.data).split(":"); return renewCallback(q, ga, gid); }
     const [, a, sid] = String(q.data || "").split(":");
@@ -2836,8 +2868,8 @@ async function handle(u: any) {
     return;
   }
   // /fam YT12345 → hỏi lại fam cho đơn mới YouTube khách lẻ (đã nhận tiền)
-  const tm = text.match(/^\/(tuan|tuấn|congno)\b\s*([\s\S]*)$/i);
-  if (tm) return tuanCmd(tm[2] || "");
+  const tm = text.match(/^\/(tuan|tuấn|congno|vuong|vương)\b\s*([\s\S]*)$/i);
+  if (tm) return tuanCmd(tm[2] || "", /^v/i.test(tm[1]) ? CTVS.vuong : TU);
   const am = text.match(/^\/aikhach\b\s*(\S*)/i);
   if (am) return aiCmd(am[1] || "");
   const lm = text.match(/^\/lich_?(\d+)/i);
@@ -2958,12 +2990,13 @@ Deno.serve(async (req) => {
         return J({ ok: true, sent });
       } catch (e) { return J({ ok: false, error: (e as Error).message }); }
     }
-    // ---- sổ công nợ Tuấn (đọc, cho trang godnc.com/congno) ----
+    // ---- sổ công nợ CTV (đọc, cho trang godnc.com/congno; &c=vuong cho Vương) ----
     if (url.searchParams.has("tuan_book")) {
       const H = { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" };
       if (req.method === "OPTIONS") return new Response(null, { headers: { ...H, "Access-Control-Allow-Methods": "GET, OPTIONS" } });
-      if (url.searchParams.get("k") !== await tuanBookKey()) return new Response(JSON.stringify({ ok: false, error: "Link không đúng hoặc đã đổi" }), { status: 403, headers: H });
-      return new Response(JSON.stringify(await tuanBook()), { headers: H });
+      const bcv = cvOf(url.searchParams.get("c"));
+      if (url.searchParams.get("k") !== await tuanBookKey(bcv)) return new Response(JSON.stringify({ ok: false, error: "Link không đúng hoặc đã đổi" }), { status: 403, headers: H });
+      return new Response(JSON.stringify(await tuanBook(bcv)), { headers: H });
     }
     // ---- màn hình Tuấn (Thay Fam key CTV) ----
     if (url.searchParams.has("tuan_act")) {
@@ -2987,16 +3020,17 @@ Deno.serve(async (req) => {
         if (b.done && typeof b.done === "object" && await isTuanKey(String(b.pass || ""))) who = "tuan";
         else return new Response(JSON.stringify({ ok: false, error: "sai mật khẩu" }), { status: 403, headers: { ...CORS, "Content-Type": "application/json" } });
       }
+      const ncv = who === "tuan" ? TU : cvOf(b.ctv || b.done?.ctv);   // Thay Fam gửi ctv: "tuan" | "vuong" (không gửi = Tuấn)
       if (b.done && typeof b.done === "object") {
         try {
-          const r = await tuanDone(b.done);
+          const r = await tuanDone(b.done, ncv);
           if (who === "tuan") await say(`👥 <b>Tuấn tự ${b.done.kind === "new" ? "ghi đơn mới" : "gia hạn"}</b> trên Thay Fam: <code>${esc(String(b.done.email || ""))}</code> · ${Number(b.done.months) || "?"}th${b.done.rn ? " · " + esc(String(b.done.rn)) : ""}${b.done.hsd ? " · HSD " + esc(String(b.done.hsd)) : ""}\n+${money(r.price || 0)} · công nợ ${money(r.bal || 0)}`).catch(() => {});
           return new Response(JSON.stringify(r), { headers: { ...CORS, "Content-Type": "application/json" } });
         } catch (e) { return new Response(JSON.stringify({ ok: false, error: (e as Error).message }), { headers: { ...CORS, "Content-Type": "application/json" } }); }
       }
       const t = String(b.text || "").trim().slice(0, 3500);
       let r: any = { ok: false, error: "trống" };
-      if (t) { try { r = await tuanSay(esc(t)); } catch (e) { r = { ok: false, error: (e as Error).message }; } }
+      if (t) { try { r = await ctvSay(ncv, esc(t)); } catch (e) { r = { ok: false, error: (e as Error).message }; } }
       const ems = Array.isArray(b.emails) ? b.emails.filter((x: unknown) => typeof x === "string" && x.includes("@")).slice(0, 50) : [];
       if (ems.length) { try { await tuanFixedAdd(ems, t); } catch (e) { console.error("tuan_fixed", (e as Error).message); } }
       return new Response(JSON.stringify({ ok: !!r.ok, error: r.ok ? undefined : (r.error || r.description) }), { headers: { ...CORS, "Content-Type": "application/json" } });
