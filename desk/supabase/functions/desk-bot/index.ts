@@ -688,6 +688,33 @@ async function tuanCheck0(e: string, raw: string, openText: string, fixed: Fixed
   if (openText.includes(e) && !STILL.test(line)) return { text: `⏳ <b>${esc(e)}</b>${who}: đã báo rồi, đang đợi DNC check.`, queue: false };
   return { text: `⏳ <b>${esc(e)}</b>${who}: đã ghi nhận, đợi DNC check lại. Xong bot sẽ báo.`, queue: true };
 }
+const MAIL_CHG = /đổi|doi\s|chuyển|chuyen|thay mail|→|->|=>|sang mail/i;
+/* CTV báo đổi mail (vd "a@gmail.com - b@gmail.com đổi mail do dính 12th"): mail đang là khách = mail cũ, mail kia = mail mới */
+async function tuanSwap(ln: string, pair: string[], openText: string, cv: Ctv): Promise<{ text: string; queue: string }> {
+  const [r0, r1] = await Promise.all(pair.map((e) => tfFind(e)));
+  const isCus = (r: any) => r && !r.phuOf;
+  // mail cũ = mail đang có trong danh sách; cả 2 / không mail nào có thì lấy theo thứ tự gõ (trước → sau)
+  let oi = 0; if (!isCus(r0) && isCus(r1)) oi = 1;
+  const old = pair[oi], nw = pair[1 - oi], ro = oi ? r1 : r0, rn = oi ? r0 : r1;
+  const t0 = ln.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ");
+  const why = K12_RE.test(t0.toLowerCase()) ? " (mail cũ dính giới hạn 12 tháng)" : "";
+  const head = `🔁 <b>Đổi mail</b>${why}\n<code>${esc(old)}</code> → <code>${esc(nw)}</code>`;
+  const mine = (r: any) => r && (r.arch ? !(r.arch.ctv && normCtv(r.arch.ctv) !== cv.name) : normCtv(r.c.ctv) === cv.name);
+  // mail mới đã nằm trong danh sách (DNC đổi rồi)
+  if (isCus(rn) && !isCus(ro)) {
+    const ago = rn.arch ? null : agoDays(rn.c.invitedAt);
+    return { text: `${head}\n✅ Đã đổi xong${ago != null && ago <= 3 ? `, đã mời mail mới ${ago === 0 ? "hôm nay" : ago === 1 ? "hôm qua" : ago + " ngày trước"}` : ""}. Báo khách mở Gmail (mail mới) bấm <b>Chấp nhận lời mời</b>.` + (mine(rn) ? "\n" + tuanInfo(rn) : ""), queue: "" };
+  }
+  if (isCus(ro) && !mine(ro)) return { text: `${head}\nℹ️ Mail cũ không phải khách của ${cv.name}.`, queue: "" };
+  if (openText.includes(old) && openText.includes(nw) && !STILL.test(ln)) return { text: `${head}\n⏳ Đã báo rồi, đang đợi DNC đổi + mời.`, queue: "" };
+  // dòng gửi Thay Fam phải có chữ "đổi" để tab Lệnh nhận đúng loại (trừ dòng "dính 12th" → loại Dính 12th, cũng đổi mail)
+  const q = /đổi|doi\s|chuyển mail|chuyen mail/i.test(t0) || why ? ln : `${old} → ${nw} đổi mail`;
+  if (!ro) return { text: `${head}\n❓ Chưa thấy mail cũ trong danh sách. ⏳ Đợi DNC check lại.`, queue: q };
+  let warn = "";
+  if (ro.arch) warn = "\n⚠️ Mail cũ đang ở vùng lưu (chưa có slot) — DNC xếp fam rồi mời mail mới.";
+  else if (ro.c.daysLeft != null && ro.c.daysLeft < 0) warn = `\n⛔ Mail cũ đã <b>hết hạn ${shortD(ro.c.hsd)}</b> — cần gia hạn thì mới đổi được.`;
+  return { text: `${head}\n⏳ Đã chuyển DNC đổi + mời mail mới. Xong bot báo.${warn}\n${tuanInfo(ro)}`, queue: q };
+}
 async function tuanHandle(m: any) {
   const text = String(m.text || m.caption || "").trim();
   const isOwner = String(m.from?.id) === CHAT;
@@ -721,7 +748,18 @@ Công nợ: <code>/${cv0.key}</code> · link sổ: <code>/${cv0.key} link</code>
   const out: string[] = [], toQ: string[] = [];
   const lines = text.split(/\r?\n/);
   const doneLines = new Set<string>();
+  // đổi mail: 1 dòng có 2 email + "đổi / chuyển / → / dính 12th" → 1 việc (mail cũ → mail mới), không tra từng mail riêng
+  const skip = new Set<string>();
+  for (const ln of lines) {
+    const pair = [...new Set((ln.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map((x) => x.toLowerCase()))];
+    const t0 = ln.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ").toLowerCase();
+    if (pair.length !== 2 || !(MAIL_CHG.test(t0) || K12_RE.test(t0))) continue;
+    pair.forEach((x) => skip.add(x));
+    try { const x = await tuanSwap(ln, pair, openText, cv); out.push(x.text); if (x.queue) toQ.push(x.queue); }
+    catch (err) { out.push(`⚠️ Đổi mail <b>${esc(pair[0])}</b> → <b>${esc(pair[1])}</b>: chưa tra được, đợi DNC check.`); toQ.push(ln); console.error("tuan swap", (err as Error).message); }
+  }
   for (const e of ems) {
+    if (skip.has(e)) continue;
     // gia hạn / đơn mới → thẻ duyệt cho DNC (công nợ)
     const ln0 = lines.find((l) => l.toLowerCase().includes(e)) || e, k = lineKind(ln0);
     const ln1 = ln0.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ");   // bỏ email trước khi đoán (vd "new.abc@…", "loi@…")
