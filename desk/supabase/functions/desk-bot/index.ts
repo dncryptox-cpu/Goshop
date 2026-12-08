@@ -695,7 +695,9 @@ async function tuanHandle(m: any) {
   if (km) {
     if (!isOwner || m.chat.type === "private") return ttg("sendMessage", { chat_id: m.chat.id, text: "Chỉ DNC mới nối được bot, và phải gõ trong nhóm." });
     const want = km[1].toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
-    const cv0 = want ? CTVS[want] : TU;
+    // bắt buộc ghi tên CTV: /ketnoi không tên từng nối nhầm nhóm Vương thành nhóm Tuấn
+    if (!want) return ttg("sendMessage", { chat_id: m.chat.id, text: `Gõ kèm tên CTV của nhóm này: ${Object.keys(CTVS).map((k) => "/ketnoi " + k).join(" · ")}` });
+    const cv0 = CTVS[want];
     if (!cv0) return ttg("sendMessage", { chat_id: m.chat.id, text: `Không có CTV "${km[1]}". Gõ: ${Object.keys(CTVS).map((k) => "/ketnoi " + k).join(" · ")}` });
     // 1 nhóm chỉ thuộc 1 CTV: nhóm này đang nối CTV khác → gỡ ra
     for (const o of Object.values(CTVS)) if (o.key !== cv0.key && await ctvGroup(o) === String(m.chat.id)) await db.from("desk_docs").delete().eq("user_id", await owner()).eq("kind", "settings").eq("key", o.key + "_group");
