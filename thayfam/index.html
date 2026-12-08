@@ -15,6 +15,7 @@
 <meta name="theme-color" content="#f8f9fa" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#171717" media="(prefers-color-scheme: dark)">
 <title>Thay Fam</title>
+<script defer src="/ai-assistant.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
 <style>
   :root{
@@ -2412,6 +2413,7 @@ function app() {
         }
       });
       this.gmRestore(); this.$watch('gm', () => this.gmSave());
+      this.aiHost();
       if (this.pass) { this.snapRestore(); this.load().then(() => { if (this.allFams) this.warmSearch(); }); }
       // Quay lại tab sau ≥60s (iPhone treo tab khi chuyển app): tự tải lại
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { this._hid = Date.now(); return; } if (this.pass && this._hid && Date.now() - this._hid > 300000) this.refreshAll(); }); setInterval(() => this.tickOtp(), 1000);
@@ -2614,6 +2616,30 @@ function app() {
       } catch (e) { this.askErr = e.message; this.askQ = q; this.askLog.pop(); }
       this.askBusy = false; this.askSave();
       this.$nextTick(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }));
+    },
+    // ---- Trợ lý ảnh (/ai-assistant.js): chỉ đề xuất; ghi qua tab 🛠 Lệnh (admin duyệt) hoặc ghi chú cho admin ----
+    aiHost() {
+      window.AI_HOST = { app: 'thayfam', pass: () => this.pass, ctx: () => this.aiCtx(), plan: c => this.aiPlan(c) };
+    },
+    aiCtx() {
+      if (!this.allFams) this.warmSearch();
+      return { fams: (this.allFams || []).slice(0, 400).map(f => ({ rn: f.rn, email: f.email, status: f.status, famState: f.famState ? f.famState.state : '', customers: (f.customers || []).map(c => ({ email: c.email, hsd: c.hsd, ctv: c.ctv })) })) };
+    },
+    aiPlan(c) {
+      const base = { why: c.why || '', on: false, ok: false, done: false, title: c.rn || 'Lệnh', desc: '' };
+      if (!this.can('queue')) return { ...base, desc: 'Tài khoản này không có quyền gửi lệnh' };
+      if (c.type === 'lenh') {
+        const text = String(c.text || '').trim();
+        if (!text) return { ...base, desc: 'Lệnh trống' };
+        return { ...base, ok: true, on: true, title: '🛠 Tab Lệnh', desc: text, run: async () => { this.view = 'main'; this.tabL = 'cmd'; this.cmdAdd([text], null); } };
+      }
+      if (c.type === 'rn_note') {
+        const f = (this.allFams || []).find(x => String(x.rn).toLowerCase() === String(c.rn || '').toLowerCase());
+        if (!f) return { ...base, desc: 'Không thấy fam ' + (c.rn || '?') };
+        const text = String(c.text || '').trim(); if (!text) return { ...base, desc: 'Ghi chú trống' };
+        return { ...base, ok: true, on: true, title: f.rn + ' · ghi chú cho admin', desc: text, run: () => this.api({ action: 'note', rn: f.rn, text }) };
+      }
+      return { ...base, desc: 'Loại đề xuất không hỗ trợ' };
     },
     async loadAll() {
       if (!this.can('all')) return;
