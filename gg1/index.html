@@ -95,6 +95,27 @@
   .tab.on{background:var(--ink);color:var(--card);border-color:var(--ink)}
   @media (max-width:900px){.kpis{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}}
   @media (max-width:480px){.wrap{padding:14px 12px 30px}.kpi .v{font-size:20px}.slot{padding:7px 10px;gap:8px}.editor{margin-left:10px;margin-right:10px}}
+  [x-cloak]{display:none!important}
+  /* Trợ lý AI */
+  .ai-fab{position:fixed;right:16px;bottom:16px;z-index:50;border:0;border-radius:999px;background:var(--acc);color:#fff;font-weight:700;padding:12px 18px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer}
+  @media (prefers-color-scheme: dark){.ai-fab{color:#0f1115}}
+  .ai-panel{position:fixed;right:16px;bottom:16px;z-index:60;width:410px;max-width:calc(100vw - 20px);height:min(80vh,680px);display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 12px 40px rgba(0,0,0,.28);overflow:hidden}
+  @media (max-width:560px){.ai-panel{right:0;bottom:0;width:100vw;max-width:100vw;height:88vh;border-radius:18px 18px 0 0}}
+  .ai-h{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:800}
+  .ai-log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--soft)}
+  .ai-m{max-width:92%;padding:8px 11px;border-radius:14px;word-break:break-word}
+  .ai-m>span:first-of-type{white-space:pre-wrap}
+  .ai-m.me{align-self:flex-end;background:var(--acc);color:#fff;border-bottom-right-radius:4px}
+  @media (prefers-color-scheme: dark){.ai-m.me{color:#0f1115}}
+  .ai-m.bot{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
+  .ai-m img{display:block;max-width:100%;max-height:180px;border-radius:8px;margin-bottom:6px}
+  .ai-chip{border:1px solid var(--acc);background:var(--acc-soft);color:var(--acc);border-radius:999px;padding:4px 11px;font-size:12.5px;font-weight:600;cursor:pointer}
+  .ai-chg{display:flex;gap:8px;align-items:flex-start;padding:7px 9px;border:1px solid var(--line);border-radius:10px;background:var(--soft);margin-top:6px;font-size:13px}
+  .ai-chg.bad{opacity:.55}
+  .ai-in{display:flex;gap:6px;align-items:center;padding:10px;border-top:1px solid var(--line)}
+  .ai-in input[type=text]{flex:1;min-width:0}
+  .ai-prev{display:flex;gap:8px;align-items:center;padding:6px 10px 0;font-size:12.5px}
+  .ai-prev img{height:40px;border-radius:6px}
 </style>
 <script src="/appnav.js" defer></script>
 </head>
@@ -345,6 +366,37 @@
         </div>
       </template>
       <datalist id="ctvs"><option>Dnc</option><option>Tuan</option><option>Vương</option><option>Lộc</option></datalist>
+
+      <!-- TRỢ LÝ AI -->
+      <button class="ai-fab" x-show="!ai.open" @click="aiOpen()">🤖 Trợ lý</button>
+      <div class="ai-panel" x-show="ai.open" x-cloak @paste="aiPaste($event)">
+        <div class="ai-h"><span style="flex:1">🤖 Trợ lý GG1</span><button class="ic" @click="aiReset()" title="Cuộc mới">↺</button><button class="ic" @click="ai.open = false" title="Đóng">✕</button></div>
+        <div class="ai-log" id="ai-log">
+          <div class="ai-m bot" x-show="!ai.log.length">Chụp ảnh (màn hình Google One, chat Zalo mua/bán, biên lai…) rồi gửi. Mình đọc, đối chiếu với các fam đang có, tự điền ghi chú và hỏi lại chỗ còn thiếu như HSD. Bạn bấm Áp dụng thì mới ghi vào sheet.</div>
+          <template x-for="(m, mi) in ai.log" :key="mi">
+            <div class="ai-m" :class="m.who">
+              <img x-show="m.img" :src="m.img">
+              <span x-text="m.text"></span>
+              <template x-for="(q, qi) in (m.questions || [])" :key="qi">
+                <div style="margin-top:8px"><b x-text="q.q"></b>
+                  <div class="row" style="gap:6px;margin-top:4px"><template x-for="o in (q.options || [])" :key="o"><button class="ai-chip" :disabled="ai.busy" @click="aiSend(q.q + ': ' + o)" x-text="o"></button></template></div>
+                </div>
+              </template>
+              <template x-for="(c, ci) in (m.changes || [])" :key="ci">
+                <label class="ai-chg" :class="!c.ok && 'bad'"><input type="checkbox" x-model="c.on" :disabled="!c.ok || c.done"><span><b x-text="c.title"></b><br><span x-text="c.desc"></span><span class="faint" x-show="c.why"><br x-show="c.why"><i x-text="c.why"></i></span><span style="color:var(--g-ink)" x-show="c.done"><br>✓ Đã ghi</span></span></label>
+              </template>
+              <button class="btn sm pri" style="margin-top:8px" x-show="(m.changes || []).some(c => c.ok && !c.done)" :disabled="busy || !m.changes.some(c => c.on && !c.done)" @click="aiApply(m)" x-text="busy ? 'Đang ghi…' : 'Áp dụng (' + m.changes.filter(c => c.on && !c.done).length + ')'"></button>
+            </div>
+          </template>
+          <div class="ai-m bot mute" x-show="ai.busy">Đang đọc…</div>
+        </div>
+        <div class="ai-prev" x-show="ai.img"><img :src="ai.img"><button class="ic" @click="ai.img = ''">✕ bỏ ảnh</button></div>
+        <div class="ai-in">
+          <label class="btn sm" style="cursor:pointer">📷<input type="file" accept="image/*" hidden @change="aiPick($event)"></label>
+          <input type="text" x-model="ai.text" placeholder="Nhắn hoặc dán ảnh…" @keydown.enter="aiSend()">
+          <button class="btn pri sm" @click="aiSend()" :disabled="ai.busy || (!ai.text.trim() && !ai.img)">Gửi</button>
+        </div>
+      </div>
     </div>
   </template>
 </div>
@@ -371,11 +423,12 @@ function buildNote(f) {
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const money = v => /^\d{4,}$/.test(String(v).replace(/[.,\s]/g, '')) ? Number(String(v).replace(/[.,\s]/g, '')).toLocaleString('vi-VN') + 'đ' : v;
+const AI_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/gg-assistant';
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
 function gg() {
   return {
-    FULL, todayIso, pass: lsGet('thayfam_pass') || '', passInput: '', fams: [], loose: [], skus: [], max: 5, sheetUrl: '',
+    FULL, todayIso, ai: { open: false, msgs: [], log: [], text: '', img: '', busy: false }, pass: lsGet('thayfam_pass') || '', passInput: '', fams: [], loose: [], skus: [], max: 5, sheetUrl: '',
     loading: false, busy: false, error: '', done: '', undo: null, q: '', view: 'fam', famForm: null, otp: {},
     addText: '', adding: '', onlyFree: false, otpLeft: 30, def: { months: 12, ctv: '', sku: '', buyIso: todayIso() }, saving: 0, seq: 0, jobs: Promise.resolve(), needLoad: false,
     init() {
@@ -519,6 +572,79 @@ function gg() {
       if (!f.cf) { f.cf = true; setTimeout(() => { f.cf = false; }, 4000); return; }
       const old = live.status, body = this.famPayload(live, DEL);
       this.run(() => this.api({ action: 'gg_fam', fam: body }), '✓ Đã xoá fam ' + live.id, { fn: () => this.api({ action: 'gg_fam', fam: { ...body, status: old } }), msg: '↶ Đã khôi phục fam ' + live.id }).then(() => { if (!this.error) this.famForm = null; });
+    },
+    // ---- Trợ lý AI (Claude Haiku qua Supabase Edge Function gg-assistant) ----
+    aiOpen() { this.ai.open = true; },
+    aiReset() { this.ai.msgs = []; this.ai.log = []; this.ai.text = ''; this.ai.img = ''; },
+    aiScroll() { this.$nextTick(() => { const el = document.getElementById('ai-log'); if (el) el.scrollTop = el.scrollHeight; }); },
+    aiPick(e) { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) this.aiImage(f); },
+    aiPaste(e) { const it = [...(e.clipboardData && e.clipboardData.items || [])].find(x => x.type.startsWith('image/')); if (it) { e.preventDefault(); this.aiImage(it.getAsFile()); } },
+    aiImage(file) {
+      const url = URL.createObjectURL(file), im = new Image();
+      im.onload = () => { const k = Math.min(1, 1400 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); this.ai.img = c.toDataURL('image/jpeg', 0.82); URL.revokeObjectURL(url); };
+      im.onerror = () => { this.error = 'Không đọc được ảnh'; };
+      im.src = url;
+    },
+    aiCtx() { return { fams: this.fams.map(f => ({ id: f.id, email: f.email, plan: f.plan, status: f.status, renew: f.renew, note: f.note, customers: f.customers.map(c => ({ email: c.email, hsd: c.hsd, ctv: c.ctv, status: c.status })) })) }; },
+    async aiSend(txt) {
+      const text = String(txt != null ? txt : this.ai.text).trim(), img = txt != null ? '' : this.ai.img;
+      if (this.ai.busy || (!text && !img)) return;
+      const content = [];
+      if (img) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img.split(',')[1] } });
+      content.push({ type: 'text', text: text || '(chỉ gửi ảnh — hãy đọc và đề xuất)' });
+      this.ai.msgs.push({ role: 'user', content }); this.ai.log.push({ who: 'me', text, img }); this.ai.text = ''; this.ai.img = ''; this.ai.busy = true; this.aiScroll();
+      // chỉ giữ ảnh của 3 lượt gần nhất cho nhẹ
+      let keep = 3; const send = this.ai.msgs.slice().reverse().map(m => { if (m.role !== 'user') return m; const hasImg = m.content.some(x => x.type === 'image'); if (hasImg && keep-- <= 0) return { role: 'user', content: m.content.filter(x => x.type === 'text').concat([{ type: 'text', text: '[ảnh đã gửi trước đó]' }]) }; return m; }).reverse();
+      try {
+        const r = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass: this.pass, messages: send, ctx: this.aiCtx() }) }).then(x => x.json());
+        if (!r.ok) throw new Error(r.error || 'Trợ lý lỗi');
+        const changes = (r.changes || []).map(c => this.aiPlan(c));
+        const summary = [r.message, ...(r.questions || []).map(q => 'Hỏi: ' + q.q), ...changes.map(c => 'Đề xuất: ' + c.title + ' ' + c.desc)].filter(Boolean).join('\n');
+        this.ai.msgs.push({ role: 'assistant', content: [{ type: 'text', text: summary }] });
+        this.ai.log.push({ who: 'bot', text: r.message, questions: r.questions || [], changes });
+      } catch (e) { this.ai.msgs.pop(); this.ai.log.push({ who: 'bot', text: '⚠️ ' + e.message }); }
+      this.ai.busy = false; this.aiScroll();
+    },
+    // biến 1 đề xuất của AI thành thao tác cụ thể (kiểm tra fam / khách có thật)
+    aiPlan(c) {
+      const f = this.fams.find(x => x.id.toLowerCase() === String(c.fam || '').toLowerCase());
+      const base = { raw: c, why: c.why || '', on: false, ok: false, done: false, title: String(c.fam || '?'), desc: '' };
+      if (!f) return { ...base, desc: 'Không thấy fam này trong danh sách' };
+      base.title = f.id;
+      if (c.type === 'fam_info') {
+        const n = parseNote(f.note), nx = { txt: n.txt, loiIso: iso(n.loi), ban: n.ban, mua: n.mua, gia: n.gia };
+        if (c.loi && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(c.loi)) nx.loiIso = iso(c.loi.split('/').map(x => x.padStart(2, '0')).join('/'));
+        ['ban', 'mua'].forEach(k => { if (c[k]) nx[k] = c[k]; });
+        if (c.gia) nx.gia = String(c.gia).replace(/[^\d]/g, '') || c.gia;
+        if (c.txt && !nx.txt.includes(c.txt)) nx.txt = (nx.txt + ' ' + c.txt).trim();
+        const note = buildNote(nx);
+        if (note === (f.note || '')) return { ...base, desc: 'Không có gì thay đổi' };
+        return { ...base, ok: true, on: true, kind: 'fam', f, note, title: f.id + ' · ghi chú', desc: note.replace(/\[Giá: (\d+)\]/, (m, v) => '[Giá: ' + money(v) + ']') };
+      }
+      if (c.type === 'cus_set') {
+        const cu = f.customers.find(x => x.email.toLowerCase() === String(c.email || '').toLowerCase());
+        if (!cu) return { ...base, title: f.id + ' · ' + (c.email || '?'), desc: 'Không thấy khách này trong fam' };
+        const months = +cu.months || 12, parts = [];
+        let buy = cu.buy;
+        if (c.hsd && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(c.hsd)) { const [d, m, y] = c.hsd.split('/').map(Number), t = new Date(y, m - 1 - months, 1); t.setDate(Math.min(d, new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate())); buy = String(t.getDate()).padStart(2, '0') + '/' + String(t.getMonth() + 1).padStart(2, '0') + '/' + t.getFullYear(); parts.push('HSD ' + (cu.hsd || '—') + ' → ' + c.hsd); }
+        const ctv = c.ctv || cu.ctv, note = c.note != null && c.note !== '' ? c.note : cu.note;
+        if (c.ctv && c.ctv !== cu.ctv) parts.push('CTV ' + (cu.ctv || '—') + ' → ' + c.ctv);
+        if (c.note && c.note !== cu.note) parts.push('ghi chú: ' + c.note);
+        if (!parts.length) return { ...base, title: f.id + ' · ' + cu.email, desc: 'Không có gì thay đổi' };
+        return { ...base, ok: true, on: true, kind: 'cus', f, cu, buy, months, ctv, note, title: f.id + ' · ' + cu.email, desc: parts.join(' · ') };
+      }
+      return { ...base, desc: 'Loại thay đổi không hỗ trợ' };
+    },
+    aiApply(m) {
+      const todo = m.changes.filter(c => c.ok && c.on && !c.done);
+      if (!todo.length) return;
+      this.run(async () => {
+        for (const c of todo) {
+          if (c.kind === 'fam') await this.api({ action: 'gg_fam', fam: { ...this.famPayload(c.f, c.f.status), note: c.note } });
+          else await this.api({ action: 'gg_cus', cus: { row: c.cu.row, fam: c.cu.fam, email: c.cu.email, buy: c.buy, months: c.months, ctv: c.ctv, status: c.cu.status, mailPhu: c.cu.mailPhu, note: c.note } });
+          c.done = true; c.on = false;
+        }
+      }, '✓ Trợ lý đã ghi ' + todo.length + ' thay đổi');
     },
     doUndo() { const u = this.undo; if (!u) return; this.run(u.fn, u.msg); },
     // Dán 1 dòng copy từ sheet → tự tách email chủ / pass / mail khôi phục / 2FA / ngày renew
