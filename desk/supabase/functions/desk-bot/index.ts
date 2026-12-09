@@ -2218,10 +2218,12 @@ async function spCallback(q: any, a: string, id: string) {
 type RenewP = { qid: string; li: number; email: string; months: number; base: "old" | "today"; product: string; at: number; done?: string; isNew?: boolean; tuan?: { mid: number; price: number; c?: string }; hsd0?: string; dmid?: number; busy?: number };
 // khách dính giới hạn đổi gia đình 12 tháng (giống K12_RE trên web Thay Fam)
 const K12_RE = /dính\s*(?:12|1\s*năm)|(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b.{0,40}(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join)|(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join).{0,40}(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b|(?:giới hạn|limit)\s*12|12\s*month/i;
+// "hủy" phải đứng riêng, không tính chữ nằm trong email (vd vothuytien@… có "huy" trong "thuy")
+function isHuy(v: unknown) { return /(^|[^a-zà-ỹ])h(?:ủy|uỷ|uy)(?![a-zà-ỹ])/i.test(String(v || "").replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ")); }
 function lineKind(raw: string) { // giống cmdAdd trên web
   const t = raw.toLowerCase(), ems = raw.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || [];
   const mm = /(\d{1,2})\s*(?:th|tháng|thang|t)\b/i.exec(raw), dates = raw.match(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g) || [];
-  if (/h[uủ]y|hoàn tiền|hoan tien|refund/.test(t)) return null;
+  if (isHuy(t) || /hoàn tiền|hoan tien|refund/.test(t)) return null;
   if (/đổi|doi |chuyển mail|chuyen mail/.test(t) && ems.length >= 2) return null;
   if (/mất\s*pre|mat\s*pre|mất premium|hết pre|lỗi|\bloi\b|không vào|ko vào|k vào|bị out|bị kick|bị đá|văng|out fam|không xem|ko xem/.test(t)) return null;
   if (K12_RE.test(t.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " "))) return null;   // "dính 12 tháng" không phải gia hạn 12 tháng
@@ -2434,7 +2436,7 @@ function agentTools(ctx: { all?: any; queued: string[] }) {
       if (a.con_ngay_tu != null) r = r.filter((c) => c.daysLeft != null && c.daysLeft >= +a.con_ngay_tu);
       if (a.con_ngay_den != null) r = r.filter((c) => c.daysLeft != null && c.daysLeft <= +a.con_ngay_den);
       if (a.chua_vao_nhom) r = r.filter((c) => c.nojoin);
-      if (a.co_huy) r = r.filter((c) => /h[uủ]y|hoàn/i.test(String(c.mailPhu || "")));
+      if (a.co_huy) r = r.filter((c) => isHuy(c.mailPhu) || /hoàn/i.test(String(c.mailPhu || "")));
       r.sort((x, y) => (x.daysLeft ?? 999) - (y.daysLeft ?? 999));
       const n = Math.min(+a.gioi_han || 60, 150);
       return { tong: r.length, hien: Math.min(n, r.length), khach: r.slice(0, n) };
