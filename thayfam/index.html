@@ -880,6 +880,11 @@
               <button class="btn sm pri" @click="ccAttach(l)" :disabled="ccF(l.code).busy" x-text="ccF(l.code).busy ? 'Đang ghi…' : (ccF(l.code).cf ? 'Bấm lần nữa: báo bot + khách' : '✓ Cậu Chuột đã mời')"></button>
               <div class="err" style="width:100%;margin:0" x-show="ccF(l.code).err" x-text="ccF(l.code).err"></div>
             </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px" x-show="l.fam.indexOf('@') > 0 && noOwner((allFams || []).find(x => x.rn === l.code))">
+              <span class="badge warn" x-text="l.code + ' chưa có chủ trong Kho TK'"></span>
+              <button class="btn sm pri" @click="ccOwnerBtn(l.code, l.fam)" :disabled="ccF('own_' + l.code).busy" x-text="ccF('own_' + l.code).busy ? 'Đang ghi…' : (ccF('own_' + l.code).cf ? 'Bấm lần nữa để ghi' : 'Ghi chủ fam ' + l.fam + ' vào ' + l.code)"></button>
+              <div class="err" style="width:100%;margin:0" x-show="ccF('own_' + l.code).err" x-text="ccF('own_' + l.code).err"></div>
+            </div>
             <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
               <button class="btn sm" @click="copy(ccMsg(l.code, l.mails), 'Đã copy tin lô ' + l.code)">Copy lại tin</button>
               <button class="btn sm pri" x-show="l.open && !l.fam && /^CC\d+$/.test(l.code)" @click="ccResolve(l)">Chuyển data vào fam trống →</button>
@@ -1049,7 +1054,10 @@
               <div style="margin:0 14px 10px;padding:9px 12px;border-radius:6px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);font-size:13.5px">
                 <b x-text="ccOf(f) ? '🐭 Lô Cậu Chuột · ' : '⚠ '"></b><b>Fam chưa có chủ</b> — <span x-text="(f.customers || []).length + ' khách đang nằm đây nhưng chưa có ID / pass / ngày renew.'"></span>
                 <span x-show="ccOf(f)" x-text="ccOf(f) ? (ccOf(f).fam ? ' Cậu Chuột đã mời (' + ccOf(f).famAt + ')' + (ccOf(f).fam.indexOf('@') > 0 ? ', chủ fam ' + ccOf(f).fam + ' — chưa nhập vào sheet.' : '.') : ' Gửi Cậu Chuột ' + ccOf(f).at + ' — CHƯA MỜI, chờ Cậu Chuột báo.') : ''"></span>
+                <span x-show="!ccOf(f) && ccOwnerLot(f)" x-text="ccOwnerLot(f) ? ' Cậu Chuột báo chủ fam ' + ccOwnerLot(f).fam + '.' : ''"></span>
                 <button class="btn xs" x-show="ccOf(f)" style="margin-left:6px" @click="view='main'; tabL='cc'; ccQ = f.rn; once('notes')">Mở lô</button>
+                <button class="btn xs pri" x-show="ccOwnerLot(f)" style="margin-left:6px" @click="ccOwnerBtn(f.rn, ccOwnerLot(f).fam)" :disabled="ccF('own_' + f.rn).busy" x-text="ccF('own_' + f.rn).busy ? 'Đang ghi…' : (ccF('own_' + f.rn).cf ? 'Bấm lần nữa để ghi' : 'Ghi chủ fam vào ' + f.rn)"></button>
+                <div x-show="ccF('own_' + f.rn).err" style="margin-top:6px;color:var(--bad)" x-text="ccF('own_' + f.rn).err"></div>
               </div>
             </template>
             <template x-if="botRep(f).length || (f.report && f.report.reinvites.length)">
@@ -3075,9 +3083,37 @@ function app() {
           this.lastDone = '✓ Lô ' + l.code + ': Cậu Chuột đã mời ' + ok.length + ' khách' + (em ? ' · chủ fam ' + em : '') + '.';
           this.cmdCloseInvited(ok, 'Cậu Chuột đã mời vào ' + l.code, { cus: true, ctv, tuanMsg: te => '✅ Đã chuyển sang ' + l.code + ' và gửi lời mời mới: ' + te.join(', ') + '.\nBáo khách vào https://myaccount.google.com/family/details → Rời nhóm cũ nếu "không hoạt động" → đợi 30s → Chấp nhận lời mời.' });
         }
+        if (em && f && !f.email) {
+          try { const r = await this.ccSetOwner(l.code, em); if (r) this.lastDone = (this.lastDone || '✓ Lô ' + l.code + '.') + ' Đã ghi chủ fam ' + em + ' vào ' + l.code + (r.renew ? ' (renew ' + r.renew + ')' : '') + '.'; }
+          catch (e) { bad.push('chủ fam: ' + e.message); }
+        }
         if (bad.length) F.err = 'Chưa ghi được: ' + bad.join('; ');
         F.email = ''; this._notesOnce = true; await this.loadNotes(); this.allStale = true; this.bg(() => this.loadAll()); this.bg(() => this.loadSlots());
       } catch (e) { F.err = e.message; }
+      F.busy = false;
+    },
+    // Ghi mail chủ fam Cậu Chuột vào RN (như Thay fam bằng FR đó): ID / pass / 2FA / ngày renew vào Kho TK, khách giữ nguyên + đã mời
+    async ccSetOwner(rn, em) {
+      const fr = this.ccFrOf(em);
+      if (!fr) throw new Error(em + ' chưa có trong danh sách FR của Kho TK — thêm tài khoản này vào FR (ID, pass, 2FA) rồi bấm lại.');
+      if (!this.allFresh || !this.allFresh()) await this.loadAll();
+      const f = (this.allFams || []).find(x => x.rn === rn);
+      if (!f) throw new Error('Không thấy ' + rn + ' trong Kho TK.');
+      if (f.email) { if (String(f.email).toLowerCase() === em.toLowerCase()) return null; throw new Error(rn + ' đã có chủ ' + f.email + '.'); }
+      const p = this.gmNextMonth(fr).split('-');
+      const r = await this.api({ action: 'complete', rn: f.rn, stockRow: f.stockRow, oldEmail: '', fr: fr.fr, frRow: fr.row, frEmail: fr.email, invited: (f.customers || []).filter(c => c.email).map(c => c.email), archive: [], renew: p[2] + '/' + p[1] + '/' + p[0], twofa: fr.twofa ? '' : (fr.ccTwofa || ''), note: 'Chủ fam Cậu Chuột ' + em });
+      this.lastActionId = r.actionId || '';
+      this.frs = this.frs.filter(x => String(x.row) !== String(fr.row)); this.frsAll = this.frsAll.filter(x => String(x.row) !== String(fr.row));
+      f.email = fr.email;
+      return r;
+    },
+    ccOwnerLot(f) { return f ? this.ccLots().find(l => l.code === f.rn && l.fam.indexOf('@') > 0) || null : null; },
+    async ccOwnerBtn(rn, em) {
+      const F = this.ccF('own_' + rn); F.err = '';
+      if (!F.cf) { F.cf = true; setTimeout(() => { F.cf = false; }, 4000); return; }
+      F.cf = false; F.busy = true;
+      try { const r = await this.ccSetOwner(rn, em); this.lastDone = '✓ ' + rn + ': đã ghi chủ fam ' + em + (r && r.renew ? ', renew ' + r.renew : '') + ' vào Kho TK.'; this.allStale = true; this.bg(() => this.loadAll()); this.bg(() => this.loadSlots()); }
+      catch (e) { F.err = e.message; }
       F.busy = false;
     },
     noOwner(f) { return !!f && !f.email && (f.customers || []).some(c => c.email); },
