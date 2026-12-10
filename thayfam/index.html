@@ -864,6 +864,13 @@
         </div>
         <div class="mute" style="font-size:12.5px;margin-bottom:10px">Gom ở <b>Lệnh → Gom mời</b> (tick 🐭): data khách chuyển luôn vào 1 fam trống, mã lô = RN đó. Chưa báo bot / khách cho tới khi Cậu Chuột báo đã mời → dán mail chủ fam (nếu có), bấm <b>✓ Cậu Chuột đã mời</b>: ghi đã mời, đóng tin báo lỗi, bot báo nhóm Tuấn + khách lẻ.</div>
         <template x-if="notesLoading && !notes.length"><div class="empty">Đang tải…</div></template>
+        <div class="card" x-show="ccOwnerTodo().length" style="padding:10px 12px;border-color:color-mix(in srgb,var(--warn) 45%,transparent)">
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <span class="grow" style="color:var(--warn);font-size:13.5px"><b x-text="ccOwnerTodo().length + ' fam Cậu Chuột đã báo chủ fam nhưng chưa ghi vào Kho TK'"></b>: <span x-text="ccOwnerTodo().map(l => l.code).join(', ')"></span></span>
+            <button class="btn sm pri" @click="ccOwnerAll()" :disabled="ccF('own__all').busy" x-text="ccF('own__all').busy ? (ccF('own__all').step || 'Đang ghi…') : (ccF('own__all').cf ? 'Bấm lần nữa: ghi hết' : 'Ghi chủ fam cho tất cả')"></button>
+          </div>
+          <div class="err" style="margin:6px 0 0" x-show="ccF('own__all').err" x-text="ccF('own__all').err"></div>
+        </div>
         <template x-if="!notesLoading && !ccLots().length"><div class="empty">Chưa có lô nào gửi Cậu Chuột.</div></template>
         <template x-for="l in ccLots().filter(l => ccMatch(l))" :key="l.id">
           <div class="card" :style="!l.open && 'opacity:.6'">
@@ -3084,7 +3091,7 @@ function app() {
           this.cmdCloseInvited(ok, 'Cậu Chuột đã mời vào ' + l.code, { cus: true, ctv, tuanMsg: te => '✅ Đã chuyển sang ' + l.code + ' và gửi lời mời mới: ' + te.join(', ') + '.\nBáo khách vào https://myaccount.google.com/family/details → Rời nhóm cũ nếu "không hoạt động" → đợi 30s → Chấp nhận lời mời.' });
         }
         if (em && f && !f.email) {
-          try { const r = await this.ccSetOwner(l.code, em); if (r) this.lastDone = (this.lastDone || '✓ Lô ' + l.code + '.') + ' Đã ghi chủ fam ' + em + ' vào ' + l.code + (r.renew ? ' (renew ' + r.renew + ')' : '') + '.'; }
+          try { const r = await this.ccSetOwner(l.code, em, { famAt: this.gmNow() }); if (r) this.lastDone = (this.lastDone || '✓ Lô ' + l.code + '.') + ' ' + this.ccOwnerMsg(l.code, em, r); }
           catch (e) { bad.push('chủ fam: ' + e.message); }
         }
         if (bad.length) F.err = 'Chưa ghi được: ' + bad.join('; ');
@@ -3093,26 +3100,61 @@ function app() {
       F.busy = false;
     },
     // Ghi mail chủ fam Cậu Chuột vào RN (như Thay fam bằng FR đó): ID / pass / 2FA / ngày renew vào Kho TK, khách giữ nguyên + đã mời
-    async ccSetOwner(rn, em) {
-      const fr = this.ccFrOf(em);
-      if (!fr) throw new Error(em + ' chưa có trong danh sách FR của Kho TK — thêm tài khoản này vào FR (ID, pass, 2FA) rồi bấm lại.');
-      if (!this.allFresh || !this.allFresh()) await this.loadAll();
+    async ccSetOwner(rn, em, lot) {
+      if (!this.allFresh()) await this.loadAll();
       const f = (this.allFams || []).find(x => x.rn === rn);
       if (!f) throw new Error('Không thấy ' + rn + ' trong Kho TK.');
       if (f.email) { if (String(f.email).toLowerCase() === em.toLowerCase()) return null; throw new Error(rn + ' đã có chủ ' + f.email + '.'); }
-      const p = this.gmNextMonth(fr).split('-');
-      const r = await this.api({ action: 'complete', rn: f.rn, stockRow: f.stockRow, oldEmail: '', fr: fr.fr, frRow: fr.row, frEmail: fr.email, invited: (f.customers || []).filter(c => c.email).map(c => c.email), archive: [], renew: p[2] + '/' + p[1] + '/' + p[0], twofa: fr.twofa ? '' : (fr.ccTwofa || ''), note: 'Chủ fam Cậu Chuột ' + em });
+      // FR có sẵn ở FamRenew thì dùng; chưa có thì backend tự thêm 1 dòng FR mới cho mail này
+      let fr = this.ccFrOf(em), added = false;
+      if (!fr) { const x = await this.api({ action: 'ccFr', email: em, rn }); fr = x.fr; added = !!x.added; }
+      const iso = fr.renew ? this.gmNextMonth(fr) : this.ccRenewIso(lot);
+      const p = iso.split('-');
+      const r = await this.api({ action: 'complete', ccOwner: true, rn: f.rn, stockRow: f.stockRow, oldEmail: '', fr: fr.fr, frRow: fr.row, frEmail: fr.email, invited: (f.customers || []).filter(c => c.email).map(c => c.email), archive: [], renew: p[2] + '/' + p[1] + '/' + p[0], twofa: fr.twofa ? '' : (fr.ccTwofa || ''), note: 'Chủ fam Cậu Chuột ' + em, autoSync: this.me.role === 'admin' && this.autoSync });
       this.lastActionId = r.actionId || '';
       this.frs = this.frs.filter(x => String(x.row) !== String(fr.row)); this.frsAll = this.frsAll.filter(x => String(x.row) !== String(fr.row));
       f.email = fr.email;
-      return r;
+      return Object.assign(r, { frAdded: added, frName: fr.fr });
+    },
+    // ngày renew fam Cậu Chuột: cùng ngày tháng sau của hôm Cậu Chuột báo đã mời (famAt "dd/MM …"), không có thì ngày này tháng sau
+    ccRenewIso(lot) {
+      const m = lot && /(\d{1,2})\/(\d{1,2})/.exec(lot.famAt || '');
+      if (!m) return this.gmNextMonth(null);
+      const t = new Date(Date.now() + 7 * 3600e3), d = +m[1], mo = +m[2];
+      let y = t.getUTCFullYear(); if (mo > t.getUTCMonth() + 1) y--;
+      const ny = mo === 12 ? y + 1 : y, nm = mo === 12 ? 1 : mo + 1;
+      const iso = ny + '-' + String(nm).padStart(2, '0') + '-' + String(Math.min(d, new Date(ny, nm, 0).getDate())).padStart(2, '0');
+      return iso < t.toISOString().slice(0, 10) ? this.gmNextMonth(null) : iso;
+    },
+    ccOwnerMsg(rn, em, r) { return '✓ ' + rn + ': đã ghi chủ fam ' + em + (r && r.frName ? ' (' + r.frName + (r.frAdded ? ', FR mới thêm vào FamRenew' : '') + ')' : '') + (r && r.renew ? ', renew ' + r.renew : '') + (r && r.status ? ', ' + r.status : '') + '.'; },
+    // các lô Cậu Chuột đã báo chủ fam nhưng RN vẫn chưa có chủ trong Kho TK
+    ccOwnerTodo() {
+      const seen = new Set();
+      return this.ccLots().filter(l => l.fam.indexOf('@') > 0 && !seen.has(l.code) && seen.add(l.code) && this.noOwner((this.allFams || []).find(x => x.rn === l.code)));
+    },
+    async ccOwnerAll() {
+      const F = this.ccF('own__all'); F.err = '';
+      if (!F.cf) { F.cf = true; setTimeout(() => { F.cf = false; }, 4000); return; }
+      F.cf = false; F.busy = true;
+      const ok = [], bad = [];
+      try {
+        await this.loadAll();
+        for (const l of this.ccOwnerTodo()) {
+          F.step = 'Đang ghi ' + l.code + '…';
+          try { const r = await this.ccSetOwner(l.code, l.fam, l); if (r) ok.push(l.code + ' ← ' + l.fam + (r.frName ? ' (' + r.frName + ')' : '')); } catch (e) { bad.push(l.code + ': ' + e.message); }
+        }
+      } catch (e) { bad.push(e.message); }
+      F.busy = false; F.step = '';
+      this.lastDone = ok.length ? '✓ Đã ghi chủ fam cho ' + ok.length + ' fam: ' + ok.join(', ') + '.' : 'Không có fam nào cần ghi.';
+      if (bad.length) F.err = 'Chưa ghi được: ' + bad.join('; ');
+      this.allStale = true; this.bg(() => this.loadAll()); this.bg(() => this.loadSlots());
     },
     ccOwnerLot(f) { return f ? this.ccLots().find(l => l.code === f.rn && l.fam.indexOf('@') > 0) || null : null; },
     async ccOwnerBtn(rn, em) {
       const F = this.ccF('own_' + rn); F.err = '';
       if (!F.cf) { F.cf = true; setTimeout(() => { F.cf = false; }, 4000); return; }
       F.cf = false; F.busy = true;
-      try { const r = await this.ccSetOwner(rn, em); this.lastDone = '✓ ' + rn + ': đã ghi chủ fam ' + em + (r && r.renew ? ', renew ' + r.renew : '') + ' vào Kho TK.'; this.allStale = true; this.bg(() => this.loadAll()); this.bg(() => this.loadSlots()); }
+      try { const r = await this.ccSetOwner(rn, em, this.ccLots().find(l => l.code === rn && l.fam === em)); this.lastDone = this.ccOwnerMsg(rn, em, r); this.allStale = true; this.bg(() => this.loadAll()); this.bg(() => this.loadSlots()); }
       catch (e) { F.err = e.message; }
       F.busy = false;
     },
