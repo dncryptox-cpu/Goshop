@@ -1062,7 +1062,7 @@
               <span class="badge warn" x-show="f.report && f.report.reinvites.length" x-text="'🔁 ' + (f.report ? f.report.reinvites.length : 0) + ' cần mời lại'"></span>
               <span class="badge" :class="f.daysToRenew<0 ? 'bad' : (f.daysToRenew===0 ? 'warn' : '')" x-text="f.daysToRenew===null ? f.status : renewLabel(f.daysToRenew)"></span>
               <button class="btn sm" x-show="can('note')" @click="noteFor = noteFor===f.rn ? '' : f.rn; noteText=''" title="Ghi chú cho admin">Ghi chú</button>
-              <button class="btn pri sm" x-show="can('complete')" @click="openSwap(f)" :disabled="!frs.length">Thay fam</button>
+              <button class="btn pri sm" x-show="can('complete')" @click="openSwap(f)">Thay fam</button>
             </div>
             <template x-if="noOwner(f)">
               <div style="margin:0 14px 10px;padding:9px 12px;border-radius:6px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);font-size:13.5px">
@@ -2228,7 +2228,21 @@
             <a href="#" class="mute" style="font-size:12px" x-show="swap.fr.ccTwofa" @click.prevent="swap.newTwofa = swap.fr.ccTwofa; swap.editTwofa = false">↺ Dùng lại 2FA Cậu Chuột</a>
           </div>
         </template>
-        <template x-if="!swap.fr && !swap.noFr"><div class="mute">Không còn FR mới (nằm dưới dòng RN cuối cùng, cột C và Trạng thái trống).</div></template>
+        <template x-if="!swap.fr && !swap.noFr">
+          <div>
+            <div class="mute" style="font-size:13px;margin-bottom:8px">Hết FR trong kho. <b>Nhập tay FR mới</b> — bấm dùng là FR được thêm vào FamRenew (KHO_RENEW), 2FA ghi vào cột H khi Hoàn tất.</div>
+            <div class="kv">
+              <span class="k">Email</span><input type="text" class="mono" x-model="swap.mf.email" placeholder="email FR" style="grid-column:span 2">
+              <span class="k">Pass</span><input type="text" class="mono" x-model="swap.mf.pass" placeholder="mật khẩu" style="grid-column:span 2">
+              <span class="k">MKP</span><input type="text" class="mono" x-model="swap.mf.mkp" placeholder="mail khôi phục (không bắt buộc)" style="grid-column:span 2">
+              <span class="k">2FA</span><input type="text" class="mono" x-model="swap.mf.twofa" placeholder="secret 2FA (không bắt buộc, nhập sau cũng được)" style="grid-column:span 2">
+            </div>
+            <div class="row" style="gap:8px;margin-top:8px">
+              <button class="btn pri sm" @click="addManualFr()" :disabled="!!swap.mf.busy" x-text="swap.mf.busy ? 'Đang thêm vào FamRenew…' : 'Dùng FR này'"></button>
+              <span class="err" style="margin:0" x-show="swap.mf.err" x-text="swap.mf.err"></span>
+            </div>
+          </div>
+        </template>
       </div>
 
       <div class="step">
@@ -4470,10 +4484,32 @@ function app() {
     openSwap(f) {
       this.swapError = ''; this.confirming = false; this.lastDone = '';
       this.swap = {
-        f, fr: this.frs[0] || null, copied: [], newTwofa: (this.frs[0] && this.frs[0].ccTwofa) || '', note: '', archive: [], renewEdit: '', sub: {}, editTwofa: false, oldSaved: f.oldSaved ? f.oldSaved.row : 0, oldAt: f.oldSaved ? f.oldSaved.at : '', noFr: false, retireConfirm: false,
+        f, fr: this.frs[0] || null, copied: [], newTwofa: (this.frs[0] && this.frs[0].ccTwofa) || '', note: '', archive: [], renewEdit: '', sub: {}, editTwofa: false, oldSaved: f.oldSaved ? f.oldSaved.row : 0, oldAt: f.oldSaved ? f.oldSaved.at : '', mf: { email: '', pass: '', mkp: '', twofa: '', busy: false, err: '' }, noFr: false, retireConfirm: false,
         sel: f.customers.filter(c => c.daysLeft === null || c.daysLeft >= 0).map(c => c.email),
       };
       this.tickOtp();
+    },
+    // Hết FR: nhập tay FR mới → thêm 1 dòng vào FamRenew (KHO_RENEW) rồi dùng luôn cho lần thay này
+    async addManualFr() {
+      const s = this.swap, m = s && s.mf; if (!m) return;
+      m.err = '';
+      const email = String(m.email || '').trim(), pass = String(m.pass || '').trim(), tw = String(m.twofa || '').trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { m.err = 'Nhập email FR đúng định dạng.'; return; }
+      if (!pass) { m.err = 'Nhập pass FR.'; return; }
+      const dup = (this.frsAll || []).find(x => String(x.email || '').toLowerCase() === email.toLowerCase());
+      if (dup) { s.fr = dup; s.newTwofa = tw || dup.ccTwofa || ''; this.tickOtp(); return; }
+      m.busy = true;
+      try {
+        const x = await this.api({ action: 'ccFr', email, rn: s.f.rn, pass, mkp: String(m.mkp || '').trim(), twofa: tw, manual: true });
+        const fr = Object.assign({ pass, mkp: String(m.mkp || '').trim() }, x.fr || {});
+        if (!fr.pass) fr.pass = pass;
+        if (!fr.row) throw new Error('FamRenew không trả về dòng FR mới.');
+        this.frsAll = (this.frsAll || []).concat([fr]);
+        s.fr = fr; s.newTwofa = fr.twofa ? '' : tw; s.editTwofa = !fr.twofa;
+        this.toast = (x.added ? '✓ Đã thêm ' : '✓ Dùng ') + (fr.fr || 'FR') + ' (' + email + ') vào FamRenew'; setTimeout(() => this.toast = '', 2000);
+        this.tickOtp();
+      } catch (e) { m.err = /không được dùng/.test(e.message) ? 'Tài khoản này chưa được phép thêm FR — báo admin.' : e.message; }
+      m.busy = false;
     },
     closeSwap() { this.swap = null; },
     frSecret() { return this.swap && this.swap.fr ? (this.swap.fr.twofa || (this.twofaOk() ? this.swap.newTwofa : '')) : ''; },
