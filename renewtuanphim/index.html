@@ -184,11 +184,11 @@
                     this.assignedWarranty = null;
 
                     try {
-                        const payload = {
-                            customerEmail: this.warrantyCustomerEmail.trim(),
-                            ctvName: 'CTV (godnc.com/renewtuanphim)'
-                        };
-                        const res = await this.callApi('assignWarrantyAccount', payload);
+                        const input = this.warrantyCustomerEmail.trim();
+                        const isOrder = /^tf\s*\d{4}$/i.test(input);
+                        const res = isOrder
+                            ? await this.callApi('assignTkCapByOrder', { orderCode: input.replace(/\s+/g, '').toUpperCase() })
+                            : await this.callApi('assignWarrantyAccount', { customerEmail: input, ctvName: 'CTV (godnc.com/renewtuanphim)' });
 
                         if (res && res.success) {
                             this.assignedWarranty = res;
@@ -197,7 +197,7 @@
                             
                             this.startTOTPTimer();
                         } else {
-                            this.warrantyError = res.message || 'Không thể cấp tài khoản bảo hành tạm.';
+                            this.warrantyError = res.message || 'Không thể lấy TK cấp.';
                         }
                     } catch (err) {
                         this.warrantyError = 'Lỗi kết nối máy chủ: ' + (err.message || err);
@@ -248,7 +248,7 @@
                     lines.push(`Note: Hướng dẫn lấy mã 2FA`);
                     lines.push(`Truy cập https://2fa.live/`);
                     lines.push(`Nhập chuỗi mã ở trên, bấm Submit -> ra code 6 số`);
-                    lines.push(`⚠️ LƯU Ý: Đây là tài khoản cấp tạm, TUYỆT ĐỐI KHÔNG ĐỔI PASS hay bất kỳ thông tin nào của tài khoản!`);
+                    lines.push(`⚠️ LƯU Ý: TUYỆT ĐỐI KHÔNG ĐỔI PASS hay bất kỳ thông tin nào của tài khoản!`);
 
                     const fullText = lines.join('\n');
                     this.copyText(fullText);
@@ -502,10 +502,10 @@
                     <div>
                         <h2 class="text-sm sm:text-base font-extrabold text-gray-900 flex items-center gap-2">
                             <i data-lucide="shield-check" class="w-4 h-4 sm:w-5 sm:h-5 text-indigo-600"></i>
-                            <span>Cấp TK Bảo Hành Tạm</span>
+                            <span>Lấy TK Cấp</span>
                         </h2>
                         <p class="text-[11px] text-gray-500 mt-0.5">
-                            Cấp tài khoản bảo hành tạm thời cho khách hàng mượn sử dụng trong lúc chờ xử lý sự cố Fam chính.
+                            Nhập mã đơn (TF + 4 số) hoặc email khách để lấy tài khoản. Nhập lại sẽ ra đúng tài khoản đã nhận.
                         </p>
                     </div>
                 </div>
@@ -513,7 +513,7 @@
                 <!-- BANNER CẢNH BÁO YOUTUBE QUÉT -->
                 <div class="p-3 bg-amber-50 border border-amber-300 rounded-xl text-amber-950 text-xs font-semibold leading-relaxed flex items-start gap-2 shadow-2xs">
                     <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
-                    <span>⚠️ Hiện tại YouTube đang quét lỗi "gia đình không cùng địa chỉ" và có thể khóa Fam bất kỳ lúc nào. Nếu gặp lỗi, hãy nhập email bạn đã đăng ký vào ô bên dưới để lấy tài khoản bảo hành tạm dùng ngay trong lúc chờ xử lý.</span>
+                    <span>⚠️ Hiện tại YouTube đang quét lỗi "gia đình không cùng địa chỉ" và có thể khóa Fam bất kỳ lúc nào. Nếu gặp lỗi, hãy nhập mã đơn hoặc email bạn đã đăng ký vào ô bên dưới để lấy tài khoản dùng ngay.</span>
                 </div>
 
 
@@ -521,17 +521,18 @@
                 <div class="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
                     <div class="relative flex-grow">
                         <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
-                            <i data-lucide="mail" class="w-4 h-4 text-indigo-500"></i>
+                            <i data-lucide="ticket" class="w-4 h-4 text-indigo-500"></i>
                         </div>
-                        <input type="email" x-model="warrantyCustomerEmail" @keydown.enter="submitAssignWarranty()"
-                               placeholder="Nhập email khách hàng cần cấp TK bảo hành tạm (vd: khach@gmail.com)..."
+                        <input type="text" x-model="warrantyCustomerEmail" @keydown.enter="submitAssignWarranty()"
+                               autocomplete="off" autocapitalize="off"
+                               placeholder="Nhập mã đơn (TF1234) hoặc email khách..."
                                class="w-full bg-gray-50 border border-gray-200 rounded-xl pl-9 pr-3 py-2 text-xs text-gray-900 font-bold focus:bg-white focus:border-indigo-600 focus:outline-none transition-all placeholder-gray-400">
                     </div>
 
                     <button @click="submitAssignWarranty()" :disabled="isAssigningWarranty || !warrantyCustomerEmail.trim()"
                             class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer whitespace-nowrap">
                         <i data-lucide="shield-plus" class="w-4 h-4" :class="{'animate-spin': isAssigningWarranty}"></i>
-                        <span x-text="isAssigningWarranty ? 'Đang cấp...' : '🚀 Cấp Tài Khoản'"></span>
+                        <span x-text="isAssigningWarranty ? 'Đang lấy...' : '🚀 Lấy TK Cấp'"></span>
                     </button>
                 </div>
 
@@ -540,7 +541,7 @@
                     <div class="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-rose-900 text-xs shadow-xs">
                         <i data-lucide="alert-circle" class="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5"></i>
                         <div>
-                            <span class="font-bold block text-rose-950">Không thể cấp tài khoản bảo hành:</span>
+                            <span class="font-bold block text-rose-950">Không lấy được tài khoản:</span>
                             <span x-text="warrantyError"></span>
                         </div>
                     </div>
@@ -553,9 +554,9 @@
                             <div class="flex flex-wrap items-center gap-2">
                                 <span class="px-2.5 py-1 font-black text-xs rounded-lg uppercase tracking-wider shadow-sm flex items-center gap-1"
                                       :class="assignedWarranty.isReassigned ? 'bg-amber-400 text-gray-950' : 'bg-emerald-500 text-gray-950'">
-                                    <span x-text="assignedWarranty.isReassigned ? '🔄 Triệu Hồi Đã Cấp' : '🎉 Cấp Thành Công'"></span>
+                                    <span x-text="assignedWarranty.isReassigned ? '🔄 Đã nhận trước đó' : '🎉 Lấy Thành Công'"></span>
                                 </span>
-                                <span class="text-xs text-indigo-200 font-bold">Khách: <strong class="text-amber-300 font-mono" x-text="assignedWarranty.customerEmail"></strong></span>
+                                <span class="text-xs text-indigo-200 font-bold"><span x-text="assignedWarranty.orderCode ? 'Mã đơn:' : 'Khách:'"></span> <strong class="text-amber-300 font-mono" x-text="assignedWarranty.orderCode || assignedWarranty.customerEmail"></strong></span>
                             </div>
 
                             <div class="flex items-center gap-2 self-start sm:self-auto">
@@ -580,7 +581,6 @@
                                     <span>⚠️ LƯU Ý QUAN TRỌNG DÀNH CHO KHÁCH HÀNG:</span>
                                 </div>
                                 <p class="text-[11px] text-gray-200 leading-relaxed font-semibold">
-                                    Đây là tài khoản mượn tạm thời trong lúc chờ xử lý sự cố. 
                                     <strong class="text-amber-300 font-extrabold underline">TUYỆT ĐỐI KHÔNG ĐỔI MẬT KHẨU, EMAIL KHÔI PHÚC HOẶC BẤT CỨ THÔNG TIN GÌ CỦA TÀI KHOẢN!</strong>
                                 </p>
                             </div>
@@ -854,7 +854,7 @@
                                             <button @click="showWarrantyModal = true"
                                                     class="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 text-center cursor-pointer">
                                                 <i data-lucide="shield-check" class="w-4 h-4"></i>
-                                                <span>🛡️ Mượn tài khoản bảo hành tạm</span>
+                                                <span>🛡️ Lấy TK cấp</span>
                                             </button>
                                             <button @click="activeTab = 'mailphu'"
                                                     class="px-3.5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 text-center cursor-pointer">

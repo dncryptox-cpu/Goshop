@@ -316,6 +316,9 @@ function handleRequest(e) {
         const wCtvName = params.ctvName || params.ctv || params.ctv_name;
         result = assignWarrantyAccount(wCustEmail, wCtvName);
         break;
+      case 'assignTkCapByOrder':
+        result = assignTkCapByOrder(params.orderCode || params.order_code || params.maDon);
+        break;
       case 'auditAffectedTickets':
         result = auditAffectedTickets();
         break;
@@ -3860,6 +3863,7 @@ function assignWarrantyAccount(customerEmail, ctvName) {
     let slotUsed = 0;
 
     for (let r = 1; r < data.length; r++) {
+      if (bhCusCols.some(function (b) { return _isTfCode(data[r][b.colIndex]); })) continue; // TK đã cấp riêng cho mã đơn
       for (let k = 0; k < bhCusCols.length; k++) {
         const val = String(data[r][bhCusCols[k].colIndex] || '').trim();
         if (!val) {
@@ -4850,4 +4854,71 @@ function testSubmitReportLogs() {
   const emailTest = 'Vuduckhang1499@gmail.com';
   const result = submitReport(emailTest, 'Kiểm tra đo thời gian log', 'Test Admin', '0912345678', 'a', 'Đang hoạt động');
   Logger.log('===> KẾT QUẢ CUỐI CÙNG: ' + JSON.stringify(result));
+}
+
+
+/**
+ * LẤY TK CẤP THEO MÃ ĐƠN (godnc.com/renewtuanphim) — dùng tab WARRANTY trong FAM_ISSUE_TRACKER
+ * 1 mã đơn (TF + 4 số) = 1 TK riêng: chỉ lấy dòng có toàn bộ BHCus trống, ghi mã đơn vào BHCus1.
+ * Nhập lại mã cũ → trả lại đúng TK đã cấp. assignWarrantyAccount bỏ qua dòng đã gắn mã TF.
+ */
+function _isTfCode(v) { return /^TF\d{4}$/i.test(String(v || '').trim()); }
+
+function assignTkCapByOrder(orderCodeRaw) {
+  const code = String(orderCodeRaw || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!/^TF\d{4}$/.test(code)) {
+    return { success: false, message: 'Mã đơn không hợp lệ. Định dạng đúng: TF + 4 chữ số (vd: TF1234).' };
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { success: false, message: 'Hệ thống đang bận, thử lại sau vài giây.' };
+  let result, notify = '';
+  try {
+    const ss = getSpreadsheet();
+    const sh = ss.getSheetByName('WARRANTY') || ss.getSheetByName('Warranty') || ss.getSheetByName('warranty');
+    if (!sh || sh.getLastRow() < 2) {
+      result = { success: false, message: 'Hết tài khoản, vui lòng báo admin bổ sung.' };
+    } else {
+      const data = sh.getDataRange().getValues();
+      const headers = data[0];
+      let bh = [];
+      headers.forEach(function (h, c) { if (String(h || '').trim().toLowerCase().indexOf('bhcus') === 0) bh.push(c); });
+      if (!bh.length) bh = [6, 7, 8, 9, 10];
+      const fmt = function (v) {
+        if (!v) return '---';
+        const d = new Date(v);
+        return isNaN(d.getTime()) ? String(v) : Utilities.formatDate(d, 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy');
+      };
+      const pack = function (row, again) {
+        return {
+          success: true, isReassigned: again, orderCode: code, stt: row[0] || '',
+          email: String(row[1] || '').trim(), pass: String(row[2] || '').trim(),
+          mkp: String(row[3] || '').trim(), secret2fa: String(row[4] || '').trim(),
+          ngayRenew: fmt(row[5]), totpCode: '------', secondsRemaining: 30
+        };
+      };
+      // 1. Mã đơn đã được cấp → trả lại TK cũ
+      for (let r = 1; r < data.length && !result; r++) {
+        for (let k = 0; k < bh.length; k++) {
+          if (String(data[r][bh[k]] || '').trim().toUpperCase() === code) { result = pack(data[r], true); break; }
+        }
+      }
+      // 2. TK chưa ai dùng (có email, mọi BHCus trống)
+      for (let r = 1; r < data.length && !result; r++) {
+        if (!String(data[r][1] || '').trim()) continue;
+        const free = bh.every(function (c) { return !String(data[r][c] || '').trim(); });
+        if (free) {
+          sh.getRange(r + 1, bh[0] + 1).setValue(code);
+          result = pack(data[r], false);
+          notify = '🎫 TK cấp: ' + code + ' → ' + data[r][1];
+        }
+      }
+      if (!result) result = { success: false, message: 'Hết tài khoản, vui lòng báo admin bổ sung.' };
+    }
+  } catch (err) {
+    result = { success: false, message: 'Lỗi máy chủ: ' + err.toString() };
+  } finally {
+    lock.releaseLock();
+  }
+  if (notify) { try { sendTelegramNotification(notify); } catch (e) {} }
+  return result;
 }
