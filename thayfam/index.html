@@ -498,13 +498,13 @@
           </template>
         </div>
       </section>
-      <div class="split" x-show="view==='main' && me.role!=='ctv'">
-      <div class="pane">
+      <div class="split" x-show="view==='main' && me.role!=='ctv'" :style="leftPane() ? '' : 'grid-template-columns:minmax(0,1fr)'">
+      <div class="pane" x-show="leftPane()">
         <div class="ph"><b>🔎 Tìm slot cũ</b><span class="mute">khách lỗi · mời lại · gom</span></div>
         <div class="ptabs">
           <button class="pt" x-show="can('queue')" :class="tabL==='cmd' && 'on'" @click="tabL='cmd'">🛠 Lệnh<span class="n" :class="cmdOpen() && 'hot'" x-text="cmdOpen()"></span></button>
           <button class="pt" x-show="can('blocks')" :class="tabL==='blocks' && 'on'" @click="tabL='blocks'; once('blocks')">Chặn mời<span class="n" :class="blocksDue && 'hot'" x-text="blocksOpen"></span></button>
-          <button class="pt" x-show="can('complete')" :class="tabL==='cc' && 'on'" @click="tabL='cc'; once('notes')">🐭 Cậu Chuột<span class="n" :class="ccLots().filter(l => !l.fam && l.open).length && 'hot'" x-text="ccLots().filter(l => !l.fam && l.open).length"></span></button>
+          <button class="pt" x-show="me.role==='admin'" :class="tabL==='cc' && 'on'" @click="tabL='cc'; once('notes')">🐭 Cậu Chuột<span class="n" :class="ccLots().filter(l => !l.fam && l.open).length && 'hot'" x-text="ccLots().filter(l => !l.fam && l.open).length"></span></button>
           <button class="pt" x-show="me.role==='admin'" :class="tabL==='notes' && 'on'" @click="tabL='notes'; once('notes')">Cần xử lý<span class="n" :class="openNotes && 'hot'" x-text="openNotes"></span></button>
         </div>
       <section x-show="tabL==='cmd'">
@@ -4496,7 +4496,7 @@ function app() {
     async loadNotes() {
       this.notesLoading = true;
       try { const d = await this.api({ action: 'notes', op: 'list' }); this.notes = d.items; this.openNotes = d.open; }
-      catch (e) { this.error = /không được dùng/.test(e.message) ? 'Apps Script đang chạy bản cũ. Dán lại Code.gs mới rồi Deploy → New version.' : e.message; }
+      catch (e) { if (this.me.role === 'admin') this.error = /không được dùng/.test(e.message) ? 'Apps Script đang chạy bản cũ. Dán lại Code.gs mới rồi Deploy → New version.' : e.message; }
       this.notesLoading = false;
     },
     async noteOp(op, id) {
@@ -4541,6 +4541,8 @@ function app() {
       this.usersBusy = false;
     },
     can(a) { return (this.me.perms || []).includes(a); },
+    // Cột trái (Lệnh / Chặn mời / Cậu Chuột / Cần xử lý): chỉ hiện khi có ít nhất 1 tab được dùng
+    leftPane() { return this.me.role === 'admin' || this.can('queue') || this.can('blocks'); },
     roleName() { return { admin: 'Admin', nhanvien: 'Nhân viên', outsource: 'Outsource' }[this.me.role] || this.me.role; },
     searchOn() { return this.can('search') && this.q.trim().length >= 2; },
     async doSearch() {
