@@ -326,6 +326,13 @@
     .app.min .sact-min{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:auto;border-top:1px solid var(--line);padding-top:8px}
   }
   @media (max-width:1100px){ .stog{display:none} }
+[x-cloak]{display:none!important}
+.wqpill{position:fixed;left:50%;transform:translateX(-50%);bottom:58px;z-index:60;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:92vw}
+.wqbtn{border:1px solid var(--line,#ddd);background:#fff;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600;box-shadow:0 2px 10px rgba(0,0,0,.08);cursor:pointer}
+.wqbtn.bad{color:var(--bad,#c33);border-color:var(--bad,#c33)}
+.wqbox{order:-1;background:#fff;border:1px solid var(--line,#ddd);border-radius:10px;padding:8px 10px;width:420px;max-width:92vw;max-height:50vh;overflow:auto;box-shadow:0 4px 18px rgba(0,0,0,.1)}
+.wqrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line,#eee);font-size:13px}
+.wqrow:last-child{border-bottom:0}
 </style>
 <script src="/appnav.js" defer></script>
 </head>
@@ -2395,6 +2402,18 @@
     </div>
   </div>
 </div>
+<div class="wqpill" x-show="wq.length || wqFail.length || wPending" x-cloak>
+  <button class="wqbtn" :class="wqFail.length && 'bad'" @click="wqOpen = !wqOpen" x-text="wqLabel()"></button>
+  <div class="wqbox" x-show="wqOpen">
+    <template x-for="j in wq" :key="j.id"><div class="wqrow"><span class="mono" x-text="j.email"></span><span class="mute" x-text="(j.kind === 'swapMail' ? '→ đổi mail ' + j.newEmail : '→ ' + (j.to || 'dòng ' + j.toRow)) + ' · đang lưu'"></span></div></template>
+    <div class="wqrow mute" x-show="wPending > (wqRun ? 1 : 0)" x-text="(wPending - (wqRun ? 1 : 0)) + ' thao tác khác đang lưu (kick, gia hạn, ghi chú…)'"></div>
+    <template x-for="x in wqFail" :key="x.id"><div class="wqrow">
+      <span class="mono" x-text="x.email"></span><span class="mute" x-text="x.kind === 'swapMail' ? '→ đổi mail ' + x.newEmail : '→ ' + (x.to || 'dòng ' + x.toRow)"></span>
+      <div class="err" style="margin:2px 0;width:100%" x-text="x.error + (x.notKho ? ' → nhập đơn mới ở slot đó.' : '')"></div>
+      <div style="display:flex;gap:4px"><button class="btn sm pri" @click="wqRetry(x)">Thử lại</button><button class="btn sm" x-show="x.limit && me.role==='admin'" @click="wqRetry(x, true)">Vẫn chuyển (bỏ qua giới hạn)</button><button class="btn sm" @click="wqDrop(x)">Bỏ</button></div>
+    </div></template>
+  </div>
+</div>
 <div class="toast" x-show="toast" x-transition x-text="toast"></div>
 
 <script>
@@ -2431,7 +2450,7 @@ function app() {
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
     view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
-    slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
+    slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, wq: [], wqFail: [], wqOpen: false, wqRun: false, wPending: 0, wRetry: null, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
     mailTpl: {
       'Đã chuyển nhóm': ['YouTube Premium: bạn đã được chuyển sang nhóm mới', 'Chào bạn,\n\nNhóm YouTube Premium của bạn vừa được chuyển sang nhóm mới. Bạn mở Gmail ({email}), tìm thư mời "Tham gia nhóm gia đình" của Google và bấm Chấp nhận nhé.\n\nHướng dẫn chi tiết: https://godnc.com/fixytb/?email={email}\n\nHạn sử dụng của bạn: {hsd}.\nCảm ơn bạn đã dùng dịch vụ của shop!'],
       'Đang xử lý lỗi': ['Nhóm gia đình bạn đang bị lỗi', 'để được hỗ trợ lại nhắn qua giúp mình nhé 0398057191'],
@@ -2465,7 +2484,8 @@ function app() {
       });
       this.gmRestore(); this.$watch('gm', () => this.gmSave());
       this.aiHost();
-      if (this.pass) { this.snapRestore(); this.load().then(() => { if (this.allFams) this.warmSearch(); }); }
+      this.wqRestore();
+      if (this.pass) { this.snapRestore(); this.wqReapply(); this.load().then(() => { if (this.allFams) this.warmSearch(); this.wqRunLoop(); }); }
       // Quay lại tab sau ≥60s (iPhone treo tab khi chuyển app): tự tải lại
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { this._hid = Date.now(); return; } if (this.pass && this._hid && Date.now() - this._hid > 300000) this.refreshAll(); }); setInterval(() => this.tickOtp(), 1000);
       // Dùng như app: cache trang (mở ngay không chờ mạng) + nút cài
@@ -2569,6 +2589,7 @@ function app() {
     // Sau 1 thao tác ghi: tải lại nền (không bắt người dùng chờ)
     afterWrite(quiet) {
       this.allStale = true;
+      if ((this.wq && this.wq.length) || this.wqRun) return;   // còn thao tác chờ lưu → đợi xong hàng đợi mới tải lại
       clearTimeout(this._aw);
       this._aw = setTimeout(() => {
         // Tải lại nền LẦN LƯỢT (không bắn song song — backend đọc cùng 1 sheet, chạy song song chỉ làm chậm nhau)
@@ -2696,7 +2717,7 @@ function app() {
       if (!this.can('all')) return;
       try {
         const d = await this.api({ action: 'all' });
-        this.allFams = d.items; this.allArch = d.archive || null; this.allStale = false; this._allAt = Date.now(); this.snapSave('all', d.items); if (d.archive) this.snapSave('arch', d.archive);
+        this.allFams = d.items; this.allArch = d.archive || null; this.allStale = false; this._allAt = Date.now(); this.snapSave('all', d.items); if (d.archive) this.snapSave('arch', d.archive); this.wqReapply();
         if (this.searchOn()) this.doSearch();
         // thẻ Lệnh đã giải bằng bản cũ → giải lại bằng bản mới (im lặng)
         this._cusCache = {};
@@ -2738,13 +2759,37 @@ function app() {
     gmClear() { Object.assign(this.gm, { text: '', items: [], groups: [], err: '' }); },
     allFresh() { return !!this._allAt && !this.allStale && Date.now() - this._allAt < 180000; },
 
+    // Mọi lệnh gửi lên Apps Script đi qua đây.
+    // Lệnh GHI: xếp hàng chạy lần lượt (không tự giành sheet với nhau) + sheet bận (Lock timeout) thì tự thử lại, không báo lỗi.
+    // Lệnh ĐỌC: chạy song song như cũ, sheet bận / rớt mạng thì thử lại vài lần.
+    async post(obj) {
+      const isW = !READS.includes(obj.action) && obj.op !== 'list';
+      const lockRe = /lock timeout|holding the lock|Service invoked too many times|too many simultaneous/i;
+      const run = async () => {
+        for (let t = 0; ; t++) {
+          let d = null, net = '';
+          try { d = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(obj) }).then(x => x.json()); }
+          catch (e) { net = e.message || 'Mất mạng'; }
+          const msg = net || (d && !d.ok ? String(d.error || '') : '');
+          // lệnh ghi rớt mạng: KHÔNG tự gửi lại (có thể server đã ghi rồi) → báo lỗi để kiểm tra
+          const again = msg && (lockRe.test(msg) || (net && !isW)) && t < (isW ? 12 : 3);
+          if (!again) { if (isW) this.wRetry = null; if (net) throw new Error(net); return d; }
+          if (isW) this.wRetry = { n: t + 1, action: obj.action };
+          await new Promise(ok => setTimeout(ok, Math.min(30, 2 * Math.pow(2, t)) * 1000));
+        }
+      };
+      if (!isW) return run();
+      this.wPending++;
+      const p = (this._wchain || Promise.resolve()).then(run);
+      this._wchain = p.catch(() => {});
+      try { return await p; } finally { this.wPending--; if (!this.wPending) this.wRetry = null; }
+    },
     async api(body) {
       // các lệnh chỉ đọc (không làm cũ dữ liệu)
       // Admin tick "Ghi luôn vào gốc": mọi thao tác ghi data đều đồng bộ sang gốc ngay
       const sync = this.me.role === 'admin' && this.autoSync && ['move', 'swapMail', 'vacate', 'complete', 'retire', 'markInvited', 'merge', 'setRenew', 'setPhu', 'newOrder'].includes(body.action);
       if (!READS.includes(body.action) && body.op !== 'list') this.syncInfo = '';
-      const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, autoSync: sync || body.autoSync || undefined, pass: this.pass, fresh: Date.now() < (this.freshUntil || 0) || undefined }) });
-      const data = await res.json();
+      const data = await this.post({ ...body, autoSync: sync || body.autoSync || undefined, pass: this.pass, fresh: Date.now() < (this.freshUntil || 0) || undefined });
       if (!data.ok) throw new Error(data.error || 'Lỗi không rõ');
       if (data.sync) this.syncInfo = data.sync.ok ? '✓ Đã ghi luôn vào data gốc (' + (data.sync.cells || 0) + ' ô).' : '⚠ CHƯA ghi vào data gốc: ' + (data.sync.error || 'lỗi') + ' → vào tab Đồng bộ duyệt lại.';
       if (!READS.includes(body.action) && !(body.op === 'list') && !(body.action === 'pull' && !body.apply)) this.afterWrite(true);
@@ -2759,6 +2804,7 @@ function app() {
         const d = await this.api({ action: 'dashboard', ahead: this.ahead });
         this.snapSave('dash', d);
         this.today = d.today; this.due = d.due; this.reported = d.reported || []; this.renewals = d.renewals;
+        this.wqReapply();
         this.me = d.me || { name: 'Admin', role: 'admin', perms: [] };
         if (d.openNotes !== null && d.openNotes !== undefined) this.openNotes = d.openNotes;
         this.blocksOpen = d.blocksOpen || 0; this.blocksDue = d.blocksDue || 0;
@@ -2798,10 +2844,11 @@ function app() {
       if (this.me.role !== 'admin' || !this.autoSync || !id) return;
       if (res.sync) return;   // đã hiện ở syncInfo
       try {
-        const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'sync', id: id, pass: this.pass }) }).then(x => x.json());
+        const r = await this.post({ action: 'sync', id: id, pass: this.pass });
         this.lastDone = this.lastDone.replace(/ Hoàn tác được.*$/, '') + (r.ok ? ' Đã ghi luôn vào data gốc (' + r.cells + ' ô).' : ' CHƯA ghi vào gốc: ' + (r.error || 'lỗi') + ' Vào tab Đồng bộ để xử lý.');
       } catch (e) { this.lastDone += ' CHƯA ghi vào gốc (' + e.message + '). Vào tab Đồng bộ để xử lý.'; }
     },
+    // Đổi mail: ghi nhận ngay trên màn hình, lưu nền theo hàng đợi (như Chuyển vào)
     async doSwapMail(c) {
       const m = this.em;
       m.error = '';
@@ -2809,23 +2856,15 @@ function app() {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ne)) { m.error = 'Nhập mail mới đúng định dạng.'; return; }
       if (ne.toLowerCase() === String(c.email).toLowerCase()) { m.error = 'Mail mới phải khác mail hiện tại.'; return; }
       if (!m.confirm) { m.confirm = true; setTimeout(() => { if (this.em === m) m.confirm = false; }, 4000); return; }
-      m.busy = true;
-      try {
-        const body = { action: 'swapMail', row: c.row, oldEmail: c.email, newEmail: ne, invited: !!m.invited, force: !!m.force, oldRemoved: !!m.oldRemoved, autoSync: this.me.role === 'admin' && this.autoSync };
-        const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, pass: this.pass }) }).then(x => x.json());
-        if (res.limit) { m.error = res.error; m.force = this.me.role === 'admin'; }
-        else if (!res.ok) m.error = res.error;
-        else {
-          this.lastActionId = res.actionId;
-          this.lastDone = '✓ ' + res.rn + ': đổi ' + res.oldEmail + ' → ' + res.newEmail + (res.invited ? ' (đã mời)' : ' (chưa mời)') + '. Mail gốc lưu ở cột Mail phụ. Hoàn tác được ở tab Lịch sử, duyệt ở tab Đồng bộ.';
-          c.mailPhu = c.email; c.email = res.newEmail;
-          if ('state' in c) { c.state = res.invited ? 'pending' : 'need'; c.hours = 0; }
-          this.em = {};
-          await this.autoSyncAfter(res);
-          this.afterWrite();
-        }
-      } catch (e) { m.error = e.message; }
-      m.busy = false; m.confirm = false;
+      const lc = x => String(x || '').trim().toLowerCase();
+      if (this.wq.some(j => j.toRow === c.row || [lc(j.email), lc(j.newEmail)].includes(lc(c.email)))) { m.error = 'Khách / slot này đang chờ lưu thao tác trước — đợi xong đã.'; m.confirm = false; return; }
+      const body = { action: 'swapMail', row: c.row, oldEmail: c.email, newEmail: ne, invited: !!m.invited, force: !!m.force, oldRemoved: !!m.oldRemoved, autoSync: this.me.role === 'admin' && this.autoSync };
+      const job = { id: Date.now() + '_' + Math.random().toString(36).slice(2, 6), kind: 'swapMail', body, toRow: c.row, email: c.email, newEmail: ne };
+      this.wqApply(job);
+      this.wq.push(job); this.wqSave();
+      this.em = {};
+      this.toast = '✓ Đã ghi nhận đổi ' + job.email + ' → ' + ne + ' · đang lưu nền'; setTimeout(() => this.toast = '', 1800);
+      this.wqRunLoop();
     },
     async loadBlocks() { await this.blockOp('list'); },
     async blockOp(op, id) {
@@ -3649,7 +3688,7 @@ function app() {
         const d = await this.api({ action: 'slots' });
         this.snapSave('slots', d);
         this.slots = d.items.map(f => Object.assign(f, { check: false, mark: {}, saving: false }));
-        this.slotLimit = d.limit; this.slotPendingH = d.pendingHours; this.slotsLoaded = true;
+        this.slotLimit = d.limit; this.slotPendingH = d.pendingHours; this.slotsLoaded = true; this.wqReapply();
       } catch (e) { this.error = /không được dùng/.test(e.message) ? 'Apps Script đang chạy bản cũ, chưa có chức năng Còn slot. Dán lại Code.gs mới rồi Deploy → New version.' : e.message; }
       this.slotsLoading = false;
     },
@@ -4066,7 +4105,7 @@ function app() {
       r.busy = true; this.error = '';
       try {
         const body = { action: 'markInvited', row: r.row, email: r.email, force: !!r.force };
-        const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, pass: this.pass }) }).then(x => x.json());
+        const res = await this.post({ ...body, pass: this.pass });
         if (res.limit) { this.error = res.error; r.force = this.me.role === 'admin'; }
         else if (!res.ok) this.error = res.error;
         else { r.state = 'pending'; r.hours = 0; f.need--; f.pend++; f.used++; this.lastActionId = res.actionId; this.lastDone = '✓ Đã ghi mời ' + r.email + ' (' + f.rn + '). Hoàn tác được ở tab Lịch sử.';
@@ -4106,7 +4145,7 @@ function app() {
     // Cập nhật ngay trên màn hình sau khi chuyển khách (không chờ tải lại); dashboard tải lại nền sau đó để khớp sheet
     applyMove(res, toRow) {
       const lc = x => String(x || '').trim().toLowerCase(), em = lc(res.email);
-      const fams = [this.due, this.results, this.reported, this.allFams || []].flat().filter(Boolean);
+      const fams = [this.due, this.results, this.reported, this.allFams || [], this.slots || []].flat().filter(Boolean);
       let src = null;
       fams.forEach(f => { if (!src && f.rn === res.from) src = (f.customers || []).find(x => lc(x.email) === em) || null; });
       const nc = Object.assign({}, src || {}, { row: toRow, email: res.asEmail || res.email, masked: false });
@@ -4150,30 +4189,84 @@ function app() {
       if (fail.length) b.err = 'Lỗi: ' + fail.join('; ');
       else f.bk = null;
     },
+    // Chuyển khách: ghi nhận NGAY trên màn hình, lưu nền theo hàng đợi (lần lượt, tự thử lại khi sheet bận / Lock timeout).
+    // Đi làm fam khác thoải mái; xong hàng đợi tự tải lại cho khớp sheet.
     async doMove(f, r) {
       const m = this.mv;
       m.error = '';
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(m.email || '').trim())) { m.error = 'Nhập email khách đúng định dạng.'; return; }
+      const email = String(m.email || '').trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { m.error = 'Nhập email khách đúng định dạng.'; return; }
       if (!m.confirm) { m.confirm = true; setTimeout(() => { if (this.mv === m) m.confirm = false; }, 4000); return; }
-      m.busy = true;
-      try {
-        const body = { action: 'move', email: m.email.trim(), toRow: r.row, invited: true, force: !!m.force, replace: !!m.replace, replaceEmail: m.replace || '', asEmail: m.asEmail || '', autoSync: this.me.role === 'admin' && this.autoSync };
-        const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, pass: this.pass }) }).then(x => x.json());
-        if (res.limit) { m.error = res.error; m.force = this.me.role === 'admin'; }
-        else if (!res.ok) { m.error = res.error; if (/không có trong Kho TK/.test(res.error || '') && this.can('newOrder') && !m.nw) { m.error = res.error.replace(/ Khách mới thì nhập tay ở Kho TK\./, '') + ' Khách mới thì nhập đơn mới bên dưới.'; this.newOrderOpen(); } }
-        else {
-          this.lastActionId = res.actionId;
-          this.lastDone = '✓ Đã chuyển ' + res.email + (res.asEmail ? ' (mời bằng mail phụ ' + res.asEmail + ', mail chính lưu ở cột Mail phụ)' : '') + ': ' + res.from + ' → ' + res.to + (res.invited ? ' (đã mời)' : ' (chưa mời)') + (res.overwrote ? ', ' + res.overwrote + ' đã chép xuống cuối sheet DATA' : '') + '. Hoàn tác được ở tab Lịch sử, duyệt ở tab Đồng bộ.';
-          this.mv = {};
-          this.applyMove(res, r.row);
-          // chuyển fam + đã mời → tin báo lỗi của khách này ở tab Lệnh tính là xong, báo nhóm Tuấn / khách lẻ
-          if (res.invited) { this.cmdCloseInvited([res.email, res.asEmail].filter(Boolean), 'Đã chuyển ' + res.from + ' → ' + res.to + ' và mời lại', { cus: true, tuanMsg: '✅ ' + res.email + ': đã chuyển sang ' + res.to + ' và gửi lời mời mới' + (res.hsd ? ' · HSD ' + res.hsd : '') + '.\nBáo khách làm: vào https://myaccount.google.com/family/details → nếu thấy "gia đình không hoạt động" thì Rời nhóm cũ → đợi 30s vào lại → Chấp nhận lời mời.' }); }
-          await this.autoSyncAfter(res);
-          this.afterWrite();
-        }
-      } catch (e) { m.error = e.message; }
-      m.busy = false; m.confirm = false;
+      const lc = x => String(x || '').trim().toLowerCase();
+      if (this.wq.some(j => lc(j.email) === lc(email))) { m.error = email + ' đang chờ lưu ở thao tác trước — đợi xong đã.'; m.confirm = false; return; }
+      if (this.wq.some(j => j.toRow === r.row)) { m.error = 'Slot này đang chờ lưu thao tác trước — đợi xong đã.'; m.confirm = false; return; }
+      const body = { action: 'move', email, toRow: r.row, invited: true, force: !!m.force, replace: !!m.replace, replaceEmail: m.replace || '', asEmail: m.asEmail || '', autoSync: this.me.role === 'admin' && this.autoSync };
+      const fams = [this.due, this.results, this.reported, this.allFams || [], this.slots || []].flat().filter(Boolean);
+      const has = (fm, fn) => (fm.customers || []).some(fn) || (fm.slots || []).some(fn);
+      const toF = (f && f.rn ? f : null) || fams.find(fm => has(fm, x => x.row === r.row));
+      const fromF = fams.find(fm => (fm.customers || []).some(x => lc(x.email) === lc(email)));
+      const job = { id: Date.now() + '_' + Math.random().toString(36).slice(2, 6), kind: 'move', body, toRow: r.row, email, from: fromF ? fromF.rn : '', to: toF ? toF.rn : '' };
+      this.wqApply(job);
+      this.wq.push(job); this.wqSave();
+      this.mv = {};
+      this.toast = '✓ Đã ghi nhận ' + email + (job.to ? ' → ' + job.to : '') + ' · đang lưu nền'; setTimeout(() => this.toast = '', 1800);
+      this.wqRunLoop();
     },
+    wqLabel() {
+      const n = this.wq.length + Math.max(0, this.wPending - (this.wqRun ? 1 : 0));
+      return (n ? '⏳ Đang lưu ' + n + (this.wRetry ? ' · sheet bận, tự thử lại (' + this.wRetry.n + ')' : '') : '') + (n && this.wqFail.length ? ' · ' : '') + (this.wqFail.length ? '⚠ ' + this.wqFail.length + ' lỗi — bấm xem' : '');
+    },
+    wqSave() { try { localStorage.setItem('tf_wq', JSON.stringify(this.wq)); localStorage.setItem('tf_wqfail', JSON.stringify(this.wqFail)); } catch (e) {} },
+    wqRestore() {
+      try { this.wq = JSON.parse(localStorage.getItem('tf_wq') || '[]') || []; this.wqFail = JSON.parse(localStorage.getItem('tf_wqfail') || '[]') || []; } catch (e) { this.wq = []; this.wqFail = []; }
+    },
+    // Vẽ 1 thao tác đang chờ lưu lên màn hình
+    wqApply(j) {
+      const lc = x => String(x || '').trim().toLowerCase();
+      if (j.kind === 'swapMail') {
+        [this.due, this.results, this.reported, this.allFams || [], this.slots || []].flat().filter(Boolean).forEach(f => {
+          (f.customers || []).forEach(c => { if (c.row === j.toRow && lc(c.email) === lc(j.email)) { c.mailPhu = j.email; c.email = j.newEmail; if ('state' in c) { c.state = j.body.invited ? 'pending' : 'need'; c.hours = 0; } } });
+          (f.slots || []).forEach(x => { if (x.row === j.toRow && lc(x.email) === lc(j.email)) x.email = j.newEmail; });
+        });
+      } else this.applyMove({ email: j.email, asEmail: j.body.asEmail, from: j.from, to: j.to }, j.toRow);
+    },
+    // Sau khi tải lại data: vẽ lại các thao tác đang chờ lưu (để màn hình không nhảy về data cũ)
+    wqReapply() { this.wq.forEach(j => this.wqApply(j)); },
+    async wqRunLoop() {
+      if (this.wqRun || !this.pass) return;
+      this.wqRun = true;
+      try {
+        while (this.wq.length) {
+          const j = this.wq[0];
+          let res = null, err = '';
+          try { res = await this.post({ ...j.body, pass: this.pass }); if (!res.ok) err = res.error || 'Lỗi không rõ'; }
+          catch (e) { err = (e.message || 'Mất mạng') + ' — mạng chập chờn, kiểm tra lại trên sheet rồi Thử lại / Bỏ'; }
+          this.wq.shift();
+          if (err) {
+            this.wqFail.push(Object.assign({}, j, { error: err, limit: !!(res && res.limit), notKho: /không có trong Kho TK/.test(err) }));
+          } else {
+            this.lastActionId = res.actionId;
+            if (res.sync) this.syncInfo = res.sync.ok ? '✓ Đã ghi luôn vào data gốc (' + (res.sync.cells || 0) + ' ô).' : '⚠ CHƯA ghi vào data gốc: ' + (res.sync.error || 'lỗi') + ' → vào tab Đồng bộ duyệt lại.';
+            if (j.kind === 'swapMail') {
+              this.lastDone = '✓ Đã lưu: ' + res.rn + ': đổi ' + res.oldEmail + ' → ' + res.newEmail + (res.invited ? ' (đã mời)' : ' (chưa mời)') + '. Mail gốc lưu ở cột Mail phụ. Hoàn tác được ở tab Lịch sử.';
+            } else {
+              this.lastDone = '✓ Đã lưu: ' + res.email + (res.asEmail ? ' (mời bằng mail phụ ' + res.asEmail + ')' : '') + ': ' + res.from + ' → ' + res.to + (res.overwrote ? ', ' + res.overwrote + ' đã chép xuống cuối sheet DATA' : '') + '. Hoàn tác được ở tab Lịch sử.';
+              if (res.invited) { try { this.cmdCloseInvited([res.email, res.asEmail].filter(Boolean), 'Đã chuyển ' + res.from + ' → ' + res.to + ' và mời lại', { cus: true, tuanMsg: '✅ ' + res.email + ': đã chuyển sang ' + res.to + ' và gửi lời mời mới' + (res.hsd ? ' · HSD ' + res.hsd : '') + '.\nBáo khách làm: vào https://myaccount.google.com/family/details → nếu thấy "gia đình không hoạt động" thì Rời nhóm cũ → đợi 30s vào lại → Chấp nhận lời mời.' }); } catch (e) {} }
+            }
+            try { await this.autoSyncAfter(res); } catch (e) {}
+          }
+          this.wqSave();
+        }
+      } finally { this.wqRun = false; }
+      this.afterWrite();   // hàng đợi trống → tải lại nền cho khớp sheet
+    },
+    wqRetry(x, force) {
+      this.wqFail = this.wqFail.filter(y => y.id !== x.id);
+      const j = Object.assign({}, x, { body: Object.assign({}, x.body, force ? { force: true } : {}) });
+      ['error', 'limit', 'notKho'].forEach(k => delete j[k]);
+      this.wq.push(j); this.wqSave(); this.wqReapply(); this.wqRunLoop();
+    },
+    wqDrop(x) { this.wqFail = this.wqFail.filter(y => y.id !== x.id); this.wqSave(); this.afterWrite(); },
     // Đã fix xong (không thay fam): đóng các ticket báo lỗi đang mở của fam trên hệ thống renew
     async fixDone(f) {
       if (!f.fixConfirm) { f.fixConfirm = true; setTimeout(() => { f.fixConfirm = false; }, 4000); return; }
@@ -4485,8 +4578,7 @@ function app() {
     async doUndo(id, force) {
       this.undoBusy = id; this.error = ''; this.undoConflict = null;
       try {
-        const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'undo', id, force: !!force, pass: this.pass }) });
-        const r = await res.json();
+        const r = await this.post({ action: 'undo', id, force: !!force, pass: this.pass });
         if (r.conflict) { this.undoConflict = { kind: 'undo', id, msg: r.error }; window.scrollTo({ top: 0, behavior: 'smooth' }); }
         else if (!r.ok) { this.error = r.error; }
         else {
@@ -4540,8 +4632,7 @@ function app() {
         const id = ids[k], it = this.review.find(x => x.id === id);
         this.batchBusy = (k + 1) + '/' + ids.length; this.undoBusy = id;
         try {
-          const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'sync', id, force: false, pass: this.pass }) });
-          const r = await res.json();
+          const r = await this.post({ action: 'sync', id, force: false, pass: this.pass });
           if (r.conflict) conflicts.push(it.rn);
           else if (!r.ok) errors.push(it.rn + ': ' + r.error);
           else ok++;
@@ -4559,8 +4650,7 @@ function app() {
     async doSync(id, force) {
       this.undoBusy = id; this.error = ''; this.undoConflict = null; this.lastDone = '';
       try {
-        const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'sync', id, force: !!force, pass: this.pass }) });
-        const r = await res.json();
+        const r = await this.post({ action: 'sync', id, force: !!force, pass: this.pass });
         if (r.conflict) { this.undoConflict = { kind: 'sync', id, msg: r.error }; window.scrollTo({ top: 0, behavior: 'smooth' }); }
         else if (!r.ok) { this.error = r.error; }
         else { this.lastDone = '✓ Đã đồng bộ ' + r.rn + ' sang data gốc (' + r.cells + ' ô)' + (r.banned ? ', ' + r.banned + ' → Banned' : '') + '. Vẫn hoàn tác được ở tab Lịch sử.'; await this.loadReview(); }
