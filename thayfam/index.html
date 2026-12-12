@@ -576,6 +576,7 @@
                   <span x-show="gmLogin(g).mkp"> · MKP <span class="mono cp" @click="copy(gmLogin(g).mkp, 'Đã copy MKP')" x-text="gmLogin(g).mkp"></span></span>
                   · 2FA <b class="mono" :class="gmLogin(g).twofa && 'cp'" @click="gmCode(g)" x-text="gmLogin(g).twofa ? (g.code || 'bấm lấy mã') : 'không'"></b>
                   · <a href="https://myaccount.google.com/family/details" target="_blank" rel="noopener">Trang Gia đình ↗</a>
+                  <label style="display:block;margin-top:4px" x-show="!gmOwn(g) && !g.frDone && gmLogin(g) && !gmLogin(g).twofa"><input type="checkbox" x-model="g.no2fa"> Chưa cài 2FA — cài sau (vẫn gắn FR, ghi chú nhắc cài 2FA)</label>
                 </div>
               </template>
               <div class="row" style="gap:8px;margin:4px 0;font-size:13px" x-show="!g.cc"><b>2. Mời cả lô:</b><button class="btn xs pri" @click="gmCopy(g)" :disabled="!!g.done" x-text="'Copy ' + g.members.filter(m => m.ok).length + ' mail'"></button><span class="mute">dán 1 lần vào ô mời của Google. Ai Google không cho mời thì bỏ tick.</span></div>
@@ -3274,7 +3275,10 @@ function app() {
       try {
         if (!own && !g.frDone) {
           const p = g.renew.split('-');
-          const r = await this.api({ action: 'complete', rn: f.rn, stockRow: f.stockRow, oldEmail: f.email || '', fr: fr.fr, frRow: fr.row, frEmail: fr.email, invited: [], archive: [], renew: p[2] + '/' + p[1] + '/' + p[0], twofa: fr.twofa ? '' : (fr.ccTwofa || ''), note: 'Gom mời ' + mem.length + ' khách' + (g.cc ? ' · nhờ Cậu Chuột mời' : '') });
+          const later2fa = !fr.twofa && !fr.ccTwofa && !!g.no2fa;
+          if (!fr.twofa && !fr.ccTwofa && !g.no2fa) throw new Error(fr.fr + ' chưa có 2FA. Tick "Chưa cài 2FA — cài sau" ở bước 1 nếu muốn cài sau.');
+          const r = await this.api({ action: 'complete', rn: f.rn, stockRow: f.stockRow, oldEmail: f.email || '', fr: fr.fr, frRow: fr.row, frEmail: fr.email, invited: [], archive: [], renew: p[2] + '/' + p[1] + '/' + p[0], twofa: fr.twofa ? '' : (fr.ccTwofa || ''), note: 'Gom mời ' + mem.length + ' khách' + (g.cc ? ' · nhờ Cậu Chuột mời' : '') + (later2fa ? ' · ⚠ ' + fr.fr + ' (' + fr.email + ') CHƯA CÀI 2FA — cài rồi ghi vào FamRenew cột H' : ''),
+            ccOwner: later2fa || undefined });   // ccOwner: server cho gắn FR chưa có 2FA (cài sau)
           this.lastActionId = r.actionId || '';
           g.frDone = true; this.frs = this.frs.filter(x => String(x.row) !== String(fr.row));
           g.step = 'Đã gắn ' + fr.fr + ' vào ' + f.rn + '.';
