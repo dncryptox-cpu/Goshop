@@ -505,6 +505,7 @@
           <button class="pt" x-show="can('queue')" :class="tabL==='cmd' && 'on'" @click="tabL='cmd'">🛠 Lệnh<span class="n" :class="cmdOpen() && 'hot'" x-text="cmdOpen()"></span></button>
           <button class="pt" x-show="can('blocks')" :class="tabL==='blocks' && 'on'" @click="tabL='blocks'; once('blocks')">Chặn mời<span class="n" :class="blocksDue && 'hot'" x-text="blocksOpen"></span></button>
           <button class="pt" x-show="me.role==='admin'" :class="tabL==='cc' && 'on'" @click="tabL='cc'; once('notes')">🐭 Cậu Chuột<span class="n" :class="ccLots().filter(l => !l.fam && l.open).length && 'hot'" x-text="ccLots().filter(l => !l.fam && l.open).length"></span></button>
+          <button class="pt" x-show="me.role==='admin' || me.role==='nhanvien'" :class="tabL==='dl' && 'on'" @click="tabL='dl'; warmSearch()">📅 Đến hạn<span class="n" :class="dlRows().filter(x => !x.done).length && 'hot'" x-text="dlRows().filter(x => !x.done).length"></span></button>
           <button class="pt" x-show="me.role==='admin'" :class="tabL==='notes' && 'on'" @click="tabL='notes'; once('notes')">Cần xử lý<span class="n" :class="openNotes && 'hot'" x-text="openNotes"></span></button>
         </div>
       <section x-show="tabL==='cmd'">
@@ -865,6 +866,44 @@
         </template>
       </section>
       <!-- 🐭 CẬU CHUỘT: các lô đã gửi nhờ mời (lưu bằng ghi chú trên server) -->
+      <section x-show="tabL==='dl'">
+        <div class="mute" style="font-size:12.5px;margin-bottom:8px">Gõ các RN đã đến hạn (cách nhau bằng dấu cách, phẩy hoặc xuống dòng — "83" cũng được). Danh sách giữ lại tới khi thay fam xong hoặc bấm ✕. Fam nào đổi chủ fam sau lúc thêm thì tự hiện <b>✓ đã thay</b>.</div>
+        <div class="row" style="gap:8px;margin-bottom:10px">
+          <input type="text" x-model="dlIn" @keydown.enter="dlAdd()" placeholder="vd: RN133 RN47 83" style="flex:1;padding:7px 10px" class="mono">
+          <button class="btn sm pri" @click="dlAdd()" :disabled="!dlIn.trim()">Thêm</button>
+          <button class="btn sm" x-show="dlRows().some(x => x.done)" @click="dlClearDone()">Xoá dòng đã thay</button>
+        </div>
+        <div class="mute" style="font-size:12.5px;margin-bottom:8px;color:var(--warn)" x-show="dlMsg" x-text="dlMsg"></div>
+        <template x-if="!dlList.length"><div class="empty">Chưa có RN nào. Gõ RN ở trên rồi Enter.</div></template>
+        <template x-if="dlList.length && !allFams"><div class="empty">Đang tải danh sách fam…</div></template>
+        <template x-for="x in dlRows()" :key="x.rn">
+          <div class="card" style="padding:10px 12px;margin-bottom:8px" :style="x.done ? 'opacity:.6' : ''">
+            <div class="row" style="gap:8px">
+              <div class="rn" x-text="x.rn"></div>
+              <div class="grow" style="min-width:0">
+                <template x-if="x.f">
+                  <div>
+                    <div class="mono ellip" style="font-size:13px" x-text="x.f.email || '(chưa có chủ fam)'"></div>
+                    <div class="mute" style="font-size:12.5px">
+                      Renew <span x-text="x.f.renew || '—'"></span>
+                      <span class="badge" :class="stClass(x.f.status)" style="margin-left:4px" x-text="x.f.status || '—'"></span>
+                      <span class="badge st-del" style="margin-left:4px" x-show="x.f.famState && x.f.famState.state === 'deleted'">🗑 đã xoá nhóm</span>
+                      <span x-text="' · ' + (x.f.customers || []).filter(c => c.email && !(c.daysLeft !== null && c.daysLeft < 0)).length + ' khách còn hạn'"></span>
+                      <span x-show="x.done" style="color:var(--ok)" x-text="' · ✓ đã thay → ' + x.f.email"></span>
+                    </div>
+                  </div>
+                </template>
+                <div class="mute" style="font-size:12.5px" x-show="!x.f && allFams">Không thấy RN này trong DATA.</div>
+                <div class="mute" style="font-size:11.5px" x-text="'thêm ' + x.at"></div>
+              </div>
+              <span class="badge" x-show="x.f && x.f.daysToRenew !== null && x.f.daysToRenew !== undefined" :class="x.f && x.f.daysToRenew < 0 ? 'bad' : (x.f && x.f.daysToRenew === 0 ? 'warn' : '')" x-text="x.f ? renewLabel(x.f.daysToRenew) : ''"></span>
+              <button class="btn sm" x-show="x.f" @click="q = x.rn; doSearch()" title="Mở fam này ở khung phải">Mở</button>
+              <button class="btn pri sm" x-show="x.f && !x.done && can('complete')" @click="openSwap(x.f)">Thay fam</button>
+              <button class="btn sm" @click="dlDel(x.rn)" title="Bỏ khỏi danh sách">✕</button>
+            </div>
+          </div>
+        </template>
+      </section>
       <section x-show="tabL==='cc'">
         <div class="row" style="gap:8px;margin-bottom:10px">
           <input type="search" x-model="ccQ" placeholder="Tìm RN, email khách hoặc mail chủ fam…" style="flex:1;padding:7px 10px">
@@ -2478,7 +2517,7 @@ function app() {
     ctvFilter: '', log: [], logLoading: false, actions: [],
     lastActionId: '', undoConfirm: '', undoBusy: '', undoConflict: null,
     review: [], reviewLoading: false, syncConfirm: '', openRows: [],
-    q: '', results: [], searching: false, searchTotal: 0,
+    q: '', results: [], searching: false, searchTotal: 0, dlIn: '', dlMsg: '', dlList: (() => { try { return JSON.parse(lsGet('tf_dueList') || '[]') || []; } catch (e) { return []; } })(),
     me: { name: '', role: '', perms: [] },
     ccQ: '', ccForm: {}, notes: [], notesLoading: false, openNotes: 0, noteBusy: false, noteFor: '', noteText: '',
     users: [], usersLoading: false, usersBusy: false, usersLimit: 10, limitInput: 10,
@@ -4588,6 +4627,40 @@ function app() {
     // Cột trái (Lệnh / Chặn mời / Cậu Chuột / Cần xử lý): chỉ hiện khi có ít nhất 1 tab được dùng
     leftPane() { return this.me.role === 'admin' || this.can('queue') || this.can('blocks'); },
     roleName() { return { admin: 'Admin', nhanvien: 'Nhân viên', outsource: 'Outsource' }[this.me.role] || this.me.role; },
+    // Tab "Đến hạn": RN gõ tay, lưu trong máy (localStorage tf_dueList)
+    dlFind(key) {
+      const fams = this.allFams || [], k = String(key || '').trim().toUpperCase();
+      if (!k) return null;
+      const num = k.replace(/^[A-Z]+/, '');
+      return fams.find(f => String(f.rn || '').toUpperCase() === k) || (/^\d+$/.test(num) ? fams.find(f => String(f.rn || '').toUpperCase().replace(/^[A-Z]+/, '') === num) : null) || null;
+    },
+    dlSave() { lsSet('tf_dueList', JSON.stringify(this.dlList)); },
+    dlAdd() {
+      const keys = this.dlIn.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+      if (!keys.length) return;
+      const now = new Date().toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+      const added = [], dup = [], miss = [];
+      for (const k of keys) {
+        const f = this.dlFind(k), rn = f ? f.rn : k.toUpperCase();
+        if (this.dlList.some(x => x.rn === rn)) { dup.push(rn); continue; }
+        if (!f && this.allFams) miss.push(k);
+        this.dlList.unshift({ rn, owner: f ? (f.email || '') : '', at: now });
+        added.push(rn);
+      }
+      this.dlSave(); this.dlIn = '';
+      this.dlMsg = (dup.length ? 'Đã có sẵn: ' + dup.join(', ') + '. ' : '') + (miss.length ? 'Không thấy trong DATA: ' + miss.join(', ') + '.' : '');
+      this.warmSearch();
+    },
+    dlDel(rn) { this.dlList = this.dlList.filter(x => x.rn !== rn); this.dlSave(); },
+    dlRows() {
+      return this.dlList.map(x => {
+        const f = this.allFams ? this.dlFind(x.rn) : null;
+        if (f && !x.owner && f.email) { x.owner = f.email; this.dlSave(); }   // thêm lúc chưa tải data → lấy chủ fam lúc này
+        const done = !!(f && x.owner && f.email && f.email.toLowerCase() !== x.owner.toLowerCase());
+        return { rn: x.rn, at: x.at, f, done };
+      });
+    },
+    dlClearDone() { const done = new Set(this.dlRows().filter(x => x.done).map(x => x.rn)); this.dlList = this.dlList.filter(x => !done.has(x.rn)); this.dlSave(); },
     searchOn() { return this.can('search') && this.q.trim().length >= 2; },
     async doSearch() {
       const q = this.q.trim();
