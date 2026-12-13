@@ -2224,8 +2224,9 @@
         <template x-if="swap.fr && !swap.fr.twofa && !swap.noFr && (!swap.fr.ccTwofa || swap.editTwofa)">
           <div style="margin-top:10px">
             <div style="font-size:13px;margin-bottom:6px"><b>FR này chưa có 2FA.</b> Vào tài khoản → Bảo mật → Xác minh 2 bước → Ứng dụng xác thực → "Không quét được?" → dán secret vào đây. Mã 6 số ở trên tự hiện để nhập lại cho Google.</div>
-            <input type="text" x-model="swap.newTwofa" @input="tickOtp()" placeholder="vd: abcd efgh ijkl mnop qrst uvwx yz23 4567" style="width:100%" class="mono">
-            <div style="font-size:12px;margin-top:4px" :style="twofaOk() ? 'color:var(--ok)' : 'color:var(--mute)'" x-text="twofaOk() ? 'Khi bấm Hoàn tất, secret sẽ được ghi vào FamRenew cột H của ' + swap.fr.fr + ' và vào bản sao Kho TK.' : 'Bắt buộc nhập trước khi Hoàn tất.'"></div>
+            <input type="text" x-model="swap.newTwofa" @input="tickOtp()" placeholder="vd: abcd efgh ijkl mnop qrst uvwx yz23 4567" style="width:100%" class="mono" :disabled="swap.later2fa">
+            <div style="font-size:12px;margin-top:4px" :style="twofaOk() ? 'color:var(--ok)' : (swap.later2fa ? 'color:var(--warn)' : 'color:var(--mute)')" x-text="twofaOk() ? 'Khi bấm Hoàn tất, secret sẽ được ghi vào FamRenew cột H của ' + swap.fr.fr + ' và vào bản sao Kho TK.' : (swap.later2fa ? 'Sẽ gắn ' + swap.fr.fr + ' chưa có 2FA và tạo ghi chú nhắc cài 2FA (FamRenew cột H).' : 'Nhập secret, hoặc tick cài 2FA sau.')"></div>
+            <label style="display:block;margin-top:6px;font-size:13px" x-show="!twofaOk()"><input type="checkbox" x-model="swap.later2fa"> Chưa cài 2FA — cài sau (vẫn gắn FR, ghi chú nhắc cài 2FA)</label>
             <a href="#" class="mute" style="font-size:12px" x-show="swap.fr.ccTwofa" @click.prevent="swap.newTwofa = swap.fr.ccTwofa; swap.editTwofa = false">↺ Dùng lại 2FA Cậu Chuột</a>
           </div>
         </template>
@@ -2373,7 +2374,7 @@
           <button class="btn pri" style="flex:1" @click="retireFam()" :disabled="saving" x-text="saving ? 'Đang ghi…' : (swap.retireConfirm ? 'Bấm lần nữa: đóng ' + swap.f.rn : 'Đóng fam ' + swap.f.rn + ' (đã chuyển hết khách, không dùng FR)')"></button>
         </template>
         <template x-if="!confirming && !swap.noFr">
-          <button class="btn pri" style="flex:1" @click="confirming=true" :disabled="!swap.fr || saving || (!swap.fr.twofa && !twofaOk())">Hoàn tất</button>
+          <button class="btn pri" style="flex:1" @click="confirming=true" :disabled="!swap.fr || saving || (!swap.fr.twofa && !twofaOk() && !swap.later2fa)">Hoàn tất</button>
         </template>
         <template x-if="confirming && !swap.noFr">
           <div style="flex:1">
@@ -4491,7 +4492,7 @@ function app() {
     openSwap(f) {
       this.swapError = ''; this.confirming = false; this.lastDone = '';
       this.swap = {
-        f, fr: this.frs[0] || null, copied: [], newTwofa: (this.frs[0] && this.frs[0].ccTwofa) || '', note: '', archive: [], renewEdit: '', sub: {}, editTwofa: false, oldSaved: f.oldSaved ? f.oldSaved.row : 0, oldAt: f.oldSaved ? f.oldSaved.at : '', mf: { email: '', pass: '', mkp: '', twofa: '', busy: false, err: '' }, noFr: false, retireConfirm: false,
+        f, fr: this.frs[0] || null, copied: [], newTwofa: (this.frs[0] && this.frs[0].ccTwofa) || '', note: '', archive: [], renewEdit: '', sub: {}, editTwofa: false, later2fa: false, oldSaved: f.oldSaved ? f.oldSaved.row : 0, oldAt: f.oldSaved ? f.oldSaved.at : '', mf: { email: '', pass: '', mkp: '', twofa: '', busy: false, err: '' }, noFr: false, retireConfirm: false,
         sel: f.customers.filter(c => c.daysLeft === null || c.daysLeft >= 0).map(c => c.email),
       };
       this.tickOtp();
@@ -4512,7 +4513,7 @@ function app() {
         if (!fr.pass) fr.pass = pass;
         if (!fr.row) throw new Error('FamRenew không trả về dòng FR mới.');
         this.frsAll = (this.frsAll || []).concat([fr]);
-        s.fr = fr; s.newTwofa = fr.twofa ? '' : tw; s.editTwofa = !fr.twofa;
+        s.fr = fr; s.newTwofa = fr.twofa ? '' : tw; s.editTwofa = !fr.twofa; s.later2fa = false;
         this.toast = (x.added ? '✓ Đã thêm ' : '✓ Dùng ') + (fr.fr || 'FR') + ' (' + email + ') vào FamRenew'; setTimeout(() => this.toast = '', 2000);
         this.tickOtp();
       } catch (e) { m.err = /không được dùng/.test(e.message) ? 'Tài khoản này chưa được phép thêm FR — báo admin.' : e.message; }
@@ -4525,14 +4526,14 @@ function app() {
       const x = this.frsAll.find(f => String(f.row) === String(row)); if (!x || !this.swap) return;
       this.skipped = this.skipped.filter(r => r !== x.row);
       if (!this.frs.some(f => f.row === x.row)) this.frs.unshift(x);
-      this.swap.fr = x; this.swap.renewEdit = ''; this.swap.newTwofa = x.ccTwofa || ''; this.swap.editTwofa = false;
+      this.swap.fr = x; this.swap.renewEdit = ''; this.swap.newTwofa = x.ccTwofa || ''; this.swap.editTwofa = false; this.swap.later2fa = false;
       this.tickOtp();
     },
     skipFr() {
       if (!this.swap.fr) return;
       this.skipped.push(this.swap.fr.row);
       this.frs = this.frs.filter(x => x.row !== this.swap.fr.row);
-      this.swap.fr = this.frs[0] || null; this.swap.renewEdit = ''; this.swap.newTwofa = (this.swap.fr && this.swap.fr.ccTwofa) || ''; this.swap.editTwofa = false;
+      this.swap.fr = this.frs[0] || null; this.swap.renewEdit = ''; this.swap.newTwofa = (this.swap.fr && this.swap.fr.ccTwofa) || ''; this.swap.editTwofa = false; this.swap.later2fa = false;
       this.swap.newTwofa = '';
       this.tickOtp();
     },
@@ -4712,10 +4713,13 @@ function app() {
     async complete() {
       this.saving = true; this.swapError = '';
       const s = this.swap;
+      const later2fa = !s.fr.twofa && !this.twofaOk() && !!s.later2fa;   // FR chưa có 2FA, tick cài sau
       try {
         const r = await this.api({
           action: 'complete', rn: s.f.rn, stockRow: s.f.stockRow, oldEmail: s.f.email,
-          fr: s.fr.fr, frRow: s.fr.row, frEmail: s.fr.email, invited: s.sel, archive: s.archive, renew: this.swapRenew(), twofa: s.fr.twofa ? '' : s.newTwofa, note: s.note,
+          fr: s.fr.fr, frRow: s.fr.row, frEmail: s.fr.email, invited: s.sel, archive: s.archive, renew: this.swapRenew(), twofa: s.fr.twofa ? '' : (later2fa ? '' : s.newTwofa),
+          note: [s.note, later2fa ? '⚠ ' + s.fr.fr + ' (' + s.fr.email + ') CHƯA CÀI 2FA — cài rồi ghi vào FamRenew cột H' : ''].filter(Boolean).join(' · '),
+          ccOwner: later2fa || undefined,   // server cho gắn FR chưa có 2FA (cài sau) — giống Gom mời
         });
         this.lastDone = '✓ ' + r.rn + ': ' + r.oldEmail + ' → ' + r.newEmail + ' (' + r.fr + '), renew ' + r.renew + ', mời ' + r.invited + '/' + r.customers + ' khách, trạng thái ' + r.status + '.' + (r.closedTickets ? ' Đã đóng ' + r.closedTickets + ' ticket báo lỗi.' : '')
           + (r.archived && r.archived.length ? ' Đã cất ' + r.archived.length + ' khách không vào xuống cuối sheet (' + r.archived.map(a => a.email + ' → dòng ' + a.archRow).join(', ') + ', "Chờ xếp"). Slot để trống chờ mời.' : '');
