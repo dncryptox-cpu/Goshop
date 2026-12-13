@@ -505,7 +505,7 @@
           <button class="pt" x-show="can('queue')" :class="tabL==='cmd' && 'on'" @click="tabL='cmd'">🛠 Lệnh<span class="n" :class="cmdOpen() && 'hot'" x-text="cmdOpen()"></span></button>
           <button class="pt" x-show="can('blocks')" :class="tabL==='blocks' && 'on'" @click="tabL='blocks'; once('blocks')">Chặn mời<span class="n" :class="blocksDue && 'hot'" x-text="blocksOpen"></span></button>
           <button class="pt" x-show="me.role==='admin'" :class="tabL==='cc' && 'on'" @click="tabL='cc'; once('notes')">🐭 Cậu Chuột<span class="n" :class="ccLots().filter(l => !l.fam && l.open).length && 'hot'" x-text="ccLots().filter(l => !l.fam && l.open).length"></span></button>
-          <button class="pt" x-show="me.role==='admin' || me.role==='nhanvien'" :class="tabL==='dl' && 'on'" @click="tabL='dl'; warmSearch()">📅 Đến hạn<span class="n" :class="dlRows().filter(x => !x.done).length && 'hot'" x-text="dlRows().filter(x => !x.done).length"></span></button>
+          <button class="pt" x-show="true" :class="tabL==='due2' && 'on'" @click="tabL='due2'">📅 Đến hạn<span class="n" :class="due.length && 'hot'" x-text="due.length"></span></button>
           <button class="pt" x-show="me.role==='admin'" :class="tabL==='notes' && 'on'" @click="tabL='notes'; once('notes')">Cần xử lý<span class="n" :class="openNotes && 'hot'" x-text="openNotes"></span></button>
         </div>
       <section x-show="tabL==='cmd'">
@@ -866,44 +866,465 @@
         </template>
       </section>
       <!-- 🐭 CẬU CHUỘT: các lô đã gửi nhờ mời (lưu bằng ghi chú trên server) -->
-      <section x-show="tabL==='dl'">
-        <div class="mute" style="font-size:12.5px;margin-bottom:8px">Gõ các RN đã đến hạn (cách nhau bằng dấu cách, phẩy hoặc xuống dòng — "83" cũng được). Danh sách giữ lại tới khi thay fam xong hoặc bấm ✕. Fam nào đổi chủ fam sau lúc thêm thì tự hiện <b>✓ đã thay</b>.</div>
-        <div class="row" style="gap:8px;margin-bottom:10px">
-          <input type="text" x-model="dlIn" @keydown.enter="dlAdd()" placeholder="vd: RN133 RN47 83" style="flex:1;padding:7px 10px" class="mono">
-          <button class="btn sm pri" @click="dlAdd()" :disabled="!dlIn.trim()">Thêm</button>
-          <button class="btn sm" x-show="dlRows().some(x => x.done)" @click="dlClearDone()">Xoá dòng đã thay</button>
+      <!-- Bản sao tab "Đến hạn" bên phải: scope con ghi đè tab/q/dueDay để luôn hiện list đến hạn, không dính ô tìm bên phải -->
+      <div x-data="{ tab: 'due', q: '', dueDay: '' }" x-show="tabL==='due2'">
+      <section x-show="tab==='due' || tab==='report' || searchOn()">
+        <div class="mute" style="font-size:13px;margin-bottom:10px" x-show="tab==='report' && !searchOn()">Fam có khách báo lỗi hoặc khách báo không thấy lời mời, chưa thay fam sau lần báo. Thay fam xong hoặc bấm "Đã mời lại" thì tự biến mất.</div>
+        <template x-if="tab==='report' && !searchOn() && !loading && repFams().length===0"><div class="empty">Không có khách nào đang báo lỗi.</div></template>
+        <div class="chips" x-show="!searchOn() && tab==='due'">
+          <button class="chip" :class="!dueDay && 'on'" @click="dueDay=''" x-text="'Tất cả (' + due.length + ')'"></button>
+          <template x-for="g in dueGroups()" :key="g.key">
+            <button class="chip" :class="dueDay===g.key && 'on'" @click="dueDay = dueDay===g.key ? '' : g.key" :disabled="!g.n" x-text="g.label + ' (' + g.n + ')'"></button>
+          </template>
         </div>
-        <div class="mute" style="font-size:12.5px;margin-bottom:8px;color:var(--warn)" x-show="dlMsg" x-text="dlMsg"></div>
-        <template x-if="!dlList.length"><div class="empty">Chưa có RN nào. Gõ RN ở trên rồi Enter.</div></template>
-        <template x-if="dlList.length && !allFams"><div class="empty">Đang tải danh sách fam…</div></template>
-        <template x-for="x in dlRows()" :key="x.rn">
-          <div class="card" style="padding:10px 12px;margin-bottom:8px" :style="x.done ? 'opacity:.6' : ''">
-            <div class="row" style="gap:8px">
-              <div class="rn" x-text="x.rn"></div>
-              <div class="grow" style="min-width:0">
-                <template x-if="x.f">
-                  <div>
-                    <div class="mono ellip" style="font-size:13px" x-text="x.f.email || '(chưa có chủ fam)'"></div>
-                    <div class="mute" style="font-size:12.5px">
-                      Renew <span x-text="x.f.renew || '—'"></span>
-                      <span class="badge" :class="stClass(x.f.status)" style="margin-left:4px" x-text="x.f.status || '—'"></span>
-                      <span class="badge st-del" style="margin-left:4px" x-show="x.f.famState && x.f.famState.state === 'deleted'">🗑 đã xoá nhóm</span>
-                      <span x-text="' · ' + (x.f.customers || []).filter(c => c.email && !(c.daysLeft !== null && c.daysLeft < 0)).length + ' khách còn hạn'"></span>
-                      <span x-show="x.done" style="color:var(--ok)" x-text="' · ✓ đã thay → ' + x.f.email"></span>
+        <template x-if="tab==='due' && !searchOn() && !loading && due.length===0"><div class="empty">Không có RN nào đến hạn.</div></template>
+        <template x-if="searchOn() && archHits.length">
+          <div style="margin-bottom:12px">
+            <div class="mute" style="font-size:13px;margin-bottom:6px">Khách đang cất ở cuối sheet DATA (không ở fam nào):</div>
+            <template x-for="a in archHits" :key="a.row">
+              <div class="card">
+                <div class="row">
+                  <div class="grow" style="min-width:0">
+                    <div class="mono ellip" x-text="a.email"></div>
+                    <div class="mute" style="font-size:13px" x-text="(a.note || 'Đã cất') + ' · dòng ' + a.row + ' · HSD ' + (a.hsd || '—') + (a.daysLeft !== null && a.daysLeft < 0 ? ' (hết hạn)' : '') + ' · CTV ' + (a.ctv || '—') + (a.mailPhu ? ' · mail phụ ' + a.mailPhu : '')"></div>
+                  </div>
+                  <button class="btn sm pri" x-show="can('move') && can('slots') && pick.row !== a.row" @click="findSlot({ rn: '' }, a)">Tìm fam để mời lại</button>
+                </div>
+                <template x-if="pick.row === a.row">
+            <div class="card pk" style="margin-top:10px">
+              <div x-show="pick.loading" class="mute" style="font-size:13px">Đang tìm fam còn slot…</div>
+              <div x-show="!pick.loading && !pick.list.length" class="row"><span class="grow mute" style="font-size:13px" x-text="'Không có fam còn slot với renew còn ≥' + (pick.min || 7) + ' ngày (đã bỏ fam đến hạn, bị chặn mời).'"></span><button class="btn sm" x-show="pick.min > 7" @click="setPickMin(7)">Hạ xuống ≥7 ngày</button><button class="btn sm" @click="pick = { row: null, list: [] }">Đóng</button></div>
+              <template x-if="!pick.loading && pick.list.length">
+                <div>
+                  <div class="row" style="gap:8px">
+                    <div class="grow"><b>Tìm fam cho <span class="mono" x-text="pick.email"></span></b>
+                      <div class="mute" style="font-size:13px"><b x-text="cur().rn"></b> <span x-text="'· ' + (cur().renew ? 'renew ' + cur().renew + ', còn ' + cur().days + ' ngày' : 'chưa có ngày renew') + ' · đã mời ' + cur().used + ' lời trong 7 ngày · fam ' + (pick.i + 1) + '/' + pick.list.length"></span></div>
+                    </div>
+                    <button class="btn sm" x-show="pick.list.length > 1" @click="nextPick()">Fam khác →</button>
+                    <button class="btn sm" @click="pick = { row: null, list: [] }">✕</button>
+                  </div>
+                  <div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0 4px;font-size:13px">
+                    <span class="mute">Renew còn ≥</span>
+                    <template x-for="d in [7,14,21]" :key="d"><button class="chip" :class="pick.min===d && 'on'" @click="setPickMin(d)" x-text="d + ' ngày'"></button></template>
+                    <span class="mute" x-text="'· ' + pick.list.length + ' fam, ' + pick.list.filter(x => x.chk).length + ' fam đã check (✓ xếp trước)'"></span>
+                  </div>
+                  <div style="display:flex;flex-wrap:wrap;gap:4px;max-height:132px;overflow:auto;margin-bottom:6px">
+                    <template x-for="(x, k) in pick.list" :key="x.rn + '_' + x.row">
+                      <button class="chip" :class="pick.i===k && 'on'" style="font-size:12px" @click="pick.i=k; pick.confirm=false; pick.blockConfirm=''; slotOtp = { ...slotOtp, P: '' }" :title="x.label" x-text="(x.chk ? '✓ ' : '') + x.rn + ' · còn ' + x.days + ' ngày · ' + (x.alts || []).length + ' slot' + (x.chk ? '' : ' · chưa check')" :style="x.chk ? '' : 'opacity:.6'"></button>
+                    </template>
+                  </div>
+                  <details x-show="pickHidden().length" style="font-size:12px;margin:0 0 6px"><summary class="mute" x-text="'Fam không hiện (' + pickHidden().length + ') — vì sao?'"></summary><div class="mute" style="line-height:1.6" x-text="pickHidden().join(' · ')"></div></details>
+
+                  <div class="pk-step"><span class="pk-n">1</span><div class="grow">
+                    <b>Đăng nhập fam</b>
+                    <div style="font-size:14px">
+                      <span class="mono cp" title="Bấm để copy" @click="copy(cur().fam.email, 'Đã copy email chủ fam')" x-text="cur().fam.email"></span>
+                      · Pass <span class="mono cp" @click="copy(cur().fam.pass, 'Đã copy pass')" x-text="cur().fam.pass || '—'"></span>
+                      <span x-show="cur().fam.mkp"> · MKP <span class="mono cp" @click="copy(cur().fam.mkp, 'Đã copy MKP')" x-text="cur().fam.mkp"></span></span>
+                      · 2FA <b class="mono" :class="cur().fam.twofa && 'cp'" @click="cur().fam.twofa && copy(slotOtp.P, 'Đã copy mã 2FA')" x-text="cur().fam.twofa ? (slotOtp.P || '······') : 'không'"></b>
+                      · <a href="https://myaccount.google.com/family/details" target="_blank" rel="noopener">Trang Gia đình ↗</a>
+                    </div>
+                  </div></div>
+
+                  <div class="pk-step"><span class="pk-n">2</span><div class="grow">
+                    <b>So với nhóm Gia đình</b> <span class="mute" style="font-size:12px">(tiện thì đánh dấu ai đã vào / chưa vào)</span>
+                    <template x-for="r in cur().fam.rows" :key="r.row">
+                      <div class="row pk-mem" :class="r.row === cur().row && 'on'">
+                        <span class="mono" x-text="r.masked ? '(khách CTV khác)' : (r.email || '(trống)')"></span>
+                        <span class="pk-tag" x-show="r.row === cur().row">slot này</span>
+                        <span class="mute" style="font-size:12px" x-show="r.email && !r.masked" x-text="(r.ctv || '—') + ' · HSD ' + (r.hsd || '—') + (r.daysLeft != null ? (r.daysLeft < 0 ? ' (hết ' + (-r.daysLeft) + 'n)' : ' (' + r.daysLeft + 'n)') : '')" :style="r.daysLeft != null && r.daysLeft < 0 ? 'color:var(--bad)' : ''"></span>
+                        <span class="mute grow" style="font-size:12px" x-text="shortSt(r)"></span>
+                        <button class="btn sm" x-show="r.row !== cur().row && (cur().alts || []).some(a => a.row === r.row)" @click="useSlot(r.row)" title="Dùng slot này cho khách">Dùng slot này</button>
+                        <template x-if="r.email && can('markJoined')">
+                          <span style="display:flex;gap:4px">
+                            <button class="btn sm" :class="r.state==='joined' && 'pri'" @click="pickMark(r, 'in')" :disabled="!!r.mkBusy">Đã vào</button>
+                            <button class="btn sm" :class="r.state==='nojoin' && 'pri'" @click="pickMark(r, 'out')" :disabled="!!r.mkBusy">Chưa vào</button>
+                          </span>
+                        </template>
+                      </div>
+                    </template>
+                  </div></div>
+
+                  <div class="pk-step"><span class="pk-n">3</span><div class="grow">
+                    <b x-show="!cur().replace">Mời <span class="mono" x-text="pickTo()"></span> vào nhóm</b>
+                    <b x-show="cur().replace">Xoá lời mời <span class="mono" x-text="cur().replace"></span>, rồi mời <span class="mono" x-text="pickTo()"></span></b>
+                    <div class="mute" style="font-size:12px" x-show="cur().replace" x-text="cur().replace + ' sẽ được chép xuống cuối sheet DATA, không mất data.'"></div>
+                    <label class="row" style="gap:6px;margin-top:6px;font-size:13px;flex-wrap:wrap"><input type="checkbox" x-model="pick.usePhu"> Mời bằng mail phụ <input type="text" x-show="pick.usePhu" x-model="pick.phu" placeholder="mail phụ của khách" style="flex:1;min-width:200px"><span class="mute" x-show="pick.usePhu" style="font-size:12px;width:100%">Slot ghi mail phụ ở cột Email khách, mail chính lưu ở cột Mail phụ. HSD, CTV giữ nguyên.</span></label>
+                    <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">
+                      <button class="btn pri" @click="pickOk()" :disabled="!!mv.busy || !!pick.blocking" x-text="mv.busy ? 'Đang chuyển…' : (pick.confirm ? 'Bấm lần nữa để lưu' : '✓ Mời được → chuyển vào ' + cur().rn)"></button>
+                      <button class="btn" @click="pickBlocked(!!cur().replace)" :disabled="!!pick.blocking || !!mv.busy" x-text="pick.blocking ? '…' : (pick.blockConfirm === 'y' ? 'Bấm lần nữa' : '✗ Google chặn mời → fam khác')"></button>
+                    </div>
+                    <div class="mute" style="font-size:12px;margin-top:6px" x-show="cur().replace">Bấm ✗ khi đã xoá lời mời của <span x-text="cur().replace"></span> mà không mời được ai: khách cũ cất xuống cuối sheet (Chờ xếp), slot thành trống. Chưa xoá ai thì <a href="#" @click.prevent="pickBlocked(false)" x-text="pick.blockConfirm === 'n' ? 'bấm lần nữa' : 'chỉ ghi chặn, giữ nguyên khách'"></a>.</div>
+                    <label class="mute" style="font-size:12px;display:block;margin-top:6px" x-show="me.role==='admin'"><input type="checkbox" x-model="autoSync" @change="lsSet('thayfam_autosync', autoSync ? '1' : '0')"> Ghi luôn vào gốc</label>
+                  </div></div>
+                </div>
+              </template>
+              <div class="err" style="margin:6px 0 0" x-show="mv.error" x-text="mv.error"></div>
+            </div>
+          </template>
+              </div>
+            </template>
+          </div>
+        </template>
+        <template x-if="searchOn() && !searching && results.length===0 && !archHits.length"><div class="empty">Không tìm thấy fam nào.</div></template>
+        <template x-for="(f, i) in famList()" :key="f.rn">
+          <div>
+          <div class="day-h row" style="gap:10px" x-show="tab==='due' && !searchOn() && (i === 0 || dayGroup(f) !== dayGroup(famList()[i - 1]))"><span x-text="dayGroup(f)"></span></div>
+          <div class="card" :class="f.famState ? (f.famState.state === 'deleted' ? 'fs-del' : 'fs-scan') : ''" style="padding:0">
+            <div class="row" style="padding:12px 14px">
+              <button class="btn sm xp" @click="toggleOpen(f.rn)" :aria-expanded="isOpen(f.rn)" x-text="expanded(f) ? '▾' : '▸'" title="Xem nhanh"></button>
+              <div class="rn" x-text="f.rn"></div>
+              <button class="btn sm" x-show="can('sendMail') && f.customers && f.customers.length" @click="mailFam(f)" title="Chọn / bỏ chọn cả fam để gửi mail" x-text="famMailed(f) ? '✉ bỏ fam' : '✉ cả fam'"></button>
+              <div class="grow">
+                <div x-show="f.famState" style="margin-bottom:4px">
+                  <span class="badge st-del" x-show="f.famState && f.famState.state === 'deleted'" :title="f.famState ? 'Đánh dấu ' + f.famState.at + ' · ' + f.famState.by : ''" x-text="'🗑 ĐÃ XOÁ NHÓM · chờ mời FR' + (f.famState ? ' (' + f.famState.at + ')' : '')"></span>
+                  <span class="badge st-scan" x-show="f.famState && f.famState.state === 'scanned'" :title="f.famState ? 'Đánh dấu ' + f.famState.at + ' · ' + f.famState.by : ''" x-text="'⚠ LỖI · KHÔNG XOÁ ĐƯỢC NHÓM' + (f.famState ? ' (' + f.famState.at + ')' : '')"></span>
+                </div>
+                <div class="mono ellip" x-text="f.email"></div>
+                <div class="mute" style="font-size:13px">
+                  Renew <span x-show="!f.rw" x-text="f.renew || '—'"></span><button class="btn xs" x-show="!f.rw && (me.role === 'admin' || me.role === 'nhanvien')" style="margin-left:4px;padding:0 6px" title="Sửa ngày renew" @click="f.rw = { iso: isoOf(f.renew), busy: false }">✎ sửa</button><span x-show="f.rw" style="display:inline-flex;gap:4px;align-items:center"><input type="date" :value="f.rw && f.rw.iso" @change="f.rw.iso = $event.target.value" style="padding:1px 4px;font-size:13px"><button class="btn xs" style="color:var(--ok)" @click="saveRenew(f)" :disabled="f.rw && f.rw.busy" x-text="f.rw && f.rw.busy ? '…' : 'Lưu'"></button><button class="btn xs" @click="f.rw = null">Huỷ</button></span> · <span x-text="activeCount(f)"></span>/<span x-text="f.customers.length"></span> khách còn hạn
+                  <span class="badge" :class="stClass(f.status)" style="margin-left:4px" x-text="f.status || '—'"></span>
+                  <span class="badge bad" style="margin-left:4px" x-show="f.blockedUntil" x-text="'⛔ chặn mời đến ' + f.blockedUntil"></span>
+                </div>
+              </div>
+              <span class="badge bad" x-show="botRep(f).length" x-text="'🚨 ' + botRep(f).length + ' báo lỗi'"></span>
+              <span class="badge warn" x-show="f.report && f.report.reinvites.length" x-text="'🔁 ' + (f.report ? f.report.reinvites.length : 0) + ' cần mời lại'"></span>
+              <span class="badge" :class="f.daysToRenew<0 ? 'bad' : (f.daysToRenew===0 ? 'warn' : '')" x-text="f.daysToRenew===null ? f.status : renewLabel(f.daysToRenew)"></span>
+              <button class="btn sm" x-show="can('note')" @click="noteFor = noteFor===f.rn ? '' : f.rn; noteText=''" title="Ghi chú cho admin">Ghi chú</button>
+              <button class="btn pri sm" x-show="can('complete')" @click="openSwap(f)">Thay fam</button>
+            </div>
+            <template x-if="noOwner(f)">
+              <div style="margin:0 14px 10px;padding:9px 12px;border-radius:6px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);font-size:13.5px">
+                <b x-text="ccOf(f) ? '🐭 Lô Cậu Chuột · ' : '⚠ '"></b><b>Fam chưa có chủ</b> — <span x-text="(f.customers || []).length + ' khách đang nằm đây nhưng chưa có ID / pass / ngày renew.'"></span>
+                <span x-show="ccOf(f)" x-text="ccOf(f) ? (ccOf(f).fam ? ' Cậu Chuột đã mời (' + ccOf(f).famAt + ')' + (ccOf(f).fam.indexOf('@') > 0 ? ', chủ fam ' + ccOf(f).fam + ' — chưa nhập vào sheet.' : '.') : ' Gửi Cậu Chuột ' + ccOf(f).at + ' — CHƯA MỜI, chờ Cậu Chuột báo.') : ''"></span>
+                <span x-show="!ccOf(f) && ccOwnerLot(f)" x-text="ccOwnerLot(f) ? ' Cậu Chuột báo chủ fam ' + ccOwnerLot(f).fam + '.' : ''"></span>
+                <button class="btn xs" x-show="ccOf(f)" style="margin-left:6px" @click="view='main'; tabL='cc'; ccQ = f.rn; once('notes')">Mở lô</button>
+                <button class="btn xs pri" x-show="ccOwnerLot(f)" style="margin-left:6px" @click="ccOwnerBtn(f.rn, ccOwnerLot(f).fam)" :disabled="ccF('own_' + f.rn).busy" x-text="ccF('own_' + f.rn).busy ? 'Đang ghi…' : (ccF('own_' + f.rn).cf ? 'Bấm lần nữa để ghi' : 'Ghi chủ fam vào ' + f.rn)"></button>
+                <div x-show="ccF('own_' + f.rn).err" style="margin-top:6px;color:var(--bad)" x-text="ccF('own_' + f.rn).err"></div>
+              </div>
+            </template>
+            <template x-if="botRep(f).length || (f.report && f.report.reinvites.length)">
+              <div class="rep">
+                <div class="row" style="gap:8px;align-items:center" x-show="botRep(f).length">
+                  <div class="grow"><b>Khách báo lỗi qua bot</b> · <span x-text="botRep(f).length + ' tin · mới nhất ' + (botRep(f)[0] || {}).at"></span></div>
+                  <button class="btn sm" x-show="can('queue')" @click="tabL='cmd'" title="Mở Lệnh để xem đầy đủ thẻ">Xem ở Lệnh</button>
+                  <button class="btn sm pri" x-show="can('queue')" @click="fixBot(f)" :disabled="!!f.fixing" title="Đã xử lý xong mà không cần thay fam: đánh Xong các tin báo lỗi, bot tự nhắn khách lẻ / báo nhóm Tuấn" x-text="f.fixing ? 'Đang lưu…' : (f.fixConfirm ? 'Bấm lần nữa' : 'Đã fix xong')"></button>
+                </div>
+                <div class="rep-list" x-show="botRep(f).length">
+                  <template x-for="r in botRep(f)" :key="r.c.key">
+                    <div><input type="checkbox" x-show="can('sendMail')" style="margin-right:6px" :checked="!!mailSel[lcm(r.email)]" @change="toggleMail(r.email, f.rn, hsdOf(f, r.email))" title="Chọn để gửi mail"><span class="mono" x-text="r.email"></span> <span class="mute" x-text="'· ' + r.at + ' · ' + r.from + (r.n > 1 ? ' · báo ' + r.n + ' lần' : '') + (r.msg ? ' · “' + r.msg + '”' : '')"></span><span class="badge" x-show="mailLog[lcm(r.email)]" style="margin-left:6px;cursor:pointer" :title="mailTip(r.email)" @click="mailInfo = mailInfo === lcm(r.email) ? '' : lcm(r.email)" x-text="'✉ ' + (mailLog[lcm(r.email)] || {}).at"></span><div class="mute" style="font-size:12px;white-space:pre-wrap;font-family:inherit" x-show="mailInfo && mailInfo === lcm(r.email)" x-text="mailTip(r.email)"></div></div>
+                  </template>
+                </div>
+                <template x-if="f.report && f.report.reinvites.length">
+                  <div style="margin-top:6px">
+                    <b>Cần mời lại</b>
+                    <template x-for="r in f.report.reinvites" :key="r.id">
+                      <div class="row" style="gap:8px;margin-top:4px">
+                        <div class="grow" style="min-width:0"><span class="mono" x-text="r.email"></span> <span class="mute" x-text="'· ' + r.reason + ' · ' + r.at + (r.zalo ? ' · Zalo ' + r.zalo : '')"></span></div>
+                        <a class="btn sm" x-show="r.zalo" :href="'https://zalo.me/' + r.zalo" target="_blank" rel="noopener">Mở Zalo</a>
+                        <button class="btn sm" @click="blockInvite(f, r.email)" :disabled="!!f.blocking" title="Google báo hết lượt mời" x-text="f.blockedUntil ? 'Chặn đến ' + f.blockedUntil : (f.blockConfirm ? 'Bấm lần nữa' : 'Google chặn mời')"></button>
+                        <button class="btn sm pri" @click="rejoinDone(f, r)" :disabled="!!r.busy" x-text="r.busy ? 'Đang lưu…' : 'Đã mời lại'"></button>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+              </div>
+            </template>
+            <template x-if="noteFor===f.rn">
+              <div class="peek row">
+                <input type="text" class="grow" x-model="noteText" placeholder="Ghi chú cho admin, vd: khách báo lỗi, còn slot, cần kiểm tra…" @keydown.enter="sendNote(f.rn)" x-init="$el.focus()">
+                <button class="btn pri sm" @click="sendNote(f.rn)" :disabled="!noteText.trim() || noteBusy">Gửi</button>
+              </div>
+            </template>
+            <template x-if="expanded(f)">
+              <div class="peek">
+                <div class="peek-own mute">
+                  Pass <span class="mono cp" title="Bấm để copy" @click="copy(f.pass, 'Đã copy pass')" x-text="f.pass || '—'"></span> · MKP <span class="mono cp" title="Bấm để copy" @click="copy(f.mkp, 'Đã copy MKP')" x-text="f.mkp || '—'"></span> · 2FA <b class="mono" :class="f.twofa && 'cp'" title="Bấm để copy mã" @click="f.twofa && copy(slotOtp['S' + f.rn], 'Đã copy mã 2FA')" x-text="f.twofa ? (slotOtp['S' + f.rn] || '······') : 'không'"></b> · <a href="https://myaccount.google.com/family/details" target="_blank" rel="noopener">Trang Gia đình ↗</a>
+                  <button class="btn sm" style="margin-left:8px" x-show="can('markJoined') && f.customers.length" @click="f.check = !f.check; f.mark = {}" x-text="f.check ? 'Đóng kiểm tra' : 'Kiểm tra fam'"></button>
+                  <template x-for="cv in famCtvs(f)" :key="cv"><button class="btn sm" @click="copyCtvFam(f, cv)" :title="'Copy danh sách khách CTV ' + cv + ' kèm thời gian mời'" x-text="'📋 List ' + cv"></button></template>
+                  <button class="btn sm" x-show="can('famState') && !(f.famState && f.famState.state === 'deleted')" @click="openDel(f)" :disabled="!!f.fsBusy" title="Đã đăng nhập fam cũ và xoá nhóm gia đình, sẽ lấy FR mời khách sau">🗑 Đã xoá nhóm</button>
+                  <button class="btn sm" x-show="can('famState') && !(f.famState && f.famState.state === 'scanned')" @click="setFamState(f, 'scanned')" :disabled="!!f.fsBusy" title="Fam lỗi nhưng không xoá được nhóm → trạng thái Lỗi (không phải Banned / Còn slot / FULL). Thay FR xong tự về FULL / Còn slot">⚠ Lỗi, không xoá được</button>
+                  <button class="btn sm" x-show="can('famState') && f.famState" @click="setFamState(f, '')" :disabled="!!f.fsBusy">Bỏ đánh dấu</button>
+                  <button class="btn sm pri" x-show="can('move') && can('retire') && f.famState && f.famState.state === 'deleted' && mgCus(f).length" @click="f.mg = f.mg ? null : { to: '', busy: '', confirm: false }" title="Chuyển hết khách còn hạn sang 1 fam đã xoá khác còn đủ slot, rồi đóng fam này">Gộp sang fam khác</button>
+                  <button class="btn sm pri" x-show="can('retire') && ((f.famState && f.famState.state === 'deleted') || (f.status === 'Trống' && f.email)) && !mgCus(f).length" @click="emptyFam(f)" :disabled="!!f.rtBusy" x-text="f.rtBusy ? 'Đang ghi…' : (f.rtConfirm ? 'Bấm lần nữa' : (f.status === 'Trống' ? 'Xoá thông tin chủ fam' : 'Hết khách → đưa về Trống'))"></button>
+                  <button class="btn sm" x-show="can('inviteBlocked')" @click="blockInvite(f)" :disabled="!!f.blocking || !!f.blockedUntil" title="Google báo hết lượt mời (You've reached the family invitation limit): ghi Chặn mời, hẹn mời lại sau vài ngày" x-text="f.blockedUntil ? 'Chặn mời đến ' + f.blockedUntil : (f.blocking ? '…' : (f.blockConfirm ? 'Bấm lần nữa' : 'Google chặn mời'))"></button>
+                </div>
+                <template x-if="f.mg">
+                  <div class="card" style="margin:8px 0;border-color:var(--ok)">
+                    <b x-text="'Gộp ' + mgCus(f).length + ' khách của ' + f.rn + ' sang fam đã xoá khác'"></b>
+                    <div class="mute" style="font-size:12px;margin-bottom:6px">Khách chuyển vào slot trống của fam đích (chưa đánh dấu đã mời, mời khi thay FR fam đó). Xong thì <span x-text="f.rn"></span> về Trống và xoá thông tin chủ fam (email chủ cũ → Banned ở FamRenew).</div>
+                    <template x-for="d in mgTargets(f)" :key="d.rn">
+                      <div class="row" style="gap:8px;padding:4px 0;border-top:1px solid var(--line);font-size:13px">
+                        <b style="width:70px" x-text="d.rn"></b>
+                        <span class="grow mute" x-text="'xoá ' + d.famState.at + ' · renew ' + d.renew + ' · ' + mgFree(d).length + ' slot trống'"></span>
+                        <button class="btn sm pri" @click="mergeFam(f, d)" :disabled="!!f.mg.busy" x-text="f.mg.busy && f.mg.to === d.rn ? f.mg.busy : (f.mg.confirm && f.mg.to === d.rn ? 'Bấm lần nữa' : 'Gộp vào ' + d.rn)"></button>
+                      </div>
+                    </template>
+                    <div class="mute" style="font-size:13px" x-show="!mgTargets(f).length">Không có fam đã xoá nào còn đủ slot trống.</div>
+                  </div>
+                </template>
+                <template x-if="f.del">
+                  <div class="card" style="margin:8px 0;border-color:var(--bad)">
+                    <b>Xoá nhóm <span x-text="f.rn"></span>: khách nào đã join?</b>
+                    <div class="mute" style="font-size:12px;margin-bottom:6px">Khách <b>không join</b> sẽ được cất xuống cuối sheet DATA (Chờ xếp), slot để trống mời sau. Khách đã join giữ nguyên để mời lại vào FR mới.</div>
+                    <template x-for="c in f.customers.filter(x => !(x.daysLeft !== null && x.daysLeft < 0) && !x.masked)" :key="c.row">
+                      <div class="row" style="gap:6px;padding:4px 0;border-top:1px solid var(--line)">
+                        <span class="mono grow ellip" x-text="c.email"></span>
+                        <button class="btn sm" :class="f.del.m[c.row] !== 'out' && 'pri'" @click="f.del.m[c.row] = 'in'">Đã join</button>
+                        <button class="btn sm" :class="f.del.m[c.row] === 'out' && 'pri'" style="" @click="f.del.m[c.row] = 'out'">Không join</button>
+                      </div>
+                    </template>
+                    <div class="row" style="gap:8px;margin-top:8px">
+                      <span class="grow mute" style="font-size:13px" x-text="Object.values(f.del.m).filter(v => v === 'out').length + ' khách không join sẽ được cất'"></span>
+                      <button class="btn sm" @click="f.del = null" :disabled="!!f.del.busy">Huỷ</button>
+                      <button class="btn sm pri" @click="saveDel(f)" :disabled="!!f.del.busy" x-text="f.del.busy || 'Lưu: đã xoá nhóm'"></button>
                     </div>
                   </div>
                 </template>
-                <div class="mute" style="font-size:12.5px" x-show="!x.f && allFams">Không thấy RN này trong DATA.</div>
-                <div class="mute" style="font-size:11.5px" x-text="'thêm ' + x.at"></div>
+                <div class="row" x-show="f.check" style="margin:6px 0">
+                  <span class="grow mute" style="font-size:13px" x-text="'Mở trang Gia đình, bấm Đã vào / Chưa vào cho từng khách. ' + markCount(f, 'in') + ' đã vào · ' + markCount(f, 'out') + ' chưa vào'"></span>
+                  <button class="btn sm pri" @click="saveCheck(f)" :disabled="!Object.keys(f.mark || {}).length || !!f.saving" x-text="f.saving ? 'Đang lưu…' : 'Lưu kiểm tra'"></button>
+                </div>
+                <template x-if="f.customers.length===0"><div class="mute" style="font-size:13px">Không có email khách.</div></template>
+                <table class="mtbl" x-show="f.customers.length || (f.slots || []).some(x => !x.email)">
+                  <thead><tr><th>Thành viên</th><th>CTV</th><th>HSD</th><th>Còn</th><th class="hide-sm" x-show="me.role !== 'outsource'">Mail phụ</th><th></th></tr></thead>
+                    <template x-for="c in f.customers" :key="c.row">
+                    <tbody>
+                      <tr :class="f.hit && f.hit.includes(c.email) && 'hit'">
+                        <td class="mono"><input type="checkbox" x-show="can('sendMail')" style="margin-right:6px" :checked="!!mailSel[lcm(c.email)]" @change="toggleMail(c.email, f.rn, c.hsd)" title="Chọn để gửi mail"><span x-text="c.masked ? '(khách CTV khác)' : c.email" :class="c.masked && 'mute'"></span><span x-show="isReporter(f, c.email)" title="Đã báo lỗi"> 🚨</span><span class="badge" x-show="mailLog[lcm(c.email)]" style="margin-left:6px;cursor:pointer" :title="mailTip(c.email)" @click="mailInfo = mailInfo === lcm(c.email) ? '' : lcm(c.email)" x-text="'✉ ' + (mailLog[lcm(c.email)] || {}).at"></span><div class="mute" style="font-size:12px;white-space:pre-wrap;font-family:inherit" x-show="mailInfo && mailInfo === lcm(c.email)" x-text="mailTip(c.email)"></div>
+                        <div class="mute" style="font-size:12px" x-show="pick.row === c.row">↓ đang tìm fam cho khách này</div>
+                        <div class="mute" style="font-size:12px;color:var(--bad)" x-show="c.nojoin" x-text="'Chưa vào nhóm (kiểm tra ' + c.nojoin + ') · khi cần thì Đổi khách'"></div>
+                        <div x-show="f.check && c.email" style="display:flex;gap:4px;margin-top:4px">
+                          <button class="btn sm" :class="(f.mark||{})[c.email]==='in' && 'pri'" @click="setMark(f, c.email, 'in')">Đã vào</button>
+                          <button class="btn sm" :class="(f.mark||{})[c.email]==='out' && 'pri'" @click="setMark(f, c.email, 'out')">Chưa vào</button>
+                        </div>
+                        <template x-if="mv.row === c.row">
+                          <div class="mv">
+                            <div class="mute" style="width:100%;font-size:12px" x-show="mv.replace" x-text="'Đổi khách: ' + mv.replace + ' sẽ được chép xuống cuối sheet DATA (không mất data).'"></div>
+                            <input type="text" x-model="mv.email" placeholder="Email khách cần chuyển vào (đang ở fam khác)" class="mono">
+                            <label class="mute" style="font-size:13px" x-show="me.role==='admin'"><input type="checkbox" x-model="autoSync" @change="lsSet('thayfam_autosync', autoSync ? '1' : '0')"> Ghi luôn vào gốc</label>
+                            <button class="btn sm pri" @click="doMove(f, c)" :disabled="!!mv.busy" x-text="mv.busy ? 'Đang chuyển…' : (mv.confirm ? 'Bấm lần nữa để chuyển' : 'Chuyển vào')"></button>
+                            <button class="btn sm" @click="mv = {}">Huỷ</button>
+                            <div class="err" style="width:100%;margin:0" x-show="mv.error" x-text="mv.error"></div>
+                            <button class="btn xs" style="width:auto" x-show="can('newOrder') && !mv.nw" @click="newOrderOpen()">+ Khách mới: nhập đơn mới</button>
+                            <div x-show="mv.nw" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:4px;font-size:13px">
+                              <template x-if="mv.nw"><div>
+                              <b>Đơn mới</b> <span class="mute">· ghi slot này + 1 dòng New ở Tài chính (giá theo tab PRICE)</span>
+                              <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><span class="mute">Sản phẩm</span>
+                                <template x-for="p in ['Youtube','YoutubePlus']" :key="p"><button class="chip" :class="mv.nw.product===p && 'on'" @click="mv.nw.product=p" x-text="p"></button></template>
+                                <span class="mute" style="margin-left:8px">Số tháng</span>
+                                <template x-for="k in [1,3,6,12]" :key="k"><button class="chip" :class="mv.nw.months===k && 'on'" @click="mv.nw.months=k" x-text="k"></button></template>
+                              </div>
+                              <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">
+                                <label class="mute">Ngày mua <input type="date" x-model="mv.nw.buy"></label>
+                                <label class="mute">CTV <input type="text" list="ctvOpts" x-model="mv.nw.ctv" placeholder="Tuan / Dnc…" style="width:110px"></label>
+                                <input type="text" x-model="mv.nw.phu" placeholder="Mail phụ (nếu có)" class="mono" style="width:220px">
+                                <input type="text" x-model="mv.nw.note" placeholder="Ghi chú tài chính (tuỳ chọn)" style="width:200px">
+                              </div>
+                              <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:6px">
+                                <label class="mute"><input type="checkbox" x-model="mv.nw.finance"> Ghi Tài chính (New)</label>
+                                <span class="mute" x-text="'HSD ' + nwHsd()"></span>
+                                <button class="btn sm pri" @click="doNewOrder(f, c)" :disabled="!!mv.busy" x-text="mv.busy ? 'Đang ghi…' : (mv.nwConfirm ? 'Bấm lần nữa để ghi' : 'Ghi đơn mới')"></button>
+                                <button class="btn sm" @click="mv.nw = null">Bỏ</button>
+                              </div>
+                              </div></template>
+                            </div>
+                          </div>
+                        </template>
+                        <template x-if="em.row === c.row">
+                          <div class="mv">
+                            <input type="text" x-model="em.newEmail" placeholder="Mail mới (mail phụ của khách)" class="mono">
+                            <label class="mute" style="font-size:13px"><input type="checkbox" x-model="em.invited"> Đã mời mail mới</label>
+                            <label style="font-size:13px;width:100%;color:var(--bad)"><input type="checkbox" x-model="em.oldRemoved"> <b>Đã xoá mail cũ khỏi nhóm Gia đình</b> (hoặc mail cũ chưa từng vào nhóm). Bắt buộc, tránh 1 khách chiếm 2 slot.</label>
+                            <label class="mute" style="font-size:13px" x-show="me.role==='admin'"><input type="checkbox" x-model="autoSync" @change="lsSet('thayfam_autosync', autoSync ? '1' : '0')"> Ghi luôn vào gốc</label>
+                            <button class="btn sm pri" @click="doSwapMail(c)" :disabled="!!em.busy || !em.oldRemoved" x-text="em.busy ? 'Đang đổi…' : (em.confirm ? 'Bấm lần nữa để đổi' : 'Đổi mail')"></button>
+                            <button class="btn sm" @click="em = {}">Huỷ</button>
+                            <div class="mute" style="width:100%;font-size:12px">Mail gốc <b x-text="c.email"></b> sẽ chuyển sang cột Mail phụ để lưu. HSD, CTV giữ nguyên.</div>
+                            <div class="err" style="width:100%;margin:0" x-show="em.error" x-text="em.error"></div>
+                          </div>
+                        </template>
+</td>
+                        <td x-text="c.ctv || '—'"></td>
+                        <td><span x-show="c.hsd || c.masked || !c.email || !can('mailPhu')" x-text="c.hsd || '—'"></span><button class="btn xs" style="color:var(--warn)" x-show="!c.hsd && !c.masked && c.email && can('mailPhu')" @click="fillOpen(f, c)" title="Thiếu Ngày mua / HSD: tìm mail chính để lấy data">Điền HSD</button></td>
+                        <td :style="c.daysLeft!==null && c.daysLeft<0 ? 'color:var(--bad)' : (c.daysLeft!==null && c.daysLeft<=10 ? 'color:var(--warn)' : '')" x-text="c.daysLeft===null ? '—' : (c.daysLeft<0 ? 'hết ' + (-c.daysLeft) + 'n' : c.daysLeft + ' ngày')"></td>
+                        <td class="hide-sm mono mphu" x-show="me.role !== 'outsource'" x-text="c.mailPhu || '—'" :title="c.mailPhu"></td>
+                        <td class="acts-td"><div class="acts"><button class="btn xs pri" x-show="can('renewCus') && c.email && !c.masked && c.hsd" @click="openGh(c)" title="Gia hạn khách (kể cả chưa tới hạn)">Gia hạn</button><button class="btn xs" style="color:var(--bad)" x-show="can('vacate') && c.email && !c.masked && !(c.daysLeft !== null && c.daysLeft < 0)" @click="noJoinCus(f, c)" :disabled="!!c.nj" title="Khách không join nhóm: cất data xuống cuối sheet DATA (Chờ xếp), slot để trống mời sau" x-text="c.nj === 'busy' ? '…' : (c.nj === 'confirm' ? 'Bấm lần nữa' : 'Không join → cất')"></button><button class="btn xs" x-show="can('move') && !c.masked && mv.row !== c.row && c.daysLeft !== null && c.daysLeft < 0" @click="mv = { row: c.row, email: '', invited: false }">Chuyển khách vào</button><button class="btn xs" x-show="can('move') && !c.masked && mv.row !== c.row && !(c.daysLeft !== null && c.daysLeft < 0)" @click="mv = { row: c.row, email: '', invited: false, replace: c.email }" title="Khách chưa vào / bỏ slot: đổi sang khách khác. Khách hiện tại được chép xuống cuối sheet DATA">Đổi khách</button><button class="btn xs" x-show="can('move') && can('slots') && c.email && pick.row !== c.row" @click="findSlot(f, c)" title="Tìm fam khác còn slot để chuyển khách này sang">Tìm fam</button><button class="btn xs" style="color:var(--bad)" x-show="can('vacate') && c.email && !c.masked" @click="kickCus(f, c)" :disabled="!!c.kicking" title="Khách không gia hạn: đã xoá khỏi nhóm Gia đình → cất xuống cuối sheet DATA (giữ data), slot thành trống, fam chuyển Còn slot" x-text="c.kicking ? '…' : (c.kickConfirm ? 'Bấm lần nữa' : 'Kick')"></button><button class="btn xs" x-show="can('swapMail') && c.email && em.row !== c.row" @click="em = { row: c.row, newEmail: livePhu(c.mailPhu), invited: false }" title="Đổi sang mail phụ, giữ mail gốc ở cột Mail phụ">Đổi mail</button><button class="btn xs" style="color:var(--warn)" x-show="can('queue') && c.email && !c.masked" @click="k12Note(f, c)" :disabled="!!c.k12 || !!k12Open(c.email)" :title="k12Open(c.email) ? 'Đã ghi Dính 12 tháng, đang chờ ở tab Lệnh' : 'Khách dính giới hạn đổi gia đình 12 tháng, chưa tiện đổi mail → ghi vào tab Lệnh để làm sau (giống nhắn bot)'" x-text="k12Open(c.email) ? '⛔ Đã ghi 12th' : (c.k12 === 'busy' ? '…' : 'Dính 12th → để sau')"></button></div></td>
+                      </tr>
+                      <tr x-show="c.fd || c.gh || c.done" class="pnl-row"><td colspan="6"><template x-if="c.fd">
+                          <div class="mv pnl">
+                            <div class="mute" style="font-size:12px;margin-bottom:6px">Tìm dòng có data của khách này (cùng email, hoặc mail chính có Mail phụ = email này, hoặc Mail phụ của dòng này). Chọn 1 dòng → slot này nhận Ngày mua / Số tháng / CTV / HSD, dòng kia xoá trắng. Hoàn tác ở tab Lịch sử.</div>
+                            <div x-show="c.fd.loading" class="mute" style="font-size:13px">Đang tìm…</div>
+                            <div x-show="!c.fd.loading && !c.fd.list.length" class="mute" style="font-size:13px">Không tìm thấy mail chính nào có data. Khách mới thì dùng Đổi khách → nhập đơn mới.</div>
+                            <template x-for="d in c.fd.list" :key="d.row">
+                              <div class="row" style="gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:13px">
+                                <span class="grow"><b x-text="d.rn || 'Đã cất'"></b> dòng <span x-text="d.row"></span> · <span class="mono" x-text="d.email"></span> <span class="mute" x-text="'· HSD ' + (d.hsd || '—') + ' · CTV ' + (d.ctv || '—') + (d.mailPhu ? ' · mail phụ ' + d.mailPhu : '') + (d.why ? ' · ' + d.why : '')"></span></span>
+                                <button class="btn sm pri" :disabled="!!c.fd.busy || !d.hsd" @click="doFill(f, c, d)" x-text="c.fd.busy === d.row ? 'Đang ghi…' : (c.fd.confirm === d.row ? 'Bấm lần nữa' : 'Lấy data này')"></button>
+                              </div>
+                            </template>
+                            <div class="row" style="margin-top:6px"><span class="grow err" style="margin:0" x-show="c.fd.err" x-text="c.fd.err"></span><span class="grow" x-show="!c.fd.err"></span><button class="btn sm" @click="c.fd = null">Đóng</button></div>
+                          </div>
+                        </template>
+                        <template x-if="c.gh">
+                          <div class="mv pnl">
+                            <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px">
+                              <span class="mute" style="font-size:13px;width:70px">Gói</span>
+                              <template x-for="m in [1,3,6,12]" :key="m"><button class="chip" :class="c.gh.months===m && 'on'" @click="c.gh.months=m" x-text="m + ' tháng'"></button></template>
+                              <button class="chip" :class="c.gh.product==='YoutubePlus' && 'on'" @click="c.gh.product = c.gh.product==='YoutubePlus' ? 'Youtube' : 'YoutubePlus'">Plus</button>
+                            </div>
+                            <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px">
+                              <span class="mute" style="font-size:13px;width:70px">Tặng thêm</span>
+                              <template x-for="d in [0,7,14,30]" :key="d"><button class="chip" :class="c.gh.bonus===d && 'on'" @click="c.gh.bonus=d" x-text="d ? '+' + d + ' ngày' : 'Không'"></button></template>
+                              <input type="number" min="0" max="92" style="width:64px" x-model.number="c.gh.bonus">
+                            </div>
+                            <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px" x-show="c.daysLeft < 0">
+                              <span class="mute" style="font-size:13px;width:70px">Tính từ</span>
+                              <button class="chip" :class="c.gh.base==='hsd' && 'on'" @click="c.gh.base='hsd'" x-text="'HSD cũ ' + c.hsd"></button>
+                              <button class="chip" :class="c.gh.base==='today' && 'on'" @click="c.gh.base='today'">Hôm nay</button>
+                            </div>
+                            <div class="row" style="gap:6px">
+                              <span class="grow" style="font-size:13px">HSD <span x-text="c.hsd"></span> → <b x-text="ghPreview(c)"></b> <span class="mute" x-text="'· ' + (c.gh.product==='YoutubePlus' ? 'YoutubePlus' : 'Youtube') + '-' + c.gh.months"></span></span>
+                              <button class="btn sm" @click="c.gh=null">Huỷ</button>
+                              <button class="btn sm pri" :disabled="c.gh.busy" @click="doGh(c)" x-text="c.gh.busy ? 'Đang ghi…' : (c.gh.confirm ? 'Bấm lần nữa để ghi' : 'Ghi gia hạn')"></button>
+                            </div>
+                            <div class="mute" style="font-size:12px;margin-top:4px">Ghi bản sao + data gốc (Ngày mua / Số tháng), thêm 1 dòng "Gia hạn" vào Tài chính Goshop.</div>
+                          </div>
+                        </template>
+                        <div class="pnl" x-show="c.done" style="font-size:12px;color:var(--ok, #1f6f4a);margin-top:4px" x-text="c.done"></div>
+                        <div x-show="c.copyMsg" style="display:flex;align-items:center;gap:8px;margin-top:6px"><b class="mono" x-text="c.copyMsg"></b><button class="btn xs" @click="copy(c.copyMsg, 'Đã copy: ' + c.copyMsg)">Copy</button></div></td></tr>
+                    </tbody>
+                    </template>
+                    <tbody x-show="can('move') && (f.slots || []).filter(x => !x.email).length > 1"><tr><td colspan="9" style="padding:6px 0">
+                      <button class="btn xs pri" x-show="!f.bk" @click="f.bk = { text: '', busy: '', err: '' }" x-text="'📋 Dán mail vào ' + (f.slots || []).filter(x => !x.email).length + ' slot trống'"></button>
+                      <div x-show="f.bk" class="mv" style="flex-direction:column;align-items:stretch">
+                        <textarea rows="3" class="mono" x-model="(f.bk || {}).text" placeholder="Dán mail khách (mỗi dòng 1 mail, dán nguyên tin cũng được) — tự điền lần lượt vào slot trống, tính là đã mời" style="font-size:13px;padding:6px 8px"></textarea>
+                        <div class="row" style="gap:6px">
+                          <span class="mute grow" style="font-size:12.5px" x-text="f.bk ? (bkMails(f).length + ' mail · ' + (f.slots || []).filter(x => !x.email).length + ' slot trống') : ''"></span>
+                          <button class="btn sm" @click="f.bk = null" :disabled="!!(f.bk && f.bk.busy)">Huỷ</button>
+                          <button class="btn sm pri" @click="bulkMove(f)" :disabled="!!(f.bk && f.bk.busy) || !(f.bk && bkMails(f).length)" x-text="f.bk && f.bk.busy ? f.bk.busy : 'Điền & chuyển vào'"></button>
+                        </div>
+                        <div class="err" style="margin:0" x-show="f.bk && f.bk.err" x-text="(f.bk || {}).err"></div>
+                      </div>
+                    </td></tr></tbody>
+                    <template x-for="sl in (f.slots || []).filter(x => !x.email)" :key="'e' + sl.row">
+                    <tbody>
+                      <tr>
+                        <td class="mono"><span class="mute">(trống)</span> <button class="btn xs" style="margin-left:8px" x-show="can('move') && mv.row !== sl.row" @click="mv = { row: sl.row, email: '', invited: false }">Chuyển khách vào</button>
+                        <template x-if="mv.row === sl.row">
+                          <div class="mv">
+                            <input type="text" x-model="mv.email" placeholder="Email khách cần chuyển vào (đang ở fam khác)" class="mono">
+                            <label class="mute" style="font-size:13px" x-show="me.role==='admin'"><input type="checkbox" x-model="autoSync" @change="lsSet('thayfam_autosync', autoSync ? '1' : '0')"> Ghi luôn vào gốc</label>
+                            <button class="btn sm pri" @click="doMove(f, sl)" :disabled="!!mv.busy" x-text="mv.busy ? 'Đang chuyển…' : (mv.confirm ? 'Bấm lần nữa để chuyển' : 'Chuyển vào')"></button>
+                            <button class="btn sm" @click="mv = {}">Huỷ</button>
+                            <div class="err" style="width:100%;margin:0" x-show="mv.error" x-text="mv.error"></div>
+                            <button class="btn xs" style="width:auto" x-show="can('newOrder') && !mv.nw" @click="newOrderOpen()">+ Khách mới: nhập đơn mới</button>
+                            <div x-show="mv.nw" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:4px;font-size:13px">
+                              <template x-if="mv.nw"><div>
+                              <b>Đơn mới</b> <span class="mute">· ghi slot này + 1 dòng New ở Tài chính (giá theo tab PRICE)</span>
+                              <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><span class="mute">Sản phẩm</span>
+                                <template x-for="p in ['Youtube','YoutubePlus']" :key="p"><button class="chip" :class="mv.nw.product===p && 'on'" @click="mv.nw.product=p" x-text="p"></button></template>
+                                <span class="mute" style="margin-left:8px">Số tháng</span>
+                                <template x-for="k in [1,3,6,12]" :key="k"><button class="chip" :class="mv.nw.months===k && 'on'" @click="mv.nw.months=k" x-text="k"></button></template>
+                              </div>
+                              <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">
+                                <label class="mute">Ngày mua <input type="date" x-model="mv.nw.buy"></label>
+                                <label class="mute">CTV <input type="text" list="ctvOpts" x-model="mv.nw.ctv" placeholder="Tuan / Dnc…" style="width:110px"></label>
+                                <input type="text" x-model="mv.nw.phu" placeholder="Mail phụ (nếu có)" class="mono" style="width:220px">
+                                <input type="text" x-model="mv.nw.note" placeholder="Ghi chú tài chính (tuỳ chọn)" style="width:200px">
+                              </div>
+                              <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:6px">
+                                <label class="mute"><input type="checkbox" x-model="mv.nw.finance"> Ghi Tài chính (New)</label>
+                                <span class="mute" x-text="'HSD ' + nwHsd()"></span>
+                                <button class="btn sm pri" @click="doNewOrder(f, sl)" :disabled="!!mv.busy" x-text="mv.busy ? 'Đang ghi…' : (mv.nwConfirm ? 'Bấm lần nữa để ghi' : 'Ghi đơn mới')"></button>
+                                <button class="btn sm" @click="mv.nw = null">Bỏ</button>
+                              </div>
+                              </div></template>
+                            </div>
+                          </div>
+                        </template></td>
+                        <td></td><td></td><td></td><td class="hide-sm" x-show="me.role !== 'outsource'"></td><td></td>
+                      </tr>
+                    </tbody>
+                    </template>
+                </table>
+                <template x-if="pick.row && f.customers.some(c => c.row === pick.row)">
+                  <div class="card pk" style="margin-top:10px">
+                    <div x-show="pick.loading" class="mute" style="font-size:13px">Đang tìm fam còn slot…</div>
+                    <div x-show="!pick.loading && !pick.list.length" class="row"><span class="grow mute" style="font-size:13px" x-text="'Không có fam còn slot với renew còn ≥' + (pick.min || 7) + ' ngày (đã bỏ fam đến hạn, bị chặn mời).'"></span><button class="btn sm" x-show="pick.min > 7" @click="setPickMin(7)">Hạ xuống ≥7 ngày</button><button class="btn sm" @click="pick = { row: null, list: [] }">Đóng</button></div>
+                    <template x-if="!pick.loading && pick.list.length">
+                      <div>
+                        <div class="row" style="gap:8px">
+                          <div class="grow"><b>Tìm fam cho <span class="mono" x-text="pick.email"></span></b>
+                            <div class="mute" style="font-size:13px"><b x-text="cur().rn"></b> <span x-text="'· ' + (cur().renew ? 'renew ' + cur().renew + ', còn ' + cur().days + ' ngày' : 'chưa có ngày renew') + ' · đã mời ' + cur().used + ' lời trong 7 ngày · fam ' + (pick.i + 1) + '/' + pick.list.length"></span></div>
+                          </div>
+                          <button class="btn sm" x-show="pick.list.length > 1" @click="nextPick()">Fam khác →</button>
+                          <button class="btn sm" @click="pick = { row: null, list: [] }">✕</button>
+                        </div>
+                        <div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0 4px;font-size:13px">
+                          <span class="mute">Renew còn ≥</span>
+                          <template x-for="d in [7,14,21]" :key="d"><button class="chip" :class="pick.min===d && 'on'" @click="setPickMin(d)" x-text="d + ' ngày'"></button></template>
+                          <span class="mute" x-text="'· ' + pick.list.length + ' fam, ' + pick.list.filter(x => x.chk).length + ' fam đã check (✓ xếp trước)'"></span>
+                        </div>
+                        <div style="display:flex;flex-wrap:wrap;gap:4px;max-height:132px;overflow:auto;margin-bottom:6px">
+                          <template x-for="(x, k) in pick.list" :key="x.rn + '_' + x.row">
+                            <button class="chip" :class="pick.i===k && 'on'" style="font-size:12px" @click="pick.i=k; pick.confirm=false; pick.blockConfirm=''; slotOtp = { ...slotOtp, P: '' }" :title="x.label" x-text="(x.chk ? '✓ ' : '') + x.rn + ' · còn ' + x.days + ' ngày · ' + (x.alts || []).length + ' slot' + (x.chk ? '' : ' · chưa check')" :style="x.chk ? '' : 'opacity:.6'"></button>
+                          </template>
+                        </div>
+                        <details x-show="pickHidden().length" style="font-size:12px;margin:0 0 6px"><summary class="mute" x-text="'Fam không hiện (' + pickHidden().length + ') — vì sao?'"></summary><div class="mute" style="line-height:1.6" x-text="pickHidden().join(' · ')"></div></details>
+
+                        <div class="pk-step"><span class="pk-n">1</span><div class="grow">
+                          <b>Đăng nhập fam</b>
+                          <div style="font-size:14px">
+                            <span class="mono cp" title="Bấm để copy" @click="copy(cur().fam.email, 'Đã copy email chủ fam')" x-text="cur().fam.email"></span>
+                            · Pass <span class="mono cp" @click="copy(cur().fam.pass, 'Đã copy pass')" x-text="cur().fam.pass || '—'"></span>
+                            <span x-show="cur().fam.mkp"> · MKP <span class="mono cp" @click="copy(cur().fam.mkp, 'Đã copy MKP')" x-text="cur().fam.mkp"></span></span>
+                            · 2FA <b class="mono" :class="cur().fam.twofa && 'cp'" @click="cur().fam.twofa && copy(slotOtp.P, 'Đã copy mã 2FA')" x-text="cur().fam.twofa ? (slotOtp.P || '······') : 'không'"></b>
+                            · <a href="https://myaccount.google.com/family/details" target="_blank" rel="noopener">Trang Gia đình ↗</a>
+                          </div>
+                        </div></div>
+
+                        <div class="pk-step"><span class="pk-n">2</span><div class="grow">
+                          <b>So với nhóm Gia đình</b> <span class="mute" style="font-size:12px">(tiện thì đánh dấu ai đã vào / chưa vào)</span>
+                          <template x-for="r in cur().fam.rows" :key="r.row">
+                            <div class="row pk-mem" :class="r.row === cur().row && 'on'">
+                              <span class="mono" x-text="r.masked ? '(khách CTV khác)' : (r.email || '(trống)')"></span>
+                              <span class="pk-tag" x-show="r.row === cur().row">slot này</span>
+                        <span class="mute" style="font-size:12px" x-show="r.email && !r.masked" x-text="(r.ctv || '—') + ' · HSD ' + (r.hsd || '—') + (r.daysLeft != null ? (r.daysLeft < 0 ? ' (hết ' + (-r.daysLeft) + 'n)' : ' (' + r.daysLeft + 'n)') : '')" :style="r.daysLeft != null && r.daysLeft < 0 ? 'color:var(--bad)' : ''"></span>
+                              <span class="mute grow" style="font-size:12px" x-text="shortSt(r)"></span>
+                              <button class="btn sm" x-show="r.row !== cur().row && (cur().alts || []).some(a => a.row === r.row)" @click="useSlot(r.row)" title="Dùng slot này cho khách">Dùng slot này</button>
+                              <template x-if="r.email && can('markJoined')">
+                                <span style="display:flex;gap:4px">
+                                  <button class="btn sm" :class="r.state==='joined' && 'pri'" @click="pickMark(r, 'in')" :disabled="!!r.mkBusy">Đã vào</button>
+                                  <button class="btn sm" :class="r.state==='nojoin' && 'pri'" @click="pickMark(r, 'out')" :disabled="!!r.mkBusy">Chưa vào</button>
+                                </span>
+                              </template>
+                            </div>
+                          </template>
+                        </div></div>
+
+                        <div class="pk-step"><span class="pk-n">3</span><div class="grow">
+                          <b x-show="!cur().replace">Mời <span class="mono" x-text="pickTo()"></span> vào nhóm</b>
+                          <b x-show="cur().replace">Xoá lời mời <span class="mono" x-text="cur().replace"></span>, rồi mời <span class="mono" x-text="pickTo()"></span></b>
+                          <div class="mute" style="font-size:12px" x-show="cur().replace" x-text="cur().replace + ' sẽ được chép xuống cuối sheet DATA, không mất data.'"></div>
+                          <label class="row" style="gap:6px;margin-top:6px;font-size:13px;flex-wrap:wrap"><input type="checkbox" x-model="pick.usePhu"> Mời bằng mail phụ <input type="text" x-show="pick.usePhu" x-model="pick.phu" placeholder="mail phụ của khách" style="flex:1;min-width:200px"><span class="mute" x-show="pick.usePhu" style="font-size:12px;width:100%">Slot ghi mail phụ ở cột Email khách, mail chính lưu ở cột Mail phụ. HSD, CTV giữ nguyên.</span></label>
+                          <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">
+                            <button class="btn pri" @click="pickOk()" :disabled="!!mv.busy || !!pick.blocking" x-text="mv.busy ? 'Đang chuyển…' : (pick.confirm ? 'Bấm lần nữa để lưu' : '✓ Mời được → chuyển vào ' + cur().rn)"></button>
+                            <button class="btn" @click="pickBlocked(!!cur().replace)" :disabled="!!pick.blocking || !!mv.busy" x-text="pick.blocking ? '…' : (pick.blockConfirm === 'y' ? 'Bấm lần nữa' : '✗ Google chặn mời → fam khác')"></button>
+                          </div>
+                          <div class="mute" style="font-size:12px;margin-top:6px" x-show="cur().replace">Bấm ✗ khi đã xoá lời mời của <span x-text="cur().replace"></span> mà không mời được ai: khách cũ cất xuống cuối sheet (Chờ xếp), slot thành trống. Chưa xoá ai thì <a href="#" @click.prevent="pickBlocked(false)" x-text="pick.blockConfirm === 'n' ? 'bấm lần nữa' : 'chỉ ghi chặn, giữ nguyên khách'"></a>.</div>
+                          <label class="mute" style="font-size:12px;display:block;margin-top:6px" x-show="me.role==='admin'"><input type="checkbox" x-model="autoSync" @change="lsSet('thayfam_autosync', autoSync ? '1' : '0')"> Ghi luôn vào gốc</label>
+                        </div></div>
+                      </div>
+                    </template>
+                    <div class="err" style="margin:6px 0 0" x-show="mv.error" x-text="mv.error"></div>
+                  </div>
+                </template>
               </div>
-              <span class="badge" x-show="x.f && x.f.daysToRenew !== null && x.f.daysToRenew !== undefined" :class="x.f && x.f.daysToRenew < 0 ? 'bad' : (x.f && x.f.daysToRenew === 0 ? 'warn' : '')" x-text="x.f ? renewLabel(x.f.daysToRenew) : ''"></span>
-              <button class="btn sm" x-show="x.f" @click="q = x.rn; doSearch()" title="Mở fam này ở khung phải">Mở</button>
-              <button class="btn pri sm" x-show="x.f && !x.done && can('complete')" @click="openSwap(x.f)">Thay fam</button>
-              <button class="btn sm" @click="dlDel(x.rn)" title="Bỏ khỏi danh sách">✕</button>
-            </div>
+            </template>
+          </div>
           </div>
         </template>
       </section>
+      </div>
       <section x-show="tabL==='cc'">
         <div class="row" style="gap:8px;margin-bottom:10px">
           <input type="search" x-model="ccQ" placeholder="Tìm RN, email khách hoặc mail chủ fam…" style="flex:1;padding:7px 10px">
@@ -2517,7 +2938,7 @@ function app() {
     ctvFilter: '', log: [], logLoading: false, actions: [],
     lastActionId: '', undoConfirm: '', undoBusy: '', undoConflict: null,
     review: [], reviewLoading: false, syncConfirm: '', openRows: [],
-    q: '', results: [], searching: false, searchTotal: 0, dlIn: '', dlMsg: '', dlList: (() => { try { return JSON.parse(lsGet('tf_dueList') || '[]') || []; } catch (e) { return []; } })(),
+    q: '', results: [], searching: false, searchTotal: 0,
     me: { name: '', role: '', perms: [] },
     ccQ: '', ccForm: {}, notes: [], notesLoading: false, openNotes: 0, noteBusy: false, noteFor: '', noteText: '',
     users: [], usersLoading: false, usersBusy: false, usersLimit: 10, limitInput: 10,
@@ -4627,40 +5048,6 @@ function app() {
     // Cột trái (Lệnh / Chặn mời / Cậu Chuột / Cần xử lý): chỉ hiện khi có ít nhất 1 tab được dùng
     leftPane() { return this.me.role === 'admin' || this.can('queue') || this.can('blocks'); },
     roleName() { return { admin: 'Admin', nhanvien: 'Nhân viên', outsource: 'Outsource' }[this.me.role] || this.me.role; },
-    // Tab "Đến hạn": RN gõ tay, lưu trong máy (localStorage tf_dueList)
-    dlFind(key) {
-      const fams = this.allFams || [], k = String(key || '').trim().toUpperCase();
-      if (!k) return null;
-      const num = k.replace(/^[A-Z]+/, '');
-      return fams.find(f => String(f.rn || '').toUpperCase() === k) || (/^\d+$/.test(num) ? fams.find(f => String(f.rn || '').toUpperCase().replace(/^[A-Z]+/, '') === num) : null) || null;
-    },
-    dlSave() { lsSet('tf_dueList', JSON.stringify(this.dlList)); },
-    dlAdd() {
-      const keys = this.dlIn.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
-      if (!keys.length) return;
-      const now = new Date().toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
-      const added = [], dup = [], miss = [];
-      for (const k of keys) {
-        const f = this.dlFind(k), rn = f ? f.rn : k.toUpperCase();
-        if (this.dlList.some(x => x.rn === rn)) { dup.push(rn); continue; }
-        if (!f && this.allFams) miss.push(k);
-        this.dlList.unshift({ rn, owner: f ? (f.email || '') : '', at: now });
-        added.push(rn);
-      }
-      this.dlSave(); this.dlIn = '';
-      this.dlMsg = (dup.length ? 'Đã có sẵn: ' + dup.join(', ') + '. ' : '') + (miss.length ? 'Không thấy trong DATA: ' + miss.join(', ') + '.' : '');
-      this.warmSearch();
-    },
-    dlDel(rn) { this.dlList = this.dlList.filter(x => x.rn !== rn); this.dlSave(); },
-    dlRows() {
-      return this.dlList.map(x => {
-        const f = this.allFams ? this.dlFind(x.rn) : null;
-        if (f && !x.owner && f.email) { x.owner = f.email; this.dlSave(); }   // thêm lúc chưa tải data → lấy chủ fam lúc này
-        const done = !!(f && x.owner && f.email && f.email.toLowerCase() !== x.owner.toLowerCase());
-        return { rn: x.rn, at: x.at, f, done };
-      });
-    },
-    dlClearDone() { const done = new Set(this.dlRows().filter(x => x.done).map(x => x.rn)); this.dlList = this.dlList.filter(x => !done.has(x.rn)); this.dlSave(); },
     searchOn() { return this.can('search') && this.q.trim().length >= 2; },
     async doSearch() {
       const q = this.q.trim();
@@ -4854,9 +5241,10 @@ function app() {
         for (const f of this.filteredSlots()) if (f.twofa) m[f.rn] = await totp(f.twofa);
         this.setOtp(m);
       }
-      if (this.searchOn() || this.tab === 'due' || this.tab === 'report') {
+      if (this.searchOn() || this.tab === 'due' || this.tab === 'report' || (this.tabL === 'due2' && this.view === 'main')) {
         const m = {};
         for (const f of (this.searchOn() ? this.results : (this.tab === 'report' ? this.repFams() : this.due))) if (f.twofa && this.expanded(f)) m['S' + f.rn] = await totp(f.twofa);
+        if (this.tabL === 'due2' && this.view === 'main') for (const f of this.due) if (f.twofa && this.openRows.includes(f.rn) && !m['S' + f.rn]) m['S' + f.rn] = await totp(f.twofa);
         this.setOtp(m);
       }
       if (this.tabL === 'cmd' && this.view === 'main') {
