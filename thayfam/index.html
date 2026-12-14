@@ -120,6 +120,14 @@
   .chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
   .cat-bar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px;position:sticky;top:0;z-index:5;background:var(--bg);padding:6px 0}
   .cat-hint{font-size:13px;color:var(--mute);background:var(--soft);border-radius:8px;padding:6px 10px;margin:0 0 10px}
+  .sec-h{display:flex;align-items:baseline;gap:8px;margin:18px 0 8px;padding:8px 12px;border-radius:8px;font-size:15px;font-weight:700;background:var(--soft);border-left:4px solid var(--line)}
+  .sec-h b{font-size:13px;background:var(--ink, #222);color:#fff;border-radius:10px;padding:0 8px}
+  .sec-h .mute{font-size:12px;font-weight:400}
+  .sec-tien{border-left-color:#16a34a;background:#ecfdf3}
+  .sec-loi{border-left-color:#d97706;background:#fff7ea}
+  .sec-mail{border-left-color:#2563eb;background:#eef4ff}
+  .sec-khac{border-left-color:#888}
+  .sec-xong{border-left-color:var(--ok);opacity:.7}
   .cat-tag{border-radius:6px;padding:1px 8px;font-size:12px;font-weight:600;background:var(--soft);color:var(--ink)}
   .cat-renew{background:#fdebd3;color:#9a5a00}.cat-hethan{background:#f1e6ff;color:#5b2d91}.cat-cho{background:#e6f0ff;color:#1f4f9a}
   .cat-ok{background:#e5f4ea;color:#23663a}.cat-khong{background:#fbe4e4;color:#9b2222}.cat-luu{background:#fbe4e4;color:#9b2222}
@@ -648,7 +656,10 @@
           </template>
         </div>
         <div class="cat-hint" x-show="cmdF && CMD_CAT[cmdF]" x-text="(CMD_CAT[cmdF] || {}).hint"></div>
-        <template x-for="g in cmdGroups()" :key="g.key">
+        <template x-for="g in cmdGroups().open.concat(cmdDoneOpen ? cmdGroups().done : [])" :key="g.key">
+          <div>
+          <div class="sec-h" x-show="g.secHead" :class="'sec-' + (g.secHead || {}).k"><span x-text="(g.secHead || {}).ic + ' ' + (g.secHead || {}).t"></span><b x-text="(g.secHead || {}).n"></b><span class="mute" x-text="(g.secHead || {}).hint"></span></div>
+          <div class="sec-h sec-xong" x-show="cmdDoneOpen && g.key === (cmdGroups().done[0] || {}).key"><span>✓ Đã xong</span></div>
           <div class="card" style="padding:10px 12px;margin-bottom:12px" :class="cmdTone(g) && 'dead-card'" :style="cmdTone(g) === 'del' ? 'border:2px solid var(--bad, #c0392b);background:#fdf0ee' : (cmdTone(g) === 'bad' ? 'border:2px solid #d97706;background:#fff6e5' : '')">
             <div class="row" style="gap:8px;font-size:13px">
               <b x-text="(g.qid || g.from) ? '📨 ' + (g.from || 'Bot') : '📋 Dán tay'"></b>
@@ -721,6 +732,14 @@
                     <b x-text="'→ HSD mới ' + cmdNewHsd(c)"></b>
                     <span class="mute" x-show="c.end" x-text="'(tin ghi ' + c.end + ')'"></span>
                     <span class="mute">· tự ghi Tài chính</span>
+                    <div x-show="c.cus && c.cus.arch" class="row" style="gap:6px;flex-wrap:wrap;width:100%;margin-top:4px;padding:6px 8px;border-radius:6px;background:#fff6e5">
+                      <b>📦 Vùng lưu → vào slot</b>
+                      <select x-model="c.toRow" style="max-width:360px">
+                        <option value="">— chọn slot đã mời —</option>
+                        <template x-for="o in cmdSlotOpts()" :key="o.row"><option :value="o.row" x-text="o.label"></option></template>
+                      </select>
+                      <span class="mute">mời khách vào fam đó trước rồi Duyệt</span>
+                    </div>
                   </div></template>
                   <!-- Đơn mới -->
                   <template x-if="c.type==='donmoi'"><div style="margin-top:4px">
@@ -839,9 +858,11 @@
               </div>
             </template>
           </div>
+          </div>
         </template>
-        <div class="empty" x-show="cmdF && !cmdGroups().length && !qLoading">Loại này đã xử lý hết. <a href="#" @click.prevent="cmdF = ''">Xem tất cả</a></div>
-        <div class="empty" x-show="!cmdF && !cmdGroups().length && !qLoading">Chưa có lệnh nào. Dán tin vào ô trên, hoặc nhắn cho bot.</div>
+        <button class="btn sm" style="margin:4px 0 12px" x-show="cmdGroups().done.length" @click="cmdDoneOpen = !cmdDoneOpen" x-text="(cmdDoneOpen ? '▾ Ẩn ' : '▸ Xem ') + cmdGroups().done.length + ' việc đã xong'"></button>
+        <div class="empty" x-show="cmdF && !cmdGroups().open.length && !qLoading">Loại này đã xử lý hết. <a href="#" @click.prevent="cmdF = ''">Xem tất cả</a></div>
+        <div class="empty" x-show="!cmdF && !cmdGroups().open.length && !qLoading">Không còn lệnh nào chờ. Dán tin vào ô trên, hoặc nhắn cho bot.</div>
         <details x-show="qDone.length" style="font-size:13px;margin-top:10px"><summary class="mute">Tin bot đã xử lý gần đây</summary>
           <template x-for="q in qDone" :key="q.id"><div style="padding:4px 0;border-top:1px solid var(--line)"><span class="mute" x-text="q.at + ' · ' + q.status + ' · ' + (q.by || '')"></span> <button class="btn xs" @click="cmdRedo(q)">↩ Xử lý lại</button><div class="mono" style="font-size:12px;white-space:pre-wrap" x-text="q.text"></div></div></template>
         </details>
@@ -3387,9 +3408,22 @@ function app() {
       const ord = Object.keys(this.CMD_CAT), oi = g => { const i = ord.indexOf(g.cat); return i < 0 ? 99 : i; };
       gs.forEach(g => { const c = g.cards.find(c => !['done', 'skip'].includes(c.st)); g.cat = c ? this.cmdCat(c) : ''; g.rn = c && c.cus ? String(c.cus.rn || '') : ''; });
       const out = this.cmdF ? gs.filter(g => g.cat === this.cmdF) : gs;
-      // chưa xong lên trước → theo loại → cùng fam đứng cạnh nhau
-      return out.sort((a, b) => fin(a) - fin(b) || oi(a) - oi(b) || a.rn.localeCompare(b.rn, 'vi', { numeric: true }) || (a.qid ? 1 : 0) - (b.qid ? 1 : 0));
+      const si = g => { const i = this.CMD_SEC.findIndex(x => x.cats.includes(g.cat)); return i < 0 ? this.CMD_SEC.length - 1 : i; };
+      // chưa xong lên trước → theo khối (tiền trước) → theo loại → cùng fam đứng cạnh nhau
+      out.sort((a, b) => fin(a) - fin(b) || si(a) - si(b) || oi(a) - oi(b) || a.rn.localeCompare(b.rn, 'vi', { numeric: true }) || (a.qid ? 1 : 0) - (b.qid ? 1 : 0));
+      const open = out.filter(g => !fin(g)), done = out.filter(g => fin(g));
+      const n = {}; open.forEach(g => { g.sec = si(g); n[g.sec] = (n[g.sec] || 0) + 1; });
+      open.forEach((g, i) => { g.secHead = i === 0 || open[i - 1].sec !== g.sec ? { ...this.CMD_SEC[g.sec], n: n[g.sec] } : null; });
+      return { open, done };
     },
+    // khối lớn ở tab Lệnh: việc có tiền lên đầu, báo lỗi, đổi mail, còn lại
+    CMD_SEC: [
+      { k: 'tien', ic: '💰', t: 'Gia hạn · Đơn mới', hint: 'có tiền — làm trước', cats: ['giahan', 'donmoi'] },
+      { k: 'loi', ic: '🛠', t: 'Báo lỗi', hint: 'khách mất pre / chưa vào', cats: ['dead', 'chuaxoa', 'luu', 'renew', 'hethan', 'cho', 'ok', 'khong'] },
+      { k: 'mail', ic: '✉️', t: 'Đổi mail · Dính 12th', hint: '', cats: ['doimail', 'k12'] },
+      { k: 'khac', ic: '🚫', t: 'Hủy · Chưa rõ loại', hint: '', cats: ['huy', 'chon', ''] },
+    ],
+    cmdDoneOpen: false,
     // Loại của 1 thẻ (ưu tiên từ trên xuống: fam chết > vùng lưu > fam tới renew > khách hết hạn > chờ join > bình thường)
     CMD_CAT: {
       dead: { ic: '🗑', t: 'Fam đã xoá nhóm', hint: 'Fam đã bấm Đã xoá nhóm → không cần mở fam. Gom mời ở khung đỏ phía trên, hoặc Chuyển fam khác + mời từng khách.' },
@@ -3909,7 +3943,11 @@ function app() {
         } else {
           if (cus.length) {
             c.cus = cus[0][1]; c.type = 'giahan';
-            if (c.cus.arch) { c.note = 'Khách đang ở vùng lưu cuối sheet: dùng Chuyển khách vào slot trước rồi gia hạn.'; }
+            if (c.cus.arch) {
+              c.note = 'Khách đang ở vùng lưu (chưa có slot) → chọn slot bên dưới, mời khách, bấm Duyệt = chuyển vào slot + gia hạn.';
+              const h = this.cmdDate(c.cus.hsd), t = Date.parse(this.cmdToday() + 'T00:00:00Z');
+              if (h && t - h > 7 * 864e5) { c.base = 'date'; c.from = this.cmdToday(); }   // nghỉ >7 ngày = mua lại, tính từ hôm nay
+            }
             const hsd = this.cmdDate(c.cus.hsd), end = this.cmdDate(c.end);
             if (hsd && end && hsd >= end) c.note = 'HSD hiện tại ' + c.cus.hsd + ' ≥ ' + c.end + ': có thể đã gia hạn rồi. Kiểm tra trước khi duyệt.';
             if (c.cus.daysLeft < 0 && c.start) { const st = this.cmdDate(c.start), td = Date.now() + 7 * 3600e3; if (st && Math.abs(st - td) < 4 * 864e5) { c.base = 'date'; c.from = new Date(st).toISOString().slice(0, 10); } }
@@ -3975,7 +4013,7 @@ function app() {
     },
     cmdCan(c) {
       if (c.type === 'doimail' || c.type === 'k12') return !!(c.cus && !c.cus.arch && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.newEmail.trim()) && c.oldRemoved);
-      if (c.type === 'giahan') return !!(c.cus && !c.cus.arch && (c.base !== 'date' || c.from));
+      if (c.type === 'giahan') return !!(c.cus && (!c.cus.arch || c.toRow) && (c.base !== 'date' || c.from));
       if (c.type === 'donmoi') return !!(c.emails[0] && c.toRow && String(c.ctv).trim());
       if (c.type === 'huy') return !!c.cus;
       if (c.type === 'loi') return true;
@@ -4002,6 +4040,10 @@ function app() {
           msg = 'Đổi mail ' + c.cus.email + ' → ' + c.newEmail.trim() + ' (' + c.cus.rn + ')' + (c.type === 'k12' ? ' · dính 12 tháng' : '');
         } else if (c.type === 'giahan') {
           const ra = this.cmdRenewArgs(c), want = this.cmdNewHsd(c);
+          if (c.cus.arch) {   // vùng lưu: chuyển vào slot đã mời trước, rồi gia hạn ở dòng mới
+            const mv = await this.api({ action: 'move', email: c.cus.email, toRow: Number(c.toRow), invited: true });
+            c.cus = { ...c.cus, arch: false, row: Number(c.toRow), rn: mv.to || mv.rn || c.cus.rn };
+          }
           r = await this.api({ action: 'renewCus', row: c.cus.row, email: c.cus.email, months: c.months, bonusDays: ra.bonusDays, base: ra.base, product: c.product });
           const got = r.newHsd || r.hsd || want;
           msg = 'Gia hạn ' + c.cus.email + ' +' + c.months + 'th' + (c.base === 'date' ? ' từ ' + c.from.split('-').reverse().join('/') : '') + ' → HSD ' + got + (c.base === 'date' && got !== want ? ' ⚠️ lệch, đúng ra ' + want + ' — sửa HSD trong sheet' : '');

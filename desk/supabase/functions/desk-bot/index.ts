@@ -763,11 +763,14 @@ Công nợ: <code>/${cv0.key}</code> · link sổ: <code>/${cv0.key} link</code>
     // gia hạn / đơn mới → thẻ duyệt cho DNC (công nợ)
     const ln0 = lines.find((l) => l.toLowerCase().includes(e)) || e, k = lineKind(ln0);
     const ln1 = ln0.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ");   // bỏ email trước khi đoán (vd "new.abc@…", "loi@…")
-    if (k && TUAN_ORDER.test(ln1) && !TUAN_FIX.test(ln1)) {
+    const isOrd = !!(k && TUAN_ORDER.test(ln1) && !TUAN_FIX.test(ln1));
+    if (isOrd) {
       if (doneLines.has(ln0)) continue;   // 1 dòng nhiều email (mail chính / MKP…) → chỉ 1 đơn
-      doneLines.add(ln0); try { const t = await tuanOrder(m, ln0, k, cv); if (t) { out.push(t); continue; } } catch (err) { console.error("tuan order", (err as Error).message); } }
+      doneLines.add(ln0); try { const t = await tuanOrder(m, ln0, k!, cv); if (t) { out.push(t); continue; } } catch (err) { console.error("tuan order", (err as Error).message); } }
     try {
-      const r = await tuanCheck(e, text, openText, fixed, cv);
+      let r = await tuanCheck(e, text, openText, fixed, cv);
+      // tin gia hạn / đơn mới mà bot không tự tạo được thẻ → luôn chuyển DNC, không chỉ báo trạng thái rồi bỏ
+      if (isOrd && !r.queue) r = { text: `✅ <b>${esc(e)}</b>: đã nhận thông tin gia hạn, đã báo DNC. Xong bot báo.`, queue: true };
       const ln = lines.find((l) => l.toLowerCase().includes(e)) || e;
       // đã có tin đang chờ cùng mail → không tạo việc trùng (trừ khi CTV ghi "vẫn lỗi")
       if (r.queue && openText.includes(e) && !STILL.test(ln)) { out.push(`⏳ <b>${esc(e)}</b>: đã báo rồi, đang đợi DNC check.`); continue; }
@@ -1241,9 +1244,9 @@ async function nfAsk(ma: string, note = "", mid?: number) {
   const L = await nfLoad(ma);
   if (!L) return say("Không thấy đơn " + esc(ma));
   const o = L.o;
-  const head = `${L.tuan ? "👥" : "💰"} <b>Đơn mới ${esc(ma)}</b>${note ? " — " + note : ""}
+  const head = `${L.tuan ? "👥" : "💰"} <b>${o.back ? "Gia hạn khách vùng lưu" : "Đơn mới"} ${esc(ma)}</b>${note ? " — " + note : ""}
 <code>${esc(o.email)}</code> · ${esc(o.pack)} · <b>${money(o.got || o.price)}</b>
-${L.tuan ? `CTV ${L.cv.name} (cộng công nợ)` : "Khách: " + whoOf(o)}`;
+${o.back ? `HSD ${shortD(o.hsd0) || "—"} → <b>${newHsdOf(o.hsd0 || "", o.months || 1, o.base || "today")}</b> ${o.base === "old" ? "(nối HSD cũ)" : "(tính từ hôm nay)"}\n` : ""}${L.tuan ? `CTV ${L.cv.name} (cộng công nợ)` : "Khách: " + whoOf(o)}`;
   let rows: any[] = [];
   try {
     const opts = await nfOpts(o.months || 1);
@@ -1262,7 +1265,7 @@ async function nfCallback(q: any, a: string, ma: string, row: number) {
   if (!L) return ans("Không thấy đơn " + ma);
   const o = L.o, ctv = L.tuan ? L.cv.code : NF_CTV, tuanSay = (t: string, x: Record<string, unknown> = {}) => ctvSay(L.cv, t, x);
   if (o.st === "done" || o.st === "cancel") return ans(o.st === "done" ? "Đơn đã xong rồi" : "Đơn đã huỷ");
-  if (a === "x" && L.tuan) { o.st = "cancel"; await L.save(); await ans("Đã bỏ"); if (o.tchat) await tuanSay(`✖️ <b>${esc(o.email)}</b>: DNC chưa nhận đơn này, liên hệ DNC.`, { reply_parameters: { message_id: o.tmid, allow_sending_without_reply: true } }).catch(() => {}); return edit(`✖️ Đã bỏ đơn ${esc(ma)} · ${esc(o.email)}`); }
+  if (a === "x" && L.tuan) { o.st = "cancel"; await L.save(); if (o.qid) await tf({ action: "queue", op: "set", id: o.qid, line: 0, status: "bỏ", note: "Bỏ trên bot" }).catch(() => {}); await ans("Đã bỏ"); if (o.tchat) await tuanSay(`✖️ <b>${esc(o.email)}</b>: DNC chưa nhận đơn này, liên hệ DNC.`, { reply_parameters: { message_id: o.tmid, allow_sending_without_reply: true } }).catch(() => {}); return edit(`✖️ Đã bỏ đơn ${esc(ma)} · ${esc(o.email)}`); }
   if (a === "r") { await ans("Đang tải fam…"); return nfAsk(ma, "", mid); }
   if (a === "p") {   // hỏi lại cho chắc
     await ans("Kiểm tra lại rồi bấm Ghi");
@@ -1270,16 +1273,23 @@ async function nfCallback(q: any, a: string, ma: string, row: number) {
     return edit(`❓ Đã mời <code>${esc(o.email)}</code> vào <b>${esc(f ? f.rn : "dòng " + row)}</b>${f ? ` (còn ${f.days} ngày${f.reuse ? ", thế slot hết hạn" : ""})` : ""}?
 Đơn ${esc(ma)} · ${esc(o.pack)} · ${money(o.got || o.price)}
 
-Bấm Ghi → ghi khách vào fam + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? `cộng công nợ ${L.cv.name} + báo nhóm` : "nhắn khách"}.`,
+Bấm Ghi → ${o.back ? "chuyển khách từ vùng lưu vào fam + gia hạn" : "ghi khách vào fam"} + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? `cộng công nợ ${L.cv.name} + báo nhóm` : "nhắn khách"}.`,
       { inline_keyboard: [[{ text: "✅ Ghi", callback_data: `nf:ok:${ma}:${row}` }, { text: "↩ Chọn fam khác", callback_data: `nf:r:${ma}` }]] });
   }
   if (a !== "ok") return ans("");
   if (o.nf) return ans("Đang ghi / đã ghi rồi");
   o.nf = Date.now(); await L.save();
   await ans("Đang ghi…");
-  await edit(`⏳ <b>Đang ghi đơn mới</b> ${esc(o.email)} → dòng ${row}… (thường 5–30 giây)`).catch(() => {});
+  await edit(`⏳ <b>Đang ${o.back ? "xếp fam + gia hạn" : "ghi đơn mới"}</b> ${esc(o.email)} → dòng ${row}… (thường 5–30 giây)`).catch(() => {});
   try {
-    const x = await tf({ action: "newOrder", email: o.email, toRow: row, buy: today(), months: o.months, product: o.product || "Youtube", ctv, mailPhu: "", note: L.tuan ? `${L.cv.name} ${ma}` : `bot ${ma}${o.zalo ? " · zalo " + o.zalo : ""}`, finance: true, invited: true, replace: false, price: o.got || o.price }).catch(async (e) => {
+    const x = o.back ? await (async () => {   // khách vùng lưu: chuyển vào slot (nếu chưa) rồi gia hạn
+      const em = String(o.email).toLowerCase();
+      let r1 = await tfFind(em), rn = "";
+      if (r1?.arch) { const mv = await tf({ action: "move", email: em, toRow: row, invited: true }); rn = mv.to || ""; tfCache.clear(); r1 = await tfFind(em); }
+      if (!r1?.c || r1.arch) throw new Error("chưa chuyển được khách vào fam");
+      const y = await tf({ action: "renewCus", row: r1.c.row, email: r1.c.email, months: o.months, bonusDays: 0, base: o.base || "today", product: o.product || "Youtube" });
+      return { ...y, email: em, rn: rn || r1.f?.rn, hsd: y.hsd || y.newHsd };
+    })() : await tf({ action: "newOrder", email: o.email, toRow: row, buy: today(), months: o.months, product: o.product || "Youtube", ctv, mailPhu: "", note: L.tuan ? `${L.cv.name} ${ma}` : `bot ${ma}${o.zalo ? " · zalo " + o.zalo : ""}`, finance: true, invited: true, replace: false, price: o.got || o.price }).catch(async (e) => {
       if (!isTimeout(e)) throw e;
       await new Promise((ok) => setTimeout(ok, 8000));   // chậm quá: xem Apps Script đã ghi chưa
       const r2 = await tfFind(String(o.email).toLowerCase()).catch(() => null);
@@ -1289,13 +1299,14 @@ Bấm Ghi → ghi khách vào fam + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? `c
     { const L2 = await nfLoad(ma); if (L2) { L2.o.nf = o.nf; L2.o.st = "done"; await L2.save(); } }
     let sent = 0, bal: number | null = null;
     if (L.tuan) {
-      bal = await tdAdd({ at: Date.now(), ma, email: o.email, kind: "new", months: o.months, price: o.price, hsd: x.hsd, rn: x.rn, via: "bot", product: o.product }, L.cv);
-      const r = await tuanSay(`✅ <b>${esc(o.email)}</b>: đã mời + ghi đơn mới ${o.months}th · HSD ${esc(x.hsd || "")}\n+${money(o.price)} · công nợ: <b>${money(bal)}</b>\nBáo khách mở Gmail bấm <b>Chấp nhận lời mời</b>.`, { reply_parameters: { message_id: o.tmid, allow_sending_without_reply: true } }).catch(() => ({ ok: false }));
+      bal = await tdAdd({ at: Date.now(), ma, email: o.email, kind: o.back ? "renew" : "new", months: o.months, price: o.price, hsd: x.hsd, rn: x.rn, via: "bot", product: o.product, ...(o.back ? { old: o.hsd0 } : {}) }, L.cv);
+      const r = await tuanSay(`✅ <b>${esc(o.email)}</b>: ${o.back ? "đã xếp fam + gia hạn" : "đã mời + ghi đơn mới"} ${o.months}th · HSD ${esc(x.hsd || "")}\n+${money(o.price)} · công nợ: <b>${money(bal)}</b>\nBáo khách mở Gmail bấm <b>Chấp nhận lời mời</b>.`, { reply_parameters: { message_id: o.tmid, allow_sending_without_reply: true } }).catch(() => ({ ok: false }));
       sent = r.ok ? 1 : 0;
     } else sent = await cusNotify([o.email], "order");
     // dòng cũ trong hàng chờ tab Lệnh (đơn trước khi có tính năng này) → đánh dấu xong
+    if (L.tuan && o.qid) await tf({ action: "queue", op: "set", id: o.qid, line: 0, status: "xong", note: (o.back ? "Xếp fam + gia hạn " : "Đơn mới ") + o.email + " → " + (x.rn || "") + " (bot)" }).catch(() => {});
     if (!L.tuan) try { const ql = await tf({ action: "queue", op: "list" }); for (const it of ql.open || []) if (String(it.text || "").includes(ma)) for (let i = 0; i < (it.lines || [it.text]).length; i++) if (String((it.lines || [it.text])[i]).includes(ma)) await tf({ action: "queue", op: "set", id: it.id, line: i, status: "xong", note: "Đơn mới " + o.email + " → " + (x.rn || "") + " (bot)" }); } catch (_) { /* không sao */ }
-    const out = [`✅ <b>Đã ghi đơn mới ${esc(ma)}</b>`, `<code>${esc(x.email || o.email)}</code> → <b>${esc(x.rn || "dòng " + row)}</b> · HSD ${esc(x.hsd || "")} · CTV ${ctv}`];
+    const out = [`✅ <b>${o.back ? "Đã xếp fam + gia hạn" : "Đã ghi đơn mới"} ${esc(ma)}</b>`, `<code>${esc(x.email || o.email)}</code> → <b>${esc(x.rn || "dòng " + row)}</b> · HSD ${esc(x.hsd || "")} · CTV ${ctv}`];
     if (x.slow) out.push("⚠️ Thay Fam trả lời chậm nhưng khách đã vào fam → coi như đã ghi. Kiểm tra dòng Tài chính trong sheet.");
     else if (x.tcRow) out.push(`Tài chính dòng ${x.tcRow}: giá ${vnd(x.price)}${x.profit != null ? `, lãi ${vnd(x.profit)}` : ""}${x.price != null && Number(x.price) !== Number(o.got || o.price) ? ` ⚠️ giá đúng ${money(o.got || o.price)} — sửa trong sheet` : ""}`);
     else out.push("⚠️ Không thấy dòng Tài chính trả về — kiểm tra sheet Tài chính.");
@@ -1553,6 +1564,10 @@ async function tuanDone(x: { email?: string; months?: number; kind?: string; hsd
   if (kind === "renew") {
     const store = await renewGet(), k = Object.keys(store).reverse().find((i) => store[i].tuan && (store[i].tuan!.c || "tuan") === cv.key && !store[i].done && store[i].email === e);
     if (k) { store[k].done = "web"; price = store[k].tuan!.price || price; mid = store[k].tuan!.mid; dmid = store[k].dmid || 0; await renewPut(store); }
+    else {   // khách vùng lưu gia hạn trên web → đóng thẻ chọn fam trên bot
+      const d = await tdGet(cv), j = Object.keys(d.orders).reverse().find((i) => d.orders[i].email === e && d.orders[i].back && d.orders[i].st === "paid");
+      if (j) { d.orders[j].st = "done"; price = d.orders[j].price || price; mid = d.orders[j].tmid || 0; dmid = d.orders[j].dmid || 0; await tdPut(d, cv); }
+    }
   } else {
     const d = await tdGet(cv), k = Object.keys(d.orders).reverse().find((i) => d.orders[i].email === e && d.orders[i].st === "paid");
     if (k) { d.orders[k].st = "done"; price = d.orders[k].price || price; mid = d.orders[k].tmid || 0; dmid = d.orders[k].dmid || 0; await tdPut(d, cv); }
@@ -1568,6 +1583,15 @@ async function tuanDone(x: { email?: string; months?: number; kind?: string; hsd
 // nhóm Tuấn: chỉ coi là đơn khi ghi rõ gia hạn / đơn mới / số tháng; "fix ytb", "chưa có lời mời", "check"… là báo lỗi
 const TUAN_ORDER = /gia\s*h[aạ]n|giahan|\bgh\b|đơn\s*mới|don\s*moi|\bmua\b|\bnew\b|\d{1,2}\s*(?:th|tháng|thang)\b/i;
 const TUAN_FIX = /\bfix\b|lời mời|loi moi|\bcheck\b|kiểm tra|kiem tra|chưa có|chua co|không có|ko có|k có|vẫn lỗi|van loi|chưa vào|chưa nhận|mất|\bmat\b|lỗi|\bloi\b/i;
+/* ghi dòng tin CTV vào tab Lệnh Thay Fam → trả id dòng (để duyệt trên bot xong thì đánh Xong, duyệt trên web thì bot biết) */
+async function ctvQ(ln: string, cv: Ctv): Promise<string> {
+  try {
+    await tf({ action: "queue", op: "add", text: ln, from: cv.from, src: cv.key });
+    const q = await tf({ action: "queue", op: "list" });
+    const hit = (q.open || []).filter((x: any) => String(x.text || "").trim() === ln.trim()).pop();
+    return hit ? String(hit.id) : "";
+  } catch (e) { console.error("ctv queue", (e as Error).message); return ""; }
+}
 /* Tuấn gõ gia hạn / đơn mới trong nhóm → thẻ duyệt cho DNC. Trả về text trả lời nhóm (null = không phải đơn, để kiểm tra lỗi như cũ) */
 async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof lineKind>>, cv: Ctv = TU): Promise<string | null> {
   const e = k.email, price = cv.price[k.months] || 0, pl = k.product === "YoutubePlus" ? "YTB Plus" : "YTB";
@@ -1584,14 +1608,28 @@ async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof li
   if (r0 && !r0.arch && !r0.phuOf && normCtv(r0.c.ctv) !== cv.name) return `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name} — DNC kiểm tra.`;
   if (!r0) {   // chưa có trong Kho → đơn mới: DNC chọn fam đã mời
     const d = await tdGet(cv); let ma = ""; do { ma = cv.prefix + Math.floor(10000 + Math.random() * 90000); } while (d.orders[ma]);
-    d.orders[ma] = { email: e, months: k.months, product: k.product, pack: `${pl} ${k.months} tháng`, price, at: Date.now(), st: "paid", tchat: m.chat.id, tmid: m.message_id, line: ln };
+    d.orders[ma] = { email: e, months: k.months, product: k.product, pack: `${pl} ${k.months} tháng`, price, at: Date.now(), st: "paid", tchat: m.chat.id, tmid: m.message_id, line: ln };   // đơn mới tự hiện ở tab Lệnh qua pending_new
     await tdPut(d, cv);
     const sr = await nfAsk(ma, esc(ln) + (price ? "" : " · ⚠️ chưa có giá cho gói này"));
     if (sr?.result?.message_id) { const d2 = await tdGet(cv); if (d2.orders[ma]) { d2.orders[ma].dmid = sr.result.message_id; await tdPut(d2, cv); } }
     return `⏳ <b>${esc(e)}</b>: đơn mới ${pl} ${k.months}th${price ? ` · ${money(price)}` : ""} — đợi DNC mời. Xong bot báo.`;
   }
-  if (r0.arch || r0.phuOf) return null;   // vùng lưu / mail phụ → tab Lệnh như cũ
+  if (r0.phuOf) return null;   // mail phụ → tab Lệnh như cũ
+  if (r0.arch) {   // vùng lưu (chưa có slot): DNC chọn fam còn slot → bot xếp vào + gia hạn + cộng công nợ (trước đây bị rơi mất)
+    if (r0.arch.ctv && normCtv(r0.arch.ctv) !== cv.name) return `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name} — DNC kiểm tra.`;
+    const d = await tdGet(cv);
+    const dup = Object.values(d.orders).find((o: any) => o.email === e && o.back && o.st === "paid" && Date.now() - o.at < 3 * 864e5);
+    if (dup) return `⏳ <b>${esc(e)}</b>: đã nhận gia hạn rồi, đang đợi DNC xếp fam.`;
+    const v = pDate(r0.arch.hsd), left = v == null ? null : daysU(v), base = left != null && left < -7 ? "today" : "old";
+    let ma = ""; do { ma = cv.prefix + Math.floor(10000 + Math.random() * 90000); } while (d.orders[ma]);
+    d.orders[ma] = { email: e, months: k.months, product: k.product, pack: `${pl} ${k.months} tháng`, price, at: Date.now(), st: "paid", tchat: m.chat.id, tmid: m.message_id, line: ln, back: true, base, hsd0: r0.arch.hsd || "", qid: await ctvQ(ln, cv) };
+    await tdPut(d, cv);
+    const sr = await nfAsk(ma, price ? "" : "⚠️ chưa có giá cho gói này");
+    if (sr?.result?.message_id) { const d2 = await tdGet(cv); if (d2.orders[ma]) { d2.orders[ma].dmid = sr.result.message_id; await tdPut(d2, cv); } }
+    return `✅ <b>${esc(e)}</b>: đã nhận thông tin gia hạn ${pl} ${k.months}th${price ? ` · ${money(price)}` : ""}. DNC gia hạn + mời lại, xong bot báo.`;
+  }
   const p: RenewP = { qid: "", li: 0, email: e, months: k.months, base: "old", product: k.product, at: Date.now(), tuan: { mid: m.message_id, price, c: cv.key }, hsd0: r0.c.hsd };
+  if (renewCard(p, r0).kb) p.qid = await ctvQ(ln, cv);   // hiện cả ở tab Lệnh, không chỉ thẻ Telegram
   // mặc định nối HSD cũ; khách nghỉ >7 ngày rồi mua lại = như đơn mới → tính từ hôm nay (vẫn đổi được trên thẻ)
   const lapsed = r0.c.daysLeft != null && r0.c.daysLeft < -7;
   if (lapsed) p.base = "today";
@@ -2038,7 +2076,7 @@ async function cusAdmin(b: any) {
     const d = await cusGet(), out: any[] = [];
     for (const [ma, o] of Object.entries(d.orders || {})) if (o.ytb !== false && o.kind !== "renew" && o.st === "paid" && !o.nf && o.email?.includes("@"))
       out.push({ ma, email: o.email, months: o.months, plus: /plus/i.test(o.pack || ""), from: "Khách lẻ (bot)", at: fmtAt(o.at), ctv: "Dnc", who: o.name || "", price: o.got || o.price });
-    for (const cv of Object.values(CTVS)) { const t = await tdGet(cv); for (const [ma, o] of Object.entries(t.orders || {})) if (o.st === "paid" && !o.nf)
+    for (const cv of Object.values(CTVS)) { const t = await tdGet(cv); for (const [ma, o] of Object.entries(t.orders || {})) if (o.st === "paid" && !o.nf && !o.back)   // gia hạn vùng lưu: đã có dòng ở tab Lệnh
       out.push({ ma, email: o.email, months: o.months, plus: o.product === "YoutubePlus", from: cv.from, at: fmtAt(o.at), ctv: cv.code, who: cv.name, price: o.price }); }
     return { ok: true, items: out };
   }
