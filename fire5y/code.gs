@@ -434,6 +434,10 @@ function doPost(e) {
     if (action === 'goshop_days') {
       const map = goshopDayMap_(), out = {};
       Object.keys(map).forEach(d => { if (d >= data.from && d <= data.to) out[d] = { n: map[d].n, profit: map[d].profit, rev: map[d].rev }; });
+      // chi tiết từng đơn (lãi đến từ đâu)
+      let items = {};
+      try { items = goshopItems_(String(data.from).slice(0, 7)); } catch (e) {}
+      Object.keys(out).forEach(d => { if (items[d]) out[d].items = items[d]; });
       return respondJSON({ status: "success", data: out });
     }
 
@@ -1502,6 +1506,42 @@ function goshopDayMap_() {
   return map;
 }
 
+// Danh sách đơn của một tháng (yyyy-MM), cache 10 phút theo tháng
+function goshopItems_(ym) {
+  if (!/^\d{4}-\d{2}$/.test(ym)) return {};
+  const cache = CacheService.getScriptCache(), key = 'GOSHOP_ITEMS_V1_' + ym;
+  const hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  const ss = SpreadsheetApp.openById(GOSHOP_FIN_ID);
+  const out = {};
+  ['DATA(YTB)', 'DATA(GCC)'].forEach(name => {
+    const sh = ss.getSheetByName(name);
+    if (!sh) return;
+    const last = getRealLastRow(sh, 1);
+    if (last < 2) return;
+    sh.getRange(2, 1, last - 1, 13).getValues().forEach(r => {
+      const d = gsDate_(r[0]);
+      if (!d || d.slice(0, 7) !== ym) return;
+      const price = gsNum_(r[11]), cost = gsNum_(r[9]), comm = gsNum_(r[8]), misc = gsNum_(r[10]);
+      const profit = String(r[12]).trim() !== '' ? gsNum_(r[12]) : price - cost - comm - misc;
+      const type = String(r[2] || '').trim().toLowerCase();
+      // khách: YTB lấy phần trước @ của email, GCC lấy tên ở cột ID
+      let who = name === 'DATA(GCC)' ? String(r[1] || '').trim() : '';
+      if (!who) { const m = String(r[3] || '').match(/([A-Za-z0-9._%+-]+)@/); who = m ? m[1] : ''; }
+      (out[d] = out[d] || []).push({
+        p: String(r[4] || r[6] || '').trim() || '?',
+        t: type === 'new' ? 'new' : (type.indexOf('gia h') === 0 ? 'rn' : type),
+        c: String(r[7] || '').trim(),
+        k: who.slice(0, 24),
+        rev: price, cost: cost, comm: comm, misc: misc, profit: profit
+      });
+    });
+  });
+  Object.keys(out).forEach(d => out[d].sort((a, b) => b.profit - a.profit));
+  try { cache.put(key, JSON.stringify(out), 600); } catch (e) {}
+  return out;
+}
+
 function goshopStats_(from, to) {
   const map = goshopDayMap_();
   const s = { n: 0, nw: 0, rn: 0, rev: 0, cost: 0, comm: 0, misc: 0, profit: 0 };
@@ -1624,7 +1664,8 @@ function goshopFreezeBefore_(cutoff) {
     });
     done[name] = n;
   });
-  CacheService.getScriptCache().remove('GOSHOP_DAYMAP_V1');
+  const c = CacheService.getScriptCache(); c.remove('GOSHOP_DAYMAP_V1');
+  c.remove('GOSHOP_ITEMS_V1_' + cutoff.slice(0, 7));
   return done;
 }
 

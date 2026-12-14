@@ -102,6 +102,14 @@ h2{font-size:17px;font-weight:700}
 .daytip .r span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
 .daytip .r span:last-child{font-family:var(--f-mono);white-space:nowrap}
 .daytip .more{color:var(--ink-3);font-size:12px}
+.daytip .r.sub span:first-child{padding-left:22px;font-size:12px;color:var(--ink-3)}
+.daytip .r.sub span:last-child{font-size:12px}
+.gs-src{display:flex;flex-direction:column;gap:2px;margin:4px 0 10px;padding:8px 0 4px 12px;border-left:2px solid var(--line)}
+.gs-src .hint{margin-bottom:4px}
+.gs-o{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px dashed var(--line)}
+.gs-o:last-child{border-bottom:0}
+.gs-o .main{min-width:0}.gs-o .t{font-size:14px}.gs-o .m{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
+.gs-o .a{white-space:nowrap;font-size:14px}
 .day .gp{font-family:var(--f-mono);font-size:9.5px;font-weight:600;color:var(--moss);white-space:nowrap;line-height:1}
 .chk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2);cursor:pointer;user-select:none}
 .chk input{width:18px;height:18px;accent-color:var(--accent);margin:0}
@@ -637,13 +645,35 @@ function catBars(list){
       <div class="bar-track"><div class="bar-fill ${cls}" style="width:${Math.min(100,pct*100).toFixed(1)}%"></div></div></div>`;
   }).join('')}</div></section>`;
 }
+const GS_TYPE = {new:'mới', rn:'gia hạn'};
+function gsTypeName(t){ return GS_TYPE[t] || t || ''; }
+// gom đơn Goshop theo sản phẩm + loại để xem nhanh
+function gsGroups(items){
+  const g = {};
+  (items||[]).forEach(o => { const k = o.p + '|' + o.t; const x = g[k] || (g[k] = {p:o.p, t:o.t, n:0, profit:0, ctv:{}}); x.n++; x.profit += o.profit; if (o.c) x.ctv[o.c] = 1; });
+  return Object.values(g).sort((a,b) => b.profit - a.profit);
+}
+function gsTipRows(gd){
+  if (!gd.items || !gd.items.length) return '';
+  const gr = gsGroups(gd.items), top = gr.slice(0,5);
+  return top.map(x => `<div class="r sub"><span>${esc(x.p)}${x.n>1?' ×'+x.n:''} · ${esc(gsTypeName(x.t))}${Object.keys(x.ctv).length ? ' · ' + esc(Object.keys(x.ctv).join(', ')) : ''}</span><span class="${x.profit<0?'neg':'pos'}">${x.profit<0?'−':'+'}${compact(Math.abs(x.profit))}</span></div>`).join('')
+    + (gr.length > 5 ? `<div class="more">+${gr.length-5} nhóm nữa · bấm vào ngày để xem từng đơn</div>` : '');
+}
+function gsDayList(gd){
+  if (!gd.items || !gd.items.length) return '';
+  const tot = gd.items.reduce((a,o) => ({comm:a.comm+o.comm, cost:a.cost+o.cost, misc:a.misc+o.misc}), {comm:0,cost:0,misc:0});
+  return `<div class="gs-src"><div class="hint">Lãi = giá bán − giá vốn − hoa hồng CTV − phát sinh · DT ${compact(gd.rev)} − vốn ${compact(tot.cost)} − HH ${compact(tot.comm)}${tot.misc?' − phát sinh '+compact(tot.misc):''}</div>
+    ${gd.items.map(o => `<div class="gs-o"><div class="main"><div class="t">${esc(o.p)} · ${esc(gsTypeName(o.t))}</div>
+      <div class="m">${[o.k, o.c ? 'CTV ' + o.c : ''].filter(Boolean).map(esc).join(' · ')}${o.k||o.c?' · ':''}bán ${compact(o.rev)} − vốn ${compact(o.cost)}${o.comm?' − HH '+compact(o.comm):''}${o.misc?' − PS '+compact(o.misc):''}</div></div>
+      <div class="a num ${o.profit<0?'neg':'pos'}">${o.profit<0?'−':'+'}${compact(Math.abs(o.profit))}</div></div>`).join('')}</div>`;
+}
 function dayTipHtml(ds){
   const list = S.tx.filter(t=>t.date===ds && !(t.transfer && t.type==='Thu') && (t.transfer ? UI.scope==='all' : inScope(t, UI.scope)));
   const d = parseD(ds), s = sums(list);
   const gk = ds.slice(0,7), gd = showGsCal() && S.goshopDays && S.goshopDays[gk] && S.goshopDays[gk].data[ds];
   const head = `<div class="h"><span>${d.getDate()}/${d.getMonth()+1}${UI.scope!=='all' ? ' · ' + SCOPES[UI.scope] : ''}</span><span class="num">${s.chi?'<span class="neg">−'+compact(s.chi)+'</span>':''}${s.thu?' <span class="pos">+'+compact(s.thu)+'</span>':''}</span></div>`
-    + (gd && gd.n ? `<div class="r"><span>🏪 Goshop · ${gd.n} đơn · DT ${compact(gd.rev)}</span><span class="pos">+${compact(gd.profit)}</span></div>` : '');
-  if (!list.length) return head + `<div class="more">${UI.scope!=='all' ? 'Không có khoản ' + SCOPES[UI.scope].toLowerCase() : 'Chưa có khoản nào'}</div>`;
+    + (gd && gd.n ? `<div class="r"><span>🏪 Goshop · ${gd.n} đơn · DT ${compact(gd.rev)}</span><span class="pos">+${compact(gd.profit)}</span></div>` + gsTipRows(gd) : '');
+  if (!list.length) return head + `<div class="more">${gd && gd.n ? 'Bấm vào ngày để xem từng đơn' : UI.scope!=='all' ? 'Không có khoản ' + SCOPES[UI.scope].toLowerCase() : 'Chưa có khoản nào'}</div>`;
   const rows = list.slice(0,8).map(t => {
     if (t.transfer) { const to = S.tx.find(x=>x.pair && x.pair===t.pair && x.id!==t.id); return `<div class="r"><span>${esc(t.account)} → ${esc(to?to.account:'?')}</span><span class="muted">${compact(t.amount)}</span></div>`; }
     return `<div class="r"><span>${esc(t.note || t.category)} · ${esc(t.category)}</span><span class="${t.type==='Thu'?'pos':''}">${t.type==='Thu'?'+':'−'}${compact(t.amount)}</span></div>`;
@@ -687,7 +717,7 @@ function openDay(ds){
   openSheet(`<div class="row between"><div><div class="eyebrow">${wd}</div><h2>${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()}</h2></div>
     <div class="num" style="text-align:right"><div class="neg">−${compact(s.chi)}</div>${s.thu?`<div class="pos">+${compact(s.thu)}</div>`:''}</div></div>
     ${UI.scope!=='all' ? `<div class="hint">Đang lọc: ${SCOPES[UI.scope]}</div>` : ''}
-    ${gd && gd.n ? `<div class="kv"><span>🏪 Goshop · ${gd.n} đơn · DT ${compact(gd.rev)}</span><span class="num pos">lãi ${compact(gd.profit)}</span></div>` : ''}
+    ${gd && gd.n ? `<div class="kv"><span>🏪 Goshop · ${gd.n} đơn · DT ${compact(gd.rev)}</span><span class="num pos">lãi ${compact(gd.profit)}</span></div>` + gsDayList(gd) : ''}
     <div class="list">${list.length ? list.map(txItem).join('') : '<div class="empty-note">Ngày này chưa có khoản nào.</div>'}</div>
     <button class="btn primary block" data-act="add-day" data-date="${ds}">Ghi khoản cho ngày này</button>`);
 }
