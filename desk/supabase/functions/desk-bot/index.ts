@@ -793,7 +793,7 @@ Công nợ: <code>/${cv0.key}</code> · link sổ: <code>/${cv0.key} link</code>
    Mỗi sáng (trong digest) bot gửi vào nhóm CTV 1 tin: khách của CTV đó tới / quá HSD (lấy từ Thay Fam dashboard → renewals).
    Mỗi khách 1 hàng nút: 📩 Đã nhắn · ⏳ Chờ rep · ✖ Ko GH · ✅ GH (chọn 3/6/12th → đi đúng luồng gia hạn như CTV gõ tay).
    Trạng thái lưu desk_docs settings/ctv_gh theo CTV|email|HSD (HSD đổi = chu kỳ mới, trạng thái tự trống). Thay Fam đọc qua ?ctv_gh=1. */
-type GhSt = { st: "msg" | "wait" | "ko" | "gh"; at: number; by: string; months?: number };
+type GhSt = { st: "msg" | "wait" | "ko" | "gh"; at: number; by: string; months?: number; qid?: string };
 type GhItem = { e: string; rn: string; hsd: string; d: number | null };
 type GhDoc = { st: Record<string, GhSt>; b: Record<string, { cv: string; chat: string; mid: number; date: string; items: GhItem[]; v?: number }>; last?: Record<string, string> };
 const GH_LB: Record<string, string> = { msg: "📩 đã nhắn khách", wait: "⏳ chờ khách rep", ko: "✖ không gia hạn", gh: "✅ gia hạn" };
@@ -812,7 +812,7 @@ function ghItemText(it: GhItem, s0?: GhSt) {
   return `<b>${ghLeft(it.d)}</b> · ${esc(it.rn)}\n<code>${esc(it.e)}</code>\nHSD ${esc(it.hsd)}` + (s0 ? `\n→ <b>${GH_LB[s0.st]}${s0.st === "gh" && s0.months ? " " + s0.months + "th" : ""}</b> · ${esc(s0.by)} ${hhmm(s0.at)}` : "");
 }
 function ghItemKb(bid: string, i: number, s0?: GhSt, months = false) {
-  if (s0 && (s0.st === "ko" || s0.st === "gh")) return { inline_keyboard: [] };
+  if (s0 && (s0.st === "ko" || s0.st === "gh")) return { inline_keyboard: [[{ text: "↩ Chọn lại (bấm nhầm)", callback_data: `rg:${bid}:${i}:u` }]] };
   if (months) return { inline_keyboard: [[{ text: "3 tháng", callback_data: `rg:${bid}:${i}:3` }, { text: "6 tháng", callback_data: `rg:${bid}:${i}:6` }, { text: "12 tháng", callback_data: `rg:${bid}:${i}:12` }], [{ text: "↩ Quay lại", callback_data: `rg:${bid}:${i}:x` }]] };
   const on = (k: string, t: string) => (s0?.st === k ? "✔ " : "") + t;
   return { inline_keyboard: [[{ text: on("msg", "📩 Đã nhắn"), callback_data: `rg:${bid}:${i}:msg` }, { text: on("wait", "⏳ Chờ rep"), callback_data: `rg:${bid}:${i}:wait` }], [{ text: "✖ Không GH", callback_data: `rg:${bid}:${i}:ko` }, { text: "✅ Gia hạn", callback_data: `rg:${bid}:${i}:gh` }]] };
@@ -855,6 +855,28 @@ async function ghSend(cv: Ctv, force = false) {
   if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(job); else await job;
   return { ok: true, n: items.length };
 }
+/* gỡ trạng thái ✖/✅ bấm nhầm: thẻ "không gia hạn" ở tab Lệnh → bỏ; gia hạn đã gửi DNC → báo DNC kiểm tra */
+async function ghUndo(cv: Ctv, it: GhItem, cur: GhSt, by: string): Promise<string> {
+  if (cur.st === "ko") {
+    let qid = cur.qid || "";
+    if (!qid) { try { const q = await tf({ action: "queue", op: "list" }); const hit = (q.open || []).filter((x: any) => String(x.text || "").toLowerCase().includes(it.e.toLowerCase()) && /không gia hạn/i.test(String(x.text || ""))).pop(); qid = hit?.id ? String(hit.id) : ""; } catch (_) { /* */ } }
+    let ok = false; if (qid) { try { await tf({ action: "queue", op: "set", id: qid, line: 0, status: "bỏ", note: `${by} bấm nhầm, chọn lại` }); ok = true; } catch (_) { /* */ } }
+    return `↩ <b>${cv.name}</b> bỏ "không gia hạn" của <code>${esc(it.e)}</code> (bấm nhầm)${ok ? " — đã gỡ khỏi tab Lệnh." : " — ⚠️ chưa gỡ được thẻ ở tab Lệnh, bấm Bỏ qua tay."}`;
+  }
+  if (cur.st === "gh") return `↩ <b>${cv.name}</b> bỏ "gia hạn ${cur.months || ""}th" của <code>${esc(it.e)}</code> (bấm nhầm) — kiểm tra thẻ gia hạn / công nợ, chưa duyệt thì Bỏ qua.`;
+  return "";
+}
+async function ghReset(cv: Ctv, email: string) {
+  const d = await ghGet(), e = email.toLowerCase(), out: string[] = [];
+  for (const k of Object.keys(d.st)) {
+    if (!k.startsWith(cv.key + "|" + e + "|")) continue;
+    const hsd = k.split("|")[2], bid = Object.keys(d.b).filter((b) => (d.b[b] as any).v && d.b[b].cv === cv.key).sort().reverse().find((b) => d.b[b].items.some((x) => x.e.toLowerCase() === e && x.hsd === hsd));
+    const it: GhItem = bid ? d.b[bid].items.find((x) => x.e.toLowerCase() === e && x.hsd === hsd)! : { e: email, rn: "", hsd, d: null };
+    out.push(await ghUndo(cv, it, d.st[k], "DNC")); delete d.st[k]; await ghPut(d);
+    if (bid) { const i = d.b[bid].items.indexOf(it); await ttgSlow({ chat_id: d.b[bid].chat, text: ghItemText(it), parse_mode: "HTML", reply_markup: ghItemKb(bid, i) }); }
+  }
+  return { ok: true, n: out.length, msg: out };
+}
 async function ghDaily() { for (const cv of Object.values(CTVS)) { try { await ghSend(cv); } catch (e) { console.error("gh", cv.key, (e as Error).message); await say(`⚠️ Gửi list gia hạn cho nhóm ${cv.name} lỗi: ${esc((e as Error).message)}`).catch(() => {}); } } }
 async function ghCallback(q: any, bid: string, i: number, a: string) {
   const ans = (t: string) => tg("answerCallbackQuery", { callback_query_id: q.id, text: t });
@@ -864,7 +886,14 @@ async function ghCallback(q: any, bid: string, i: number, a: string) {
   const cv = cvOf(bt.cv), k = ghKey(cv.key, it.e, it.hsd), by = [q.from.first_name, q.from.last_name].filter(Boolean).join(" ") || "CTV";
   const edit = (months = false) => tg("editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: ghItemText(it, d.st[k]), parse_mode: "HTML", reply_markup: ghItemKb(bid, i, d.st[k], months) }).catch(() => {});
   const cur = d.st[k];
-  if (cur && (cur.st === "ko" || cur.st === "gh")) { await ans("Khách này đã xử lý rồi"); return edit(); }
+  if (a === "u") {   // bấm nhầm → bỏ trạng thái, gỡ thẻ ở tab Lệnh (không gia hạn) / báo DNC (gia hạn)
+    if (!cur) { await ans(""); return edit(); }
+    const msg = await ghUndo(cv, it, cur, by);
+    delete d.st[k]; await ghPut(d); await ans("Đã bỏ, chọn lại nhé"); await edit();
+    if (msg) await say(msg).catch(() => {});
+    return;
+  }
+  if (cur && (cur.st === "ko" || cur.st === "gh")) { await ans("Khách này đã xử lý rồi — bấm ↩ Chọn lại nếu nhầm"); return edit(); }
   if (a === "gh") { await ans("Chọn số tháng"); return edit(true); }
   if (a === "x") { await ans(""); return edit(); }
   if (["3", "6", "12"].includes(a)) {
@@ -883,8 +912,8 @@ async function ghCallback(q: any, bid: string, i: number, a: string) {
   await ans(`${it.e}: ${GH_LB[a]}`); await edit();
   if (a === "ko") {
     // đẩy vào tab Lệnh Thay Fam (thẻ "Không gia hạn · kick") để DNC kick
-    let inQ = true;
-    try { await tf({ action: "queue", op: "add", text: `${it.e} không gia hạn · ${it.rn} · HSD ${it.hsd}`, from: cv.from, src: cv.key }); } catch (e) { inQ = false; console.error("gh ko queue", (e as Error).message); }
+    const qid = await ctvQ(`${it.e} không gia hạn · ${it.rn} · HSD ${it.hsd}`, cv), inQ = qid !== "";
+    if (qid && d.st[k]) { d.st[k].qid = qid; await ghPut(d); }
     await say(`👥 <b>${cv.name}</b>: khách <code>${esc(it.e)}</code> (${esc(it.rn)} · HSD ${esc(it.hsd)}) <b>không gia hạn</b> → ${inQ ? "đã vào tab Lệnh, bấm Kick" : "⚠️ chưa vào được tab Lệnh, kick tay"}.`, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } }).catch(() => {});
   }
 }
@@ -3201,6 +3230,7 @@ Deno.serve(async (req) => {
       if (!pass || b.pass !== pass) return J({ ok: false, error: "sai mật khẩu" }, 403);
       try {
         if (b.op === "send") return J(await ghSend(cvOf(b.ctv), true));
+        if (b.op === "reset") return J(await ghReset(cvOf(b.ctv), String(b.email || "")));
         const d = await ghGet(); return J({ ok: true, st: d.st, last: d.last || {} });
       } catch (e) { return J({ ok: false, error: (e as Error).message }); }
     }
