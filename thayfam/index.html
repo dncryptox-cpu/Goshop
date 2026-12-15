@@ -836,7 +836,7 @@
                   <button class="btn xs" @click="cmdUndo(c)">↩ Hoàn tác</button></div>
                 <template x-if="c.st==='ready'"><div>
                   <div class="row" style="gap:4px;flex-wrap:wrap;margin:4px 0">
-                    <template x-for="t in [['loi','Báo lỗi'],['k12','Dính 12th'],['doimail','Đổi mail'],['giahan','Gia hạn'],['donmoi','Đơn mới'],['huy','Ghi hủy']]" :key="t[0]">
+                    <template x-for="t in [['loi','Báo lỗi'],['k12','Dính 12th'],['doimail','Đổi mail'],['giahan','Gia hạn'],['donmoi','Đơn mới'],['huy','Ghi hủy'],['kick','Kick']]" :key="t[0]">
                       <button class="chip" :class="c.type===t[0] && 'on'" @click="c.type=t[0]; c.confirm=false" x-text="t[1]"></button>
                     </template>
                   </div>
@@ -993,13 +993,18 @@
               <div class="err" style="margin:6px 0 0" x-show="mv.error" x-text="mv.error"></div>
             </div>
           </template>
+                  <template x-if="c.type==='kick'"><div style="margin-top:4px">
+                    <div x-show="c.cus && !c.cus.arch">Khách <b class="mono" x-text="(c.cus || {}).email"></b> ở <b x-text="(c.cus || {}).rn"></b> · HSD <span x-text="(c.cus || {}).hsd"></span> → <b style="color:var(--bad)">kick</b> <span class="mute">(xoá khỏi nhóm gia đình trước, data cất xuống cuối sheet DATA, fam thành Còn slot)</span></div>
+                    <div x-show="c.cus && c.cus.arch" class="mute">Khách đã ở vùng lưu cuối sheet, không còn slot để kick → Bỏ qua.</div>
+                    <div x-show="!c.cus" style="color:var(--bad)">Không thấy khách trong Kho TK.</div>
+                  </div></template>
                   <!-- Ghi hủy -->
                   <template x-if="c.type==='huy'"><div style="margin-top:4px">
                     <div x-show="c.cus">Mail phụ: <b x-text="(c.cus || {}).mailPhu || '(trống)'"></b> → <b x-text="cmdHuyVal(c)"></b> <span class="mute">(khách hiện ở danh sách cần kick)</span></div>
                     <div x-show="!c.cus" style="color:var(--bad)">Không thấy khách trong Kho TK.</div>
                   </div></template>
                   <div class="row" style="gap:6px;margin-top:6px">
-                    <button class="btn sm pri" :disabled="!!c.busy || !cmdCan(c)" @click="cmdRun(c)" x-text="c.type==='loi' ? 'Xong' : (c.busy ? 'Đang ghi…' : (c.confirm ? 'Bấm lần nữa để ghi' : 'Duyệt'))"></button>
+                    <button class="btn sm pri" :disabled="!!c.busy || !cmdCan(c)" @click="cmdRun(c)" x-text="c.type==='loi' ? 'Xong' : (c.busy ? 'Đang ghi…' : (c.confirm ? 'Bấm lần nữa để ghi' : (c.type==='kick' ? 'Kick' : 'Duyệt')))"></button>
                     <button class="btn sm" @click="cmdSkip(c)">Bỏ qua</button>
                     <span class="err" style="margin:0" x-show="c.err" x-text="c.err"></span>
                   </div>
@@ -3643,6 +3648,7 @@ function app() {
       { k: 'tien', ic: '💰', t: 'Gia hạn · Đơn mới', hint: 'có tiền — làm trước', cats: ['giahan', 'donmoi'] },
       { k: 'loi', ic: '🛠', t: 'Báo lỗi', hint: 'khách mất pre / chưa vào', cats: ['dead', 'chuaxoa', 'luu', 'renew', 'hethan', 'cho', 'ok', 'khong'] },
       { k: 'mail', ic: '✉️', t: 'Đổi mail · Dính 12th', hint: '', cats: ['doimail', 'k12'] },
+      { k: 'kick', ic: '👢', t: 'Không gia hạn · kick', hint: 'CTV báo khách không gia hạn', cats: ['kick'] },
       { k: 'khac', ic: '🚫', t: 'Hủy · Chưa rõ loại', hint: '', cats: ['huy', 'chon', ''] },
     ],
     cmdDoneOpen: false,
@@ -3661,6 +3667,7 @@ function app() {
       giahan: { ic: '🔁', t: 'Gia hạn', hint: '' },
       donmoi: { ic: '🆕', t: 'Đơn mới', hint: '' },
       huy: { ic: '🚫', t: 'Ghi hủy', hint: '' },
+      kick: { ic: '👢', t: 'Không gia hạn · kick', hint: 'CTV báo khách không gia hạn → xoá khách khỏi nhóm gia đình rồi bấm Kick (data cất xuống cuối sheet, fam thành Còn slot).' },
       chon: { ic: '✋', t: 'Chưa rõ loại', hint: 'Bot không đoán được loại việc → chọn tay trên thẻ.' },
     },
     cmdCat(c) {
@@ -4095,7 +4102,8 @@ function app() {
         const dates = raw.match(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g) || [];
         const code = (/^\s*(\d{2,6})\b/.exec(raw) || [])[1] || '';
         let type = '';
-        if (/(^|[^a-zà-ỹ])h(?:ủy|uỷ|uy)(?![a-zà-ỹ])|hoàn tiền|hoan tien|refund/.test(t)) type = 'huy';
+        if (/(?:không|khong|ko|k)\s*gia\s*h[aạ]n|\bkick\b/.test(t) && emails.length) type = 'kick';
+        else if (/(^|[^a-zà-ỹ])h(?:ủy|uỷ|uy)(?![a-zà-ỹ])|hoàn tiền|hoan tien|refund/.test(t)) type = 'huy';
         else if (K12_RE.test(t)) type = 'k12';
         else if (/đổi|doi |chuyển mail|chuyen mail/.test(t) && emails.length >= 2) type = 'doimail';
         else if (/mất\s*pre|mat\s*pre|mất premium|hết pre|lỗi|\bloi\b|không vào|ko vào|k vào|bị out|bị kick|bị đá|văng|out fam|không xem|ko xem/.test(t) && emails.length) type = 'loi';
@@ -4144,7 +4152,7 @@ function app() {
           if (cus.length) { c.cus = cus[0][1]; c.newEmail = (found.find(x => x[0] !== c.cus.email.toLowerCase() && !(x[1] && !x[1].phuOf)) || [''])[0]; }
           if (cus.length > 1) c.note = 'Cả ' + cus.map(x => x[0]).join(' và ') + ' đều đang là khách: kiểm tra lại trước khi đổi.';
           if (c.cus && c.cus.arch) c.note = 'Khách đang ở vùng lưu cuối sheet (không có slot).';
-        } else if (c.type === 'huy' || c.type === 'loi') {
+        } else if (c.type === 'huy' || c.type === 'loi' || c.type === 'kick') {
           let phuNote = '';
           if (cus.length) c.cus = cus[0][1];
           else { const p = found.find(x => x[1] && x[1].phuOf); if (p) { phuNote = p[0] + ' là mail phụ của ' + p[1].phuOf.email + ' (' + p[1].phuOf.rn + ').'; c.cus = p[1].phuOf.cus; c.note = phuNote; } }
@@ -4238,6 +4246,7 @@ function app() {
       if (c.type === 'giahan') return !!(c.cus && (!c.cus.arch || c.toRow) && (c.base !== 'date' || c.from));
       if (c.type === 'donmoi') return !!(c.emails[0] && c.toRow && String(c.ctv).trim());
       if (c.type === 'huy') return !!c.cus;
+      if (c.type === 'kick') return !!(c.cus && !c.cus.arch && c.cus.row);
       if (c.type === 'loi') return true;
       return false;
     },
@@ -4272,6 +4281,9 @@ function app() {
         } else if (c.type === 'donmoi') {
           r = await this.api({ action: 'newOrder', email: c.emails[0], toRow: Number(c.toRow), buy: c.buy, months: c.months, product: c.product, ctv: String(c.ctv).trim(), mailPhu: '', note: c.code ? 'mã ' + c.code : '', finance: !!c.finance, invited: true, replace: false });
           msg = 'Đơn mới ' + r.email + ' → ' + r.rn + ' · HSD ' + r.hsd;
+        } else if (c.type === 'kick') {
+          r = await this.api({ action: 'vacate', kind: 'kick', reason: 'không gia hạn', row: c.cus.row, email: c.cus.email, autoSync: this.me.role === 'admin' && this.autoSync });
+          msg = 'Kick ' + c.cus.email + ' khỏi ' + (r.rn || c.cus.rn) + ' (không gia hạn), data cất dòng ' + r.archRow;
         } else if (c.type === 'huy') {
           r = await this.api({ action: 'setPhu', row: c.cus.row, email: c.cus.email, mailPhu: this.cmdHuyVal(c) });
           msg = 'Ghi hủy ' + c.cus.email + ' (' + c.cus.rn + ')';

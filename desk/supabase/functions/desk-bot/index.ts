@@ -764,6 +764,8 @@ Công nợ: <code>/${cv0.key}</code> · link sổ: <code>/${cv0.key} link</code>
     // gia hạn / đơn mới → thẻ duyệt cho DNC (công nợ)
     const ln0 = lines.find((l) => l.toLowerCase().includes(e)) || e, k = lineKind(ln0);
     const ln1 = ln0.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ");   // bỏ email trước khi đoán (vd "new.abc@…", "loi@…")
+    // "abc@… không gia hạn / ko gia hạn" → thẻ Kick ở tab Lệnh, không được hiểu nhầm thành gia hạn
+    if (/(?:không|khong|ko|k)\s*gia\s*h[aạ]n/i.test(ln1)) { toQ.push(ln0); out.push(`✖ <b>${esc(e)}</b>: đã ghi không gia hạn, DNC sẽ kick.`); continue; }
     const isOrd = !!(k && TUAN_ORDER.test(ln1) && !TUAN_FIX.test(ln1));
     if (isOrd) {
       if (doneLines.has(ln0)) continue;   // 1 dòng nhiều email (mail chính / MKP…) → chỉ 1 đơn
@@ -826,7 +828,8 @@ async function ghSend(cv: Ctv, force = false) {
   const dash = await tf({ action: "dashboard", ahead: 0 });
   const items: GhItem[] = (dash.renewals || []).filter((r: any) => normCtv(r.ctv) === cv.name && r.email)
     .sort((a: any, b: any) => (a.daysLeft ?? 0) - (b.daysLeft ?? 0)).slice(0, 40)
-    .map((r: any) => ({ e: String(r.email), rn: String(r.rn || ""), hsd: String(r.hsd || ""), d: r.daysLeft ?? null }));
+    .map((r: any) => ({ e: String(r.email), rn: String(r.rn || ""), hsd: String(r.hsd || ""), d: r.daysLeft ?? null }))
+    .filter((it: GhItem) => { const s0 = d.st[ghKey(cv.key, it.e, it.hsd)]; return !(s0 && (s0.st === "ko" || s0.st === "gh")); });   // đã báo không gia hạn / đã gia hạn → không nhắc lại
   d.last[cv.key] = today();
   if (!items.length) { await ghPut(d); return { ok: true, n: 0 }; }
   const bid = cv.key[0] + today().slice(5).replace("-", "") + (force ? Date.now().toString(36).slice(-3) : "");
@@ -860,7 +863,12 @@ async function ghCallback(q: any, bid: string, i: number, a: string) {
   if (prev && prev.st === a) { delete d.st[k]; await ghPut(d); await ans("Đã bỏ đánh dấu"); return edit(); }
   d.st[k] = { st: a as GhSt["st"], at: Date.now(), by }; await ghPut(d);
   await ans(`${it.e}: ${GH_LB[a]}`); await edit();
-  if (a === "ko") await say(`👥 <b>${cv.name}</b>: khách <code>${esc(it.e)}</code> (${esc(it.rn)} · HSD ${esc(it.hsd)}) <b>không gia hạn</b> → kick trên Thay Fam.`, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }]] } }).catch(() => {});
+  if (a === "ko") {
+    // đẩy vào tab Lệnh Thay Fam (thẻ "Không gia hạn · kick") để DNC kick
+    let inQ = true;
+    try { await tf({ action: "queue", op: "add", text: `${it.e} không gia hạn · ${it.rn} · HSD ${it.hsd}`, from: cv.from, src: cv.key }); } catch (e) { inQ = false; console.error("gh ko queue", (e as Error).message); }
+    await say(`👥 <b>${cv.name}</b>: khách <code>${esc(it.e)}</code> (${esc(it.rn)} · HSD ${esc(it.hsd)}) <b>không gia hạn</b> → ${inQ ? "đã vào tab Lệnh, bấm Kick" : "⚠️ chưa vào được tab Lệnh, kick tay"}.`, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } }).catch(() => {});
+  }
 }
 /* ---------- Bot khách lẻ (bot Telegram RIÊNG, token CUS_BOT_TOKEN) ----------
    Hỗ trợ: khách gõ email → trạng thái; lỗi → tab Lệnh (from "Khách lẻ") + báo DNC; Xong / mời lại → bot nhắn lại khách.
