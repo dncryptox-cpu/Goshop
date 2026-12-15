@@ -368,6 +368,14 @@
   .td-a:hover { background:var(--sel); } .td-a.ro { cursor:default; } .td-a.ro:hover { background:none; }
   .td-a .mute { font-size:12px; max-width:55%; }
   .td-go { align-self:flex-start; margin-top:4px; }
+  .td-rn { flex:none; border:1px solid var(--line); background:var(--chip); border-radius:5px; padding:2px 6px; font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--ink); cursor:pointer; }
+  .td-rn:hover { border-color:var(--ink); }
+  .td-acts { display:flex; gap:4px; align-items:center; flex:none; }
+  .td-it.gone { opacity:.5; }
+  .td-gh { background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:8px; margin:2px 0 6px; }
+  .td-gh .chip { font-size:12px; padding:2px 8px; }
+  .td-res { font-size:12px; color:var(--ok); padding:0 0 4px 2px; }
+  .td-card.wide { grid-column:1 / -1; }
   .td-done { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:16px; font-size:12.5px; }
 </style>
 <script src="/appnav.js" defer></script>
@@ -2253,14 +2261,41 @@
         </div>
         <div class="td-grid">
           <template x-for="t in todoTasks().filter(x => x.n)" :key="t.id">
-            <div class="td-card" :class="'tone-' + t.tone">
+            <div class="td-card" :class="'tone-' + t.tone + (t.id === 'gh' ? ' wide' : '')">
               <div class="td-h"><span class="td-ic" x-text="t.ic"></span><b x-text="t.t"></b><span class="grow"></span><span class="td-n" x-text="t.n"></span></div>
               <div class="td-why" x-text="t.why"></div>
               <div class="td-items">
                 <template x-for="(it, i) in t.items.slice(0, todoMore[t.id] ? 100 : 4)" :key="t.id + i">
-                  <div class="td-it">
+                  <div>
+                  <div class="td-it" :class="it.r && (it.r.kicked || it.r.done) && 'gone'">
+                    <button class="td-rn" x-show="!!it.rn" @click="todoRn(it.rn)" :title="'Mở fam ' + it.rn" x-text="it.rn"></button>
                     <button class="td-a" :class="!it.go && 'ro'" @click="it.go && it.go()"><span class="mono ellip" x-text="it.a"></span><span class="mute ellip" x-text="it.b"></span></button>
+                    <template x-if="it.r">
+                      <span class="td-acts">
+                        <span class="badge" :class="it.r.daysLeft < 0 ? 'bad' : (it.r.daysLeft <= 1 ? 'warn' : '')" x-text="it.r.daysLeft < 0 ? 'hết ' + (-it.r.daysLeft) + 'n' : (it.r.daysLeft === 0 ? 'hôm nay' : 'còn ' + it.r.daysLeft + 'n')"></span>
+                        <button class="btn xs" x-show="!it.r.kicked && !it.r.done" @click="copy(renewMsg(it.r), 'Đã copy tin nhắn')" title="Copy tin nhắc gia hạn">Copy</button>
+                        <button class="btn xs pri" x-show="can('renewCus') && !it.r.kicked && !it.r.done" @click="openGh(it.r)">Gia hạn</button>
+                        <button class="btn xs" style="color:var(--bad)" x-show="can('vacate') && !it.r.kicked && !it.r.done" :disabled="!!it.r.kicking" @click="kickCus(null, it.r)" :title="'Không gia hạn: kick khỏi ' + it.rn + ', cất data xuống cuối sheet, fam thành Còn slot'" x-text="it.r.kicking ? '…' : (it.r.kickConfirm ? 'Bấm lần nữa' : 'Kick')"></button>
+                      </span>
+                    </template>
                     <button class="btn xs" x-show="!!it.act" @click="it.act && it.act()" x-text="it.actLb"></button>
+                  </div>
+                  <template x-if="it.r && it.r.gh">
+                    <div class="td-gh">
+                      <div class="row" style="gap:4px;flex-wrap:wrap">
+                        <template x-for="m in [1,3,6,12]" :key="m"><button class="chip" :class="it.r.gh.months===m && 'on'" @click="it.r.gh.months=m" x-text="m + 'th'"></button></template>
+                        <button class="chip" :class="it.r.gh.product==='YoutubePlus' && 'on'" @click="it.r.gh.product = it.r.gh.product==='YoutubePlus' ? 'Youtube' : 'YoutubePlus'">Plus</button>
+                        <template x-for="d in [0,7,30]" :key="d"><button class="chip" :class="it.r.gh.bonus===d && 'on'" @click="it.r.gh.bonus=d" x-text="d ? '+' + d + 'n' : 'Không tặng'"></button></template>
+                        <template x-if="it.r.daysLeft < 0"><span class="row" style="gap:4px"><button class="chip" :class="it.r.gh.base==='hsd' && 'on'" @click="it.r.gh.base='hsd'">Từ HSD cũ</button><button class="chip" :class="it.r.gh.base==='today' && 'on'" @click="it.r.gh.base='today'">Từ hôm nay</button></span></template>
+                      </div>
+                      <div class="row" style="gap:6px;margin-top:6px">
+                        <span class="grow" style="font-size:13px">HSD mới <b x-text="ghPreview(it.r)"></b></span>
+                        <button class="btn xs" @click="it.r.gh=null">Huỷ</button>
+                        <button class="btn xs pri" :disabled="it.r.gh.busy" @click="doGh(it.r)" x-text="it.r.gh.busy ? 'Đang ghi…' : (it.r.gh.confirm ? 'Bấm lần nữa' : 'Ghi gia hạn')"></button>
+                      </div>
+                    </div>
+                  </template>
+                  <div class="td-res" x-show="it.r && (it.r.done || it.r.kicked)" x-text="it.r ? (it.r.kicked ? '✓ Đã kick, slot trống ở ' + it.rn : (it.r.done || '')) : ''"></div>
                   </div>
                 </template>
                 <button class="lnk" style="font-size:12.5px;padding:4px 0" x-show="t.items.length > 4" @click="todoMore = { ...todoMore, [t.id]: !todoMore[t.id] }" x-text="todoMore[t.id] ? 'Thu gọn' : 'Xem thêm ' + (t.items.length - 4)"></button>
@@ -5199,9 +5234,9 @@ function app() {
       const T = [], rn = f => ({ a: f.rn, go: () => this.todoRn(f.rn) }), adm = this.me.role === 'admin', dl = d => d == null ? '' : this.renewLabel(d);
       const now = this.todoSwapNow();
       T.push({ id: 'swap', ic: '🔁', tone: 'bad', t: 'Thay fam', n: now.length, why: 'Fam quá hạn / tới hạn hôm nay / đã xoá nhóm. Vào fam cũ xoá nhóm → lấy FR → Thay fam → mời lại khách.', items: now.map(f => ({ ...rn(f), b: this.tlTag(f) + (this.tlCus(f) ? ' · ' + this.tlCus(f) + ' khách' : '') + (f.daysToRenew > 0 ? '' : ' · ' + dl(f.daysToRenew)) })), go: () => this.flowGoDue(), goLb: 'Mở danh sách Đến hạn' });
+      if (this.me.role !== 'outsource') T.push({ id: 'gh', ic: '🔔', tone: 'warn', t: 'Nhắc gia hạn', n: this.renewals.filter(r => !r.done && !r.kicked).length, why: 'Bấm RN để mở fam, bấm email để mở khách. Gia hạn → ghi luôn. Không gia hạn → Kick (bấm 2 lần).', items: [...this.renewals].sort((a, b) => (a.daysLeft || 0) - (b.daysLeft || 0)).map(r => ({ r, rn: r.rn, a: r.email, b: 'HSD ' + r.hsd + (r.ctv ? ' · ' + r.ctv : ''), go: () => this.todoRn(r.email) })), go: () => this.todoMain({ tab: 'renew' }), goLb: 'Mở Nhắc gia hạn' });
       const need = this.todoFrNeed(), lack = Math.max(0, need - this.frs.length), up = this.tlSrc().filter(f => this.tlKind(f) !== 'ban' && f.daysToRenew > 0 && f.daysToRenew < 7);
       T.push({ id: 'fr', ic: '🧾', tone: lack ? 'bad' : 'info', t: 'Chuẩn bị FR', n: lack ? lack : (up.length ? up.length : 0), why: lack ? '7 ngày tới cần ' + need + ' FR, kho chỉ có ' + this.frs.length + ' → chuẩn bị thêm ' + lack + ' FR (thêm vào FamRenew) trước ngày thay.' : 'Đủ FR (' + this.frs.length + '/' + need + '). Các fam sắp tới hạn trong 7 ngày:', items: up.sort((a, b) => a.daysToRenew - b.daysToRenew).map(f => ({ ...rn(f), b: [dl(f.daysToRenew), f.status, this.tlCus(f) + ' khách'].filter(Boolean).join(' · ') })) });
-      if (this.me.role !== 'outsource') T.push({ id: 'gh', ic: '🔔', tone: 'warn', t: 'Nhắc gia hạn', n: this.renewals.length, why: 'Khách tới HSD. Copy tin nhắn gửi khách; khách báo lại thì note gia hạn.', items: this.renewals.map(r => ({ a: r.email, b: r.rn + ' · HSD ' + r.hsd + (r.ctv ? ' · ' + r.ctv : ''), act: () => this.copy(this.renewMsg(r), 'Đã copy tin nhắn'), actLb: 'Copy tin' })), go: () => this.todoMain({ tab: 'renew' }), goLb: 'Mở Nhắc gia hạn' });
       if (this.can('queue')) T.push({ id: 'cmd', ic: '🛠', tone: 'warn', t: 'Lệnh CTV chờ duyệt', n: this.cmdOpen(), why: 'Gia hạn / đơn mới / đổi mail / báo lỗi từ CTV và bot.', items: this.qOpen.flatMap(q => q.lines.filter((l, i) => !q.res[i]).map(l => ({ a: l, b: '', go: () => this.todoMain({ tabL: 'cmd' }) }))), go: () => this.todoMain({ tabL: 'cmd' }), goLb: 'Mở tab Lệnh' });
       T.push({ id: 'rep', ic: '🚨', tone: 'bad', t: 'Khách báo lỗi', n: this.repFams().length, why: 'Fam có khách báo lỗi / không thấy lời mời. Xoá nhóm & thay fam, hoặc mời lại.', items: this.repFams().map(f => ({ ...rn(f), b: f.status || '' })), go: () => this.todoMain({ tab: 'report' }), goLb: 'Mở Báo lỗi theo fam' });
       if (this.can('slots')) T.push({ id: 'join', ic: '🔎', tone: 'info', t: 'Kiểm tra ai đã join', n: this.checkDue().length, why: 'Đã mời ≥' + this.slotPendingH + 'h. Vào fam xem ai đã vào, ai chưa thì mời lại.', items: this.checkDue().map(f => rn(f)), go: () => { this.todoMain({ tab: 'slots', slotFilter: 'late' }); this.once('slots'); }, goLb: 'Mở Chờ kiểm tra' });
