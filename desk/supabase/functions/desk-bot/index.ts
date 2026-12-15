@@ -795,7 +795,7 @@ Công nợ: <code>/${cv0.key}</code> · link sổ: <code>/${cv0.key} link</code>
    Trạng thái lưu desk_docs settings/ctv_gh theo CTV|email|HSD (HSD đổi = chu kỳ mới, trạng thái tự trống). Thay Fam đọc qua ?ctv_gh=1. */
 type GhSt = { st: "msg" | "wait" | "ko" | "gh"; at: number; by: string; months?: number };
 type GhItem = { e: string; rn: string; hsd: string; d: number | null };
-type GhDoc = { st: Record<string, GhSt>; b: Record<string, { cv: string; chat: string; mid: number; date: string; items: GhItem[] }>; last?: Record<string, string> };
+type GhDoc = { st: Record<string, GhSt>; b: Record<string, { cv: string; chat: string; mid: number; date: string; items: GhItem[]; v?: number }>; last?: Record<string, string> };
 const GH_LB: Record<string, string> = { msg: "📩 đã nhắn khách", wait: "⏳ chờ khách rep", ko: "✖ không gia hạn", gh: "✅ gia hạn" };
 const ghKey = (cv: string, e: string, hsd: string) => cv + "|" + e.toLowerCase() + "|" + hsd;
 async function ghGet(): Promise<GhDoc> { const d = await docGet<GhDoc>("ctv_gh", { st: {}, b: {} }); d.st ||= {}; d.b ||= {}; return d; }
@@ -805,27 +805,25 @@ async function ghPut(d: GhDoc) {
   const bs = Object.keys(d.b).sort((x, y) => (d.b[x].date < d.b[y].date ? -1 : 1)); for (const k of bs.slice(0, Math.max(0, bs.length - 20))) delete d.b[k];
   await docPut("ctv_gh", d);
 }
-const GH_IC: Record<string, string> = { msg: "📩", wait: "⏳", ko: "✖", gh: "✅" };
-function ghText(cv: Ctv, bt: { date: string; items: GhItem[] }, d: GhDoc) {
-  const dd = bt.date.slice(8, 10) + "/" + bt.date.slice(5, 7), n: Record<string, number> = { gh: 0, ko: 0, wait: 0, msg: 0 };
-  let none = 0;
-  for (const it of bt.items) { const s0 = d.st[ghKey(cv.key, it.e, it.hsd)]; if (s0) n[s0.st]++; else none++; }
-  return `📅 <b>Khách ${cv.name} tới hạn gia hạn · ${dd}</b>\n${bt.items.length} khách · ✅ ${n.gh} · ✖ ${n.ko} · ⏳ ${n.wait} · 📩 ${n.msg} · ⬜ ${none} chưa xử lý\n\nBấm vào khách bên dưới → chọn: 📩 đã nhắn · ⏳ chờ rep · ✖ không gia hạn · ✅ gia hạn`;
+/* Mỗi khách 1 tin riêng (email đầy đủ + nút ngay dưới) — dễ nhìn trên điện thoại. Telegram giới hạn ~20 tin/phút/nhóm → gửi cách 3,2s, chạy nền. */
+const ghLeft = (d: number | null) => d == null ? "" : d < 0 ? `🔴 Hết ${-d} ngày` : d === 0 ? "🟠 Hết hôm nay" : d <= 3 ? `🟡 Còn ${d} ngày` : `Còn ${d} ngày`;
+const hhmm = (t: number) => new Date(t + TZ_MS).toISOString().slice(11, 16);
+function ghItemText(it: GhItem, s0?: GhSt) {
+  return `<b>${ghLeft(it.d)}</b> · ${esc(it.rn)}\n<code>${esc(it.e)}</code>\nHSD ${esc(it.hsd)}` + (s0 ? `\n→ <b>${GH_LB[s0.st]}${s0.st === "gh" && s0.months ? " " + s0.months + "th" : ""}</b> · ${esc(s0.by)} ${hhmm(s0.at)}` : "");
 }
-/* mỗi khách 1 nút (icon trạng thái + email + còn/hết bao lâu); bấm → hàng đó mở ra các lựa chọn */
-function ghKb(bid: string, bt: { cv: string; items: GhItem[] }, d: GhDoc, pick = -1, months = false) {
-  const rows: any[] = [];
-  bt.items.forEach((it, i) => {
-    const s0 = d.st[ghKey(bt.cv, it.e, it.hsd)], left = it.d == null ? "" : it.d < 0 ? ` · hết ${-it.d}n` : it.d === 0 ? " · hết hôm nay" : ` · còn ${it.d}n`;
-    const local = it.e.split("@")[0], nm = local.length > 20 ? local.slice(0, 19) + "…" : local;
-    rows.push([{ text: `${s0 ? GH_IC[s0.st] : "⬜"} ${i + 1}. ${nm}${left}${s0?.st === "gh" && s0.months ? " · " + s0.months + "th" : ""}`, callback_data: `rg:${bid}:${i}:${i === pick ? "c" : "o"}` }]);
-    if (i !== pick) return;
-    if (months) rows.push([{ text: "3 tháng", callback_data: `rg:${bid}:${i}:3` }, { text: "6 tháng", callback_data: `rg:${bid}:${i}:6` }, { text: "12 tháng", callback_data: `rg:${bid}:${i}:12` }], [{ text: "↩ Quay lại", callback_data: `rg:${bid}:${i}:o` }]);
-    else rows.push([{ text: "📩 Đã nhắn", callback_data: `rg:${bid}:${i}:msg` }, { text: "⏳ Chờ rep", callback_data: `rg:${bid}:${i}:wait` }], [{ text: "✖ Không GH", callback_data: `rg:${bid}:${i}:ko` }, { text: "✅ Gia hạn", callback_data: `rg:${bid}:${i}:gh` }]);
-  });
-  return { inline_keyboard: rows };
+function ghItemKb(bid: string, i: number, s0?: GhSt, months = false) {
+  if (s0 && (s0.st === "ko" || s0.st === "gh")) return { inline_keyboard: [] };
+  if (months) return { inline_keyboard: [[{ text: "3 tháng", callback_data: `rg:${bid}:${i}:3` }, { text: "6 tháng", callback_data: `rg:${bid}:${i}:6` }, { text: "12 tháng", callback_data: `rg:${bid}:${i}:12` }], [{ text: "↩ Quay lại", callback_data: `rg:${bid}:${i}:x` }]] };
+  const on = (k: string, t: string) => (s0?.st === k ? "✔ " : "") + t;
+  return { inline_keyboard: [[{ text: on("msg", "📩 Đã nhắn"), callback_data: `rg:${bid}:${i}:msg` }, { text: on("wait", "⏳ Chờ rep"), callback_data: `rg:${bid}:${i}:wait` }], [{ text: "✖ Không GH", callback_data: `rg:${bid}:${i}:ko` }, { text: "✅ Gia hạn", callback_data: `rg:${bid}:${i}:gh` }]] };
 }
-/* gửi list 1 CTV (force: gửi lại dù hôm nay đã gửi) */
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function ttgSlow(body: Record<string, unknown>) {
+  let r = await ttg("sendMessage", body);
+  if (!r?.ok && r?.parameters?.retry_after) { await sleep((r.parameters.retry_after + 1) * 1000); r = await ttg("sendMessage", body); }
+  return r;
+}
+/* gửi list 1 CTV (force: gửi lại dù hôm nay đã gửi). Trả số khách ngay, phần gửi từng tin chạy nền */
 async function ghSend(cv: Ctv, force = false) {
   const chat = await ctvGroup(cv); if (!chat) return { ok: false, error: `chưa nối nhóm ${cv.name}` };
   const d = await ghGet(); d.last ||= {};
@@ -837,36 +835,47 @@ async function ghSend(cv: Ctv, force = false) {
     .filter((it: GhItem) => { const s0 = d.st[ghKey(cv.key, it.e, it.hsd)]; return !(s0 && (s0.st === "ko" || s0.st === "gh")); });   // đã báo không gia hạn / đã gia hạn → không nhắc lại
   d.last[cv.key] = today();
   if (!items.length) { await ghPut(d); return { ok: true, n: 0 }; }
-  const bid = cv.key[0] + today().slice(5).replace("-", "") + (force ? Date.now().toString(36).slice(-3) : "");
-  const bt = { cv: cv.key, chat, mid: 0, date: today(), items };
-  const r = await ttg("sendMessage", { chat_id: chat, text: ghText(cv, bt, d), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: ghKb(bid, bt, d) });
-  if (!r?.ok) return { ok: false, error: r?.description || "không gửi được" };
-  bt.mid = r.result.message_id; d.b[bid] = bt; await ghPut(d);
+  const bid = cv.key[0] + today().slice(5).replace("-", "") + Date.now().toString(36).slice(-3);
+  const bt = { cv: cv.key, chat, mid: 0, date: today(), items, v: 2 };
+  const dd = bt.date.slice(8, 10) + "/" + bt.date.slice(5, 7);
+  const h = await ttgSlow({ chat_id: chat, text: `📅 <b>Khách ${cv.name} tới hạn gia hạn · ${dd}</b>\n${items.length} khách — mỗi khách 1 tin bên dưới, bấm nút ngay dưới tin đó.`, parse_mode: "HTML" });
+  if (!h?.ok) return { ok: false, error: h?.description || "không gửi được" };
+  bt.mid = h.result.message_id; d.b[bid] = bt as any; await ghPut(d);
+  const job = (async () => {
+    for (let i = 0; i < items.length; i++) {
+      await sleep(3200);
+      const s0 = d.st[ghKey(cv.key, items[i].e, items[i].hsd)];
+      const r = await ttgSlow({ chat_id: chat, text: ghItemText(items[i], s0), parse_mode: "HTML", reply_markup: ghItemKb(bid, i, s0) }).catch(() => null);
+      if (!r?.ok) console.error("gh item", cv.key, items[i].e, r?.description);
+    }
+  })();
+  if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(job); else await job;
   return { ok: true, n: items.length };
 }
 async function ghDaily() { for (const cv of Object.values(CTVS)) { try { await ghSend(cv); } catch (e) { console.error("gh", cv.key, (e as Error).message); await say(`⚠️ Gửi list gia hạn cho nhóm ${cv.name} lỗi: ${esc((e as Error).message)}`).catch(() => {}); } } }
 async function ghCallback(q: any, bid: string, i: number, a: string) {
   const ans = (t: string) => tg("answerCallbackQuery", { callback_query_id: q.id, text: t });
-  const d = await ghGet(), bt = d.b[bid], it = bt?.items[i];
+  const d = await ghGet(), bt = d.b[bid] as any, it: GhItem | undefined = bt?.items[i];
   if (!bt || !it) return ans("Danh sách cũ, không còn dữ liệu");
+  if (!bt.v) return ans("Tin cũ — dùng các tin từng khách mới gửi bên dưới");
   const cv = cvOf(bt.cv), k = ghKey(cv.key, it.e, it.hsd), by = [q.from.first_name, q.from.last_name].filter(Boolean).join(" ") || "CTV";
-  const edit = (pick = -1, months = false) => tg("editMessageText", { chat_id: bt.chat, message_id: bt.mid, text: ghText(cv, bt, d), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: ghKb(bid, bt, d, pick, months) }).catch(() => {});
-  if (a === "o") { await ans(it.e); return edit(i); }
-  if (a === "c" || a === "x") { await ans(""); return edit(); }
-  if (a === "gh") { await ans(`${it.e}: chọn số tháng`); return edit(i, true); }
+  const edit = (months = false) => tg("editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: ghItemText(it, d.st[k]), parse_mode: "HTML", reply_markup: ghItemKb(bid, i, d.st[k], months) }).catch(() => {});
+  const cur = d.st[k];
+  if (cur && (cur.st === "ko" || cur.st === "gh")) { await ans("Khách này đã xử lý rồi"); return edit(); }
+  if (a === "gh") { await ans("Chọn số tháng"); return edit(true); }
+  if (a === "x") { await ans(""); return edit(); }
   if (["3", "6", "12"].includes(a)) {
     await ans(`Đang ghi gia hạn ${a}th…`);
     const ln = `${it.e} gia hạn ${a}th`, kk = lineKind(ln);
     let msg = "";
-    try { msg = kk ? (await tuanOrder({ chat: { id: Number(bt.chat) }, message_id: bt.mid }, ln, kk, cv)) || "" : ""; }
+    try { msg = kk ? (await tuanOrder({ chat: { id: Number(q.message.chat.id) }, message_id: q.message.message_id }, ln, kk, cv)) || "" : ""; }
     catch (e) { msg = `⚠️ <b>${esc(it.e)}</b>: chưa ghi được gia hạn (${esc((e as Error).message)}), đợi DNC check.`; }
     if (!msg) { try { await tf({ action: "queue", op: "add", text: ln, from: cv.from, src: cv.key }); msg = `✅ <b>${esc(it.e)}</b>: đã nhận thông tin gia hạn ${a}th, đã báo DNC.`; } catch (_) { msg = `⚠️ <b>${esc(it.e)}</b>: chưa vào được Thay Fam, đợi DNC check.`; } }
     d.st[k] = { st: "gh", at: Date.now(), by, months: Number(a) }; await ghPut(d); await edit();
-    return ctvSay(cv, msg, { reply_parameters: { message_id: bt.mid, allow_sending_without_reply: true } });
+    return ctvSay(cv, msg, { reply_parameters: { message_id: q.message.message_id, allow_sending_without_reply: true } });
   }
   if (!["msg", "wait", "ko"].includes(a)) return ans("");
-  const prev = d.st[k];
-  if (prev && prev.st === a) { delete d.st[k]; await ghPut(d); await ans("Đã bỏ đánh dấu"); return edit(); }
+  if (cur && cur.st === a) { delete d.st[k]; await ghPut(d); await ans("Đã bỏ đánh dấu"); return edit(); }
   d.st[k] = { st: a as GhSt["st"], at: Date.now(), by }; await ghPut(d);
   await ans(`${it.e}: ${GH_LB[a]}`); await edit();
   if (a === "ko") {
