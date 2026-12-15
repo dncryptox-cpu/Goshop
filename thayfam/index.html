@@ -347,6 +347,8 @@
   .fp-h { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   .fp-login { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; font-size:13.5px; margin:6px 0 10px; padding:8px 10px; background:var(--soft); border:1px solid var(--line); border-radius:8px; }
   .rn-mail { border:0; background:none; padding:0; font:inherit; color:inherit; cursor:pointer; text-align:left; } .rn-mail:hover { text-decoration:underline; }
+  .gh-st { margin-left:6px; font-size:12px; padding:1px 7px; border-radius:99px; background:var(--chip); color:var(--ink); white-space:nowrap; }
+  .gh-st.g-ko { background:color-mix(in srgb, var(--bad) 14%, var(--card)); color:var(--bad); } .gh-st.g-gh { background:color-mix(in srgb, var(--ok) 14%, var(--card)); color:var(--ok); } .gh-st.g-wait { color:var(--warn); }
   .fp-otp { font-size:17px; letter-spacing:.04em; }
   .fp-c { border-top:1px solid var(--line); padding:8px 4px; }
   .fp-c.me { background:color-mix(in srgb, var(--warn) 10%, var(--card)); border-radius:6px; }
@@ -2218,14 +2220,16 @@
             <button class="chip" :class="ctvFilter===c && 'on'" @click="ctvFilter=c" x-text="c + ' (' + renewals.filter(r=>r.ctv===c).length + ')'"></button>
           </template>
         </div>
-        <div class="row" x-show="can('sendMail') && filteredRenewals().length" style="margin-bottom:8px"><button class="btn sm" @click="filteredRenewals().forEach(r => { if (!mailSel[lcm(r.email)]) toggleMail(r.email, r.rn, r.hsd) })">✉ Chọn tất cả đang hiện</button></div>
+        <div class="row" x-show="filteredRenewals().length" style="margin-bottom:8px;gap:6px;flex-wrap:wrap"><button class="btn sm" x-show="can('sendMail')" @click="filteredRenewals().forEach(r => { if (!mailSel[lcm(r.email)]) toggleMail(r.email, r.rn, r.hsd) })">✉ Chọn tất cả đang hiện</button>
+          <button class="btn sm" x-show="me.role==='admin' && ctvKey(ctvFilter)" :disabled="gh.busy" @click="ghSendNow(ctvKey(ctvFilter))" :title="'Gửi list gia hạn của ' + ctvFilter + ' vào nhóm Telegram (bot tự gửi mỗi sáng 8h)'" x-text="gh.busy ? 'Đang gửi…' : '📤 Gửi list vào nhóm ' + ctvFilter"></button>
+          <span class="mute" style="font-size:12.5px" x-show="gh.msg" x-text="gh.msg"></span></div>
         <template x-if="filteredRenewals().length===0"><div class="empty">Không có khách cần nhắc.</div></template>
         <template x-for="r in filteredRenewals()" :key="r.rn + r.email">
           <div>
           <div class="card row" :style="r.gh ? 'margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0' : ''">
             <div class="grow" style="cursor:pointer" @click="if (!$event.target.closest('input,button')) famPop(r.rn, r.email)" :title="'Bấm để xem fam ' + r.rn">
               <div class="mono ellip"><input type="checkbox" x-show="can('sendMail')" style="margin-right:6px" :checked="!!mailSel[lcm(r.email)]" @change="toggleMail(r.email, r.rn, r.hsd)" title="Chọn để gửi mail"><button class="rn-mail" @click="famPop(r.rn, r.email)" :title="'Xem fam ' + r.rn" x-text="r.email"></button><span class="badge" x-show="mailLog[lcm(r.email)]" style="margin-left:6px;cursor:pointer" :title="mailTip(r.email)" @click="mailInfo = mailInfo === lcm(r.email) ? '' : lcm(r.email)" x-text="'✉ ' + (mailLog[lcm(r.email)] || {}).at"></span><div class="mute" style="font-size:12px;white-space:pre-wrap;font-family:inherit" x-show="mailInfo && mailInfo === lcm(r.email)" x-text="mailTip(r.email)"></div></div>
-              <div class="mute" style="font-size:13px"><button class="td-rn" @click="famPop(r.rn, r.email)" :title="'Xem fam ' + r.rn" x-text="r.rn"></button> · HSD <span x-text="r.hsd"></span> · CTV <span x-text="r.ctv || '—'"></span></div>
+              <div class="mute" style="font-size:13px"><button class="td-rn" @click="famPop(r.rn, r.email)" :title="'Xem fam ' + r.rn" x-text="r.rn"></button> · HSD <span x-text="r.hsd"></span> · CTV <span x-text="r.ctv || '—'"></span><span class="gh-st" :class="'g-' + ghOf(r).st" x-show="ghOf(r)" x-text="ghOf(r) ? ghLb(ghOf(r)) : ''" :title="ghOf(r) ? 'CTV bấm trên Telegram · ' + new Date(ghOf(r).at).toLocaleString('vi-VN') : ''"></span></div>
             </div>
             <span class="badge" :class="r.daysLeft<0 ? 'bad' : (r.daysLeft<=3 ? 'warn' : '')" x-text="r.daysLeft<0 ? 'Hết hạn ' + (-r.daysLeft) + ' ngày' : (r.daysLeft===0 ? 'Hết hạn hôm nay' : 'Còn ' + r.daysLeft + ' ngày')"></span>
             <button class="btn sm" @click="copy(renewMsg(r), 'Đã copy tin nhắn')">Copy tin nhắn</button>
@@ -3145,6 +3149,7 @@ const CTV_GROUPS = {
   tuan: { name: 'Tuấn', code: 'Tuan', from: 'Nhóm Tuấn', re: /^tu[aấ]n/i },
   vuong: { name: 'Vương', code: 'Vương', from: 'Nhóm Vương', re: /^v[uư][oơ]ng/i },
 };
+const CTV_GH_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/desk-bot?ctv_gh=1';
 const TUAN_ACT_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/desk-bot?tuan_act=1';
 
 const PRICES = [['1 tháng', '30k'], ['3 tháng', '80k'], ['6 tháng', '150k'], ['12 tháng', '280k']];
@@ -3161,7 +3166,7 @@ function app() {
     cmdText: '', cmdF: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
-    tlDays: 7, tlOnlyCus: false, todoMore: {}, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
+    tlDays: 7, tlOnlyCus: false, todoMore: {}, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, gh: { st: {}, busy: false, msg: '', at: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
     view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
     slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, wq: [], wqFail: [], wqOpen: false, wqRun: false, wPending: 0, wRetry: null, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
     mailTpl: {
@@ -3221,6 +3226,7 @@ function app() {
     },
     onTab(t) {
       lsSet('tf_tabR', t);
+      if (t === 'renew') this.ghLoad();
 
       if (t === 'slots' && this._slotsStale && !this.slotsLoading) { this._slotsStale = false; this.bg(() => this.loadSlots()); }
       if (t === 'sync' && this._reviewStale && this.can('review')) { this._reviewStale = false; this.bg(() => this.loadReview()); }
@@ -3516,7 +3522,7 @@ function app() {
       try {
         const d = await this.api({ action: 'dashboard', ahead: this.ahead });
         this.snapSave('dash', d);
-        this.today = d.today; this.due = d.due; this.reported = d.reported || []; this.renewals = d.renewals;
+        this.today = d.today; this.due = d.due; this.reported = d.reported || []; this.renewals = d.renewals; this.ghLoad();
         this.wqReapply();
         this.me = d.me || { name: 'Admin', role: 'admin', perms: [] };
         if (d.openNotes !== null && d.openNotes !== undefined) this.openNotes = d.openNotes;
@@ -5257,6 +5263,20 @@ function app() {
       this.swap.fr = this.frs[0] || null; this.swap.renewEdit = ''; this.swap.newTwofa = (this.swap.fr && this.swap.fr.ccTwofa) || ''; this.swap.editTwofa = false; this.swap.later2fa = false;
       this.swap.newTwofa = '';
       this.tickOtp();
+    },
+    // trạng thái CTV bấm trên list gia hạn trong nhóm Telegram (desk-bot ?ctv_gh)
+    async ghLoad(force) {
+      if (this.me.role !== 'admin' || (!force && Date.now() - this.gh.at < 60000)) return;
+      this.gh.at = Date.now();
+      try { const r = await fetch(CTV_GH_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass: this.pass, op: 'list' }) }).then(x => x.json()); if (r.ok) this.gh.st = r.st || {}; } catch (e) {}
+    },
+    ghOf(r) { const k = this.ctvKey(r.ctv); return k ? this.gh.st[k + '|' + String(r.email || '').toLowerCase() + '|' + r.hsd] || null : null; },
+    ghLb(g) { return ({ msg: '📩 CTV đã nhắn', wait: '⏳ chờ khách rep', ko: '✖ không gia hạn', gh: '✅ CTV báo gia hạn' + (g.months ? ' ' + g.months + 'th' : '') })[g.st] || g.st; },
+    async ghSendNow(key) {
+      this.gh.busy = true; this.gh.msg = '';
+      try { const r = await fetch(CTV_GH_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass: this.pass, op: 'send', ctv: key }) }).then(x => x.json()); this.gh.msg = r.ok ? (r.n ? '✓ Đã gửi ' + r.n + ' khách vào nhóm' : 'Không có khách nào để gửi') : 'Lỗi: ' + (r.error || ''); }
+      catch (e) { this.gh.msg = 'Lỗi: ' + e.message; }
+      this.gh.busy = false; setTimeout(() => { this.gh.msg = ''; }, 6000);
     },
     // popup xem nhanh 1 fam (từ nhắc gia hạn / dashboard): khách trong fam + gia hạn / kick tại chỗ
     famPop(rn, email) {

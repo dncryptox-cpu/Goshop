@@ -518,6 +518,7 @@ async function digest() {
   const deskText = (L.late.length || L.dueToday.length || L.fresh.length) ? `${L.later ? `<i>${L.later} mục hẹn sau/đang chờ</i>\n` : ""}${L.text}` : "";
   await sendBrief(deskText);
   try { await coachMorning(); } catch (e) { console.error("coach morning", (e as Error).message); await say(`⚠️ Trợ lý mục tiêu chưa lên được 3 việc: ${esc((e as Error).message)}`).catch(() => {}); }
+  try { await ghDaily(); } catch (e) { console.error("gh daily", (e as Error).message); }
   try { await cusRemind(); } catch (e) { console.error("cus remind", (e as Error).message); await say(`⚠️ Nhắc đến hạn qua bot khách lỗi: ${esc((e as Error).message)}`).catch(() => {}); }
   return { sent: true };
 }
@@ -785,6 +786,81 @@ Công nợ: <code>/${cv0.key}</code> · link sổ: <code>/${cv0.key} link</code>
     await say(`👥 <b>${cv.name} báo</b> (${toQ.length}) — đã vào tab Lệnh Thay Fam:\n${esc(toQ.join("\n"))}`, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } }).catch(() => {});
   }
   return tuanSay(out.join("\n\n"), { reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
+}
+/* ---------- Danh sách nhắc gia hạn cho nhóm CTV (Tuấn, Vương…) ----------
+   Mỗi sáng (trong digest) bot gửi vào nhóm CTV 1 tin: khách của CTV đó tới / quá HSD (lấy từ Thay Fam dashboard → renewals).
+   Mỗi khách 1 hàng nút: 📩 Đã nhắn · ⏳ Chờ rep · ✖ Ko GH · ✅ GH (chọn 3/6/12th → đi đúng luồng gia hạn như CTV gõ tay).
+   Trạng thái lưu desk_docs settings/ctv_gh theo CTV|email|HSD (HSD đổi = chu kỳ mới, trạng thái tự trống). Thay Fam đọc qua ?ctv_gh=1. */
+type GhSt = { st: "msg" | "wait" | "ko" | "gh"; at: number; by: string; months?: number };
+type GhItem = { e: string; rn: string; hsd: string; d: number | null };
+type GhDoc = { st: Record<string, GhSt>; b: Record<string, { cv: string; chat: string; mid: number; date: string; items: GhItem[] }>; last?: Record<string, string> };
+const GH_LB: Record<string, string> = { msg: "📩 đã nhắn khách", wait: "⏳ chờ khách rep", ko: "✖ không gia hạn", gh: "✅ gia hạn" };
+const ghKey = (cv: string, e: string, hsd: string) => cv + "|" + e.toLowerCase() + "|" + hsd;
+async function ghGet(): Promise<GhDoc> { const d = await docGet<GhDoc>("ctv_gh", { st: {}, b: {} }); d.st ||= {}; d.b ||= {}; return d; }
+async function ghPut(d: GhDoc) {
+  const old = Date.now() - 45 * 864e5;
+  for (const k of Object.keys(d.st)) if (d.st[k].at < old) delete d.st[k];
+  const bs = Object.keys(d.b).sort((x, y) => (d.b[x].date < d.b[y].date ? -1 : 1)); for (const k of bs.slice(0, Math.max(0, bs.length - 20))) delete d.b[k];
+  await docPut("ctv_gh", d);
+}
+function ghText(cv: Ctv, bt: { date: string; items: GhItem[] }, d: GhDoc) {
+  const dd = bt.date.slice(8, 10) + "/" + bt.date.slice(5, 7);
+  const L = bt.items.map((it, i) => {
+    const s = d.st[ghKey(cv.key, it.e, it.hsd)];
+    const left = it.d == null ? "" : it.d < 0 ? ` (hết ${-it.d}n)` : it.d === 0 ? " (hết hôm nay)" : ` (còn ${it.d}n)`;
+    return `${i + 1}. <code>${esc(it.e)}</code> · ${esc(it.rn)} · HSD ${esc(it.hsd)}${left}\n    → ${s ? GH_LB[s.st] + (s.st === "gh" && s.months ? " " + s.months + "th" : "") : "⬜ chưa xử lý"}`;
+  });
+  const done = bt.items.filter((it) => d.st[ghKey(cv.key, it.e, it.hsd)]).length;
+  return `📅 <b>Khách ${cv.name} tới hạn gia hạn · ${dd}</b> (${done}/${bt.items.length} đã cập nhật)\nBấm nút theo số thứ tự: 📩 đã nhắn · ⏳ chờ rep · ✖ không gia hạn · ✅ gia hạn\n\n${L.join("\n")}`;
+}
+function ghKb(bid: string, bt: { items: GhItem[] }, pick = -1) {
+  return { inline_keyboard: bt.items.map((_, i) => i === pick
+    ? [{ text: `${i + 1} · 3th`, callback_data: `rg:${bid}:${i}:3` }, { text: "6th", callback_data: `rg:${bid}:${i}:6` }, { text: "12th", callback_data: `rg:${bid}:${i}:12` }, { text: "↩ Thôi", callback_data: `rg:${bid}:${i}:x` }]
+    : [{ text: `${i + 1} 📩`, callback_data: `rg:${bid}:${i}:msg` }, { text: "⏳ Chờ", callback_data: `rg:${bid}:${i}:wait` }, { text: "✖ Ko GH", callback_data: `rg:${bid}:${i}:ko` }, { text: "✅ GH", callback_data: `rg:${bid}:${i}:gh` }]) };
+}
+/* gửi list 1 CTV (force: gửi lại dù hôm nay đã gửi) */
+async function ghSend(cv: Ctv, force = false) {
+  const chat = await ctvGroup(cv); if (!chat) return { ok: false, error: `chưa nối nhóm ${cv.name}` };
+  const d = await ghGet(); d.last ||= {};
+  if (!force && d.last[cv.key] === today()) return { ok: true, skipped: "đã gửi hôm nay" };
+  const dash = await tf({ action: "dashboard", ahead: 0 });
+  const items: GhItem[] = (dash.renewals || []).filter((r: any) => normCtv(r.ctv) === cv.name && r.email)
+    .sort((a: any, b: any) => (a.daysLeft ?? 0) - (b.daysLeft ?? 0)).slice(0, 40)
+    .map((r: any) => ({ e: String(r.email), rn: String(r.rn || ""), hsd: String(r.hsd || ""), d: r.daysLeft ?? null }));
+  d.last[cv.key] = today();
+  if (!items.length) { await ghPut(d); return { ok: true, n: 0 }; }
+  const bid = cv.key[0] + today().slice(5).replace("-", "") + (force ? Date.now().toString(36).slice(-3) : "");
+  const bt = { cv: cv.key, chat, mid: 0, date: today(), items };
+  const r = await ttg("sendMessage", { chat_id: chat, text: ghText(cv, bt, d), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: ghKb(bid, bt) });
+  if (!r?.ok) return { ok: false, error: r?.description || "không gửi được" };
+  bt.mid = r.result.message_id; d.b[bid] = bt; await ghPut(d);
+  return { ok: true, n: items.length };
+}
+async function ghDaily() { for (const cv of Object.values(CTVS)) { try { await ghSend(cv); } catch (e) { console.error("gh", cv.key, (e as Error).message); await say(`⚠️ Gửi list gia hạn cho nhóm ${cv.name} lỗi: ${esc((e as Error).message)}`).catch(() => {}); } } }
+async function ghCallback(q: any, bid: string, i: number, a: string) {
+  const ans = (t: string) => tg("answerCallbackQuery", { callback_query_id: q.id, text: t });
+  const d = await ghGet(), bt = d.b[bid], it = bt?.items[i];
+  if (!bt || !it) return ans("Danh sách cũ, không còn dữ liệu");
+  const cv = cvOf(bt.cv), k = ghKey(cv.key, it.e, it.hsd), by = [q.from.first_name, q.from.last_name].filter(Boolean).join(" ") || "CTV";
+  const edit = (pick = -1) => tg("editMessageText", { chat_id: bt.chat, message_id: bt.mid, text: ghText(cv, bt, d), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: ghKb(bid, bt, pick) }).catch(() => {});
+  if (a === "gh") { await ans(`${it.e}: chọn số tháng`); return edit(i); }
+  if (a === "x") { await ans(""); return edit(); }
+  if (["3", "6", "12"].includes(a)) {
+    await ans(`Đang ghi gia hạn ${a}th…`);
+    const ln = `${it.e} gia hạn ${a}th`, kk = lineKind(ln);
+    let msg = "";
+    try { msg = kk ? (await tuanOrder({ chat: { id: Number(bt.chat) }, message_id: bt.mid }, ln, kk, cv)) || "" : ""; }
+    catch (e) { msg = `⚠️ <b>${esc(it.e)}</b>: chưa ghi được gia hạn (${esc((e as Error).message)}), đợi DNC check.`; }
+    if (!msg) { try { await tf({ action: "queue", op: "add", text: ln, from: cv.from, src: cv.key }); msg = `✅ <b>${esc(it.e)}</b>: đã nhận thông tin gia hạn ${a}th, đã báo DNC.`; } catch (_) { msg = `⚠️ <b>${esc(it.e)}</b>: chưa vào được Thay Fam, đợi DNC check.`; } }
+    d.st[k] = { st: "gh", at: Date.now(), by, months: Number(a) }; await ghPut(d); await edit();
+    return ctvSay(cv, msg, { reply_parameters: { message_id: bt.mid, allow_sending_without_reply: true } });
+  }
+  if (!["msg", "wait", "ko"].includes(a)) return ans("");
+  const prev = d.st[k];
+  if (prev && prev.st === a) { delete d.st[k]; await ghPut(d); await ans("Đã bỏ đánh dấu"); return edit(); }
+  d.st[k] = { st: a as GhSt["st"], at: Date.now(), by }; await ghPut(d);
+  await ans(`${it.e}: ${GH_LB[a]}`); await edit();
+  if (a === "ko") await say(`👥 <b>${cv.name}</b>: khách <code>${esc(it.e)}</code> (${esc(it.rn)} · HSD ${esc(it.hsd)}) <b>không gia hạn</b> → kick trên Thay Fam.`, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }]] } }).catch(() => {});
 }
 /* ---------- Bot khách lẻ (bot Telegram RIÊNG, token CUS_BOT_TOKEN) ----------
    Hỗ trợ: khách gõ email → trạng thái; lỗi → tab Lệnh (from "Khách lẻ") + báo DNC; Xong / mời lại → bot nhắn lại khách.
@@ -2884,6 +2960,7 @@ const CORS = { "Access-Control-Allow-Origin": "https://godnc.com", "Access-Contr
 async function handle(u: any) {
   if (u.callback_query) {
     const q = u.callback_query;
+    if (String(q.data || "").startsWith("rg:")) { const [, gb, gi, ga] = String(q.data).split(":"); return ghCallback(q, gb, Number(gi) || 0, ga); }
     if (String(q.from.id) !== CHAT) return;
     if (q.data === "noop") return tg("answerCallbackQuery", { callback_query_id: q.id });
     if (String(q.data || "").startsWith("sp:")) { const [, sa, sid] = String(q.data).split(":"); return spCallback(q, sa, sid); }
@@ -3089,6 +3166,18 @@ Deno.serve(async (req) => {
       catch (e) { return new Response(JSON.stringify({ ok: false, error: (e as Error).message }), { headers: H }); }
     }
     // ---- bot nhóm Tuấn ----
+    if (url.searchParams.has("ctv_gh")) {
+      // Thay Fam: đọc trạng thái CTV bấm trên list gia hạn (op list) / gửi lại list vào nhóm (op send)
+      if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+      const J = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+      const b = await req.json().catch(() => ({}));
+      const pass = Deno.env.get("TF_PASS") || "";
+      if (!pass || b.pass !== pass) return J({ ok: false, error: "sai mật khẩu" }, 403);
+      try {
+        if (b.op === "send") return J(await ghSend(cvOf(b.ctv), true));
+        const d = await ghGet(); return J({ ok: true, st: d.st, last: d.last || {} });
+      } catch (e) { return J({ ok: false, error: (e as Error).message }); }
+    }
     if (url.searchParams.has("tuan_notify")) {
       // Thay Fam gọi khi DNC bấm Xong / ghi nhận thay fam. Xác thực bằng mật khẩu Thay Fam (TF_PASS).
       if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
