@@ -808,8 +808,11 @@ async function ghPut(d: GhDoc) {
 /* Mỗi khách 1 tin riêng (email đầy đủ + nút ngay dưới) — dễ nhìn trên điện thoại. Telegram giới hạn ~20 tin/phút/nhóm → gửi cách 3,2s, chạy nền. */
 const ghLeft = (d: number | null) => d == null ? "" : d < 0 ? `🔴 Hết ${-d} ngày` : d === 0 ? "🟠 Hết hôm nay" : d <= 3 ? `🟡 Còn ${d} ngày` : `Còn ${d} ngày`;
 const hhmm = (t: number) => new Date(t + TZ_MS).toISOString().slice(11, 16);
+/* Telegram không cho đổi màu khung tin → trạng thái đặt lên ĐẦU tin, chữ hoa + ô màu + khung trích dẫn (blockquote có vạch màu) cho nổi */
+const GH_HEAD: Record<string, string> = { msg: "🟦🟦 ĐÃ NHẮN KHÁCH", wait: "🟨🟨 CHỜ KHÁCH REP", ko: "🟥🟥 KHÔNG GIA HẠN", gh: "🟩🟩 GIA HẠN" };
 function ghItemText(it: GhItem, s0?: GhSt) {
-  return `<b>${ghLeft(it.d)}</b> · ${esc(it.rn)}\n<code>${esc(it.e)}</code>\nHSD ${esc(it.hsd)}` + (s0 ? `\n→ <b>${GH_LB[s0.st]}${s0.st === "gh" && s0.months ? " " + s0.months + "th" : ""}</b> · ${esc(s0.by)} ${hhmm(s0.at)}` : "");
+  const head = s0 ? `<blockquote><b>${GH_HEAD[s0.st]}${s0.st === "gh" && s0.months ? " " + s0.months + "TH" : ""}</b>\n${esc(s0.by)} · ${hhmm(s0.at)}</blockquote>\n` : `⬜ <b>CHƯA XỬ LÝ</b>\n`;
+  return `${head}<b>${ghLeft(it.d)}</b> · ${esc(it.rn)}\n<code>${esc(it.e)}</code>\nHSD ${esc(it.hsd)}`;
 }
 /* nút đang chọn: tô màu (Bot API 9.4 "style") + ✔ + chữ HOA → nhìn qua là thấy */
 function ghItemKb(bid: string, i: number, s0?: GhSt, months = false) {
