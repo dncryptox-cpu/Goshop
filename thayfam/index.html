@@ -345,7 +345,8 @@
   .fp-bg { position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:60; display:flex; align-items:flex-start; justify-content:center; padding:6vh 12px; }
   .fp { width:min(680px, 100%); max-height:86vh; overflow:auto; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; box-shadow:0 10px 40px rgba(0,0,0,.18); }
   .fp-h { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-  .fp-owner { font-size:13px; margin:4px 0 8px; }
+  .fp-login { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; font-size:13.5px; margin:6px 0 10px; padding:8px 10px; background:var(--soft); border:1px solid var(--line); border-radius:8px; }
+  .fp-otp { font-size:17px; letter-spacing:.04em; }
   .fp-c { border-top:1px solid var(--line); padding:8px 4px; }
   .fp-c.me { background:color-mix(in srgb, var(--warn) 10%, var(--card)); border-radius:6px; }
   .fp-c.gone { opacity:.5; }
@@ -486,7 +487,14 @@
               <template x-if="!famOf(fp.rn)"><div class="empty" x-text="_allLoading ? 'Đang tải dữ liệu fam…' : 'Không tìm thấy fam trong dữ liệu đã tải.'"></div></template>
               <template x-if="famOf(fp.rn)">
                 <div>
-                  <div class="mute fp-owner"><span class="mono" x-text="famOf(fp.rn).email || 'chưa có mail chủ'"></span><span x-show="famOf(fp.rn).famState" x-text="' · ' + (famOf(fp.rn).famState && famOf(fp.rn).famState.state === 'deleted' ? 'Đã xoá nhóm' : 'Lỗi, không xoá được')" style="color:var(--bad)"></span></div>
+                  <div class="fp-login">
+                    <span class="mono cp" @click="copy(famOf(fp.rn).email, 'Đã copy mail chủ')" x-text="famOf(fp.rn).email || 'chưa có mail chủ'" title="Bấm để copy"></span>
+                    <span>· Pass <b class="mono cp" @click="copy(famOf(fp.rn).pass, 'Đã copy pass')" x-text="famOf(fp.rn).pass || '—'" title="Bấm để copy"></b></span>
+                    <span x-show="famOf(fp.rn).mkp">· MKP <b class="mono cp" @click="copy(famOf(fp.rn).mkp, 'Đã copy MKP')" x-text="famOf(fp.rn).mkp"></b></span>
+                    <span>· 2FA <b class="mono fp-otp" :class="famOf(fp.rn).twofa && 'cp'" @click="famOf(fp.rn).twofa && copy(fp.code, 'Đã copy mã 2FA')" x-text="famOf(fp.rn).twofa ? (fp.code || '……') : 'không'" title="Bấm để copy"></b><span class="mute" x-show="famOf(fp.rn).twofa && fp.code" x-text="' ' + fp.left + 's'"></span></span>
+                    <span>· <a href="https://myaccount.google.com/family/details" target="_blank" rel="noopener">Trang Gia đình ↗</a></span>
+                    <span x-show="famOf(fp.rn).famState" x-text="'· ' + (famOf(fp.rn).famState && famOf(fp.rn).famState.state === 'deleted' ? 'Đã xoá nhóm' : 'Lỗi, không xoá được')" style="color:var(--bad)"></span>
+                  </div>
                   <div class="fp-list">
                     <template x-for="c in (famOf(fp.rn).customers || [])" :key="'fp' + c.row">
                       <div class="fp-c" :class="[lcm(c.email)===lcm(fp.email) && 'me', c.kicked && 'gone']">
@@ -3152,7 +3160,7 @@ function app() {
     cmdText: '', cmdF: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
-    tlDays: 7, tlOnlyCus: false, todoMore: {}, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '' }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
+    tlDays: 7, tlOnlyCus: false, todoMore: {}, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
     view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
     slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, wq: [], wqFail: [], wqOpen: false, wqRun: false, wPending: 0, wRetry: null, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
     mailTpl: {
@@ -5250,7 +5258,17 @@ function app() {
       this.tickOtp();
     },
     // popup xem nhanh 1 fam (từ nhắc gia hạn / dashboard): khách trong fam + gia hạn / kick tại chỗ
-    famPop(rn, email) { this.warmSearch(); this.fp = { rn: String(rn || ''), email: email || '' }; },
+    famPop(rn, email) {
+      this.warmSearch(); this.fp = { rn: String(rn || ''), email: email || '', code: '', left: 0 };
+      clearInterval(this._fpT); let last = '';
+      const tick = async () => {
+        if (!this.fp.rn) { clearInterval(this._fpT); return; }
+        const f = this.famOf(this.fp.rn), sec = Math.floor(Date.now() / 1000), sig = this.fp.rn + Math.floor(sec / 30);
+        this.fp.left = 30 - (sec % 30);
+        if (f && f.twofa && sig !== last) { last = sig; try { this.fp.code = await totp(f.twofa); } catch (e) { this.fp.code = ''; } }
+      };
+      tick(); this._fpT = setInterval(tick, 1000);
+    },
     famOf(rn) { const k = String(rn || '').toUpperCase(); return [this.allFams || [], this.due || [], this.results || []].flat().find(f => f && String(f.rn).toUpperCase() === k) || null; },
     // ===== Ghi chú làm sau (góc trái dưới): lưu vào sheet ghi chú qua action 'note' (rn = MEMO), xong = notes/done =====
     memos() { return (this.notes || []).filter(n => n.rn === 'MEMO' && n.status === 'Mở' && !n._gone).sort((a, b) => (+b.id || 0) - (+a.id || 0)); },
