@@ -341,6 +341,15 @@
 .wqbox{order:-1;background:#fff;border:1px solid var(--line,#ddd);border-radius:10px;padding:8px 10px;width:420px;max-width:92vw;max-height:50vh;overflow:auto;box-shadow:0 4px 18px rgba(0,0,0,.1)}
 .wqrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line,#eee);font-size:13px}
 .wqrow:last-child{border-bottom:0}
+  /* popup fam */
+  .fp-bg { position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:60; display:flex; align-items:flex-start; justify-content:center; padding:6vh 12px; }
+  .fp { width:min(680px, 100%); max-height:86vh; overflow:auto; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; box-shadow:0 10px 40px rgba(0,0,0,.18); }
+  .fp-h { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .fp-owner { font-size:13px; margin:4px 0 8px; }
+  .fp-c { border-top:1px solid var(--line); padding:8px 4px; }
+  .fp-c.me { background:color-mix(in srgb, var(--warn) 10%, var(--card)); border-radius:6px; }
+  .fp-c.gone { opacity:.5; }
+  .chip-free { border-color:var(--acc); color:var(--acc); font-weight:600; } .chip-need { border-color:var(--warn); color:var(--warn); } .chip-full { opacity:.6; }
   /* ===== Ghi chú làm sau ===== */
   .memo { margin:auto 0 0; border:1px solid var(--line); border-radius:10px; background:var(--card); overflow:hidden; }
   .memo-h { display:flex; align-items:center; gap:6px; width:100%; border:0; background:none; padding:8px 10px; font-size:13px; color:var(--ink); cursor:pointer; text-align:left; }
@@ -454,6 +463,61 @@
         </div>
       </div>
       </aside>
+      <div class="fp-bg" x-show="fp.rn" x-transition.opacity @click.self="fp.rn=''" @keydown.escape.window="fp.rn=''">
+        <div class="fp">
+          <template x-if="fp.rn">
+            <div>
+              <div class="fp-h">
+                <b style="font-size:18px" x-text="fp.rn"></b>
+                <template x-if="famOf(fp.rn)"><span class="badge" :class="famOf(fp.rn).status==='Banned' ? 'bad' : ''" x-text="famOf(fp.rn).status || '—'"></span></template>
+                <template x-if="famOf(fp.rn) && famOf(fp.rn).daysToRenew != null"><span class="badge" :class="famOf(fp.rn).daysToRenew < 0 ? 'bad' : (famOf(fp.rn).daysToRenew <= 1 ? 'warn' : '')" x-text="'Renew ' + (famOf(fp.rn).renew || '') + ' · ' + renewLabel(famOf(fp.rn).daysToRenew)"></span></template>
+                <span class="grow"></span>
+                <button class="btn xs" @click="const r = fp.rn; fp.rn=''; todoRn(r)" title="Mở thẻ fam đầy đủ ở màn hình chính">Mở đầy đủ ↗</button>
+                <button class="btn xs" @click="fp.rn=''">✕</button>
+              </div>
+              <template x-if="!famOf(fp.rn)"><div class="empty" x-text="_allLoading ? 'Đang tải dữ liệu fam…' : 'Không tìm thấy fam trong dữ liệu đã tải.'"></div></template>
+              <template x-if="famOf(fp.rn)">
+                <div>
+                  <div class="mute fp-owner"><span class="mono" x-text="famOf(fp.rn).email || 'chưa có mail chủ'"></span><span x-show="famOf(fp.rn).famState" x-text="' · ' + (famOf(fp.rn).famState && famOf(fp.rn).famState.state === 'deleted' ? 'Đã xoá nhóm' : 'Lỗi, không xoá được')" style="color:var(--bad)"></span></div>
+                  <div class="fp-list">
+                    <template x-for="c in (famOf(fp.rn).customers || [])" :key="'fp' + c.row">
+                      <div class="fp-c" :class="[lcm(c.email)===lcm(fp.email) && 'me', c.kicked && 'gone']">
+                        <div class="row" style="gap:8px">
+                          <div class="grow" style="min-width:0">
+                            <div class="mono ellip" x-text="c.email"></div>
+                            <div class="mute" style="font-size:12px" x-text="'CTV ' + (c.ctv || '—') + ' · HSD ' + (c.hsd || '—') + (c.mailPhu ? ' · phụ ' + c.mailPhu : '')"></div>
+                          </div>
+                          <span class="badge" :class="c.daysLeft!=null && c.daysLeft<0 ? 'bad' : (c.daysLeft!=null && c.daysLeft<=3 ? 'warn' : '')" x-text="c.daysLeft==null ? '—' : (c.daysLeft<0 ? 'hết ' + (-c.daysLeft) + 'n' : (c.daysLeft===0 ? 'hôm nay' : 'còn ' + c.daysLeft + 'n'))"></span>
+                          <button class="btn xs" x-show="!c.kicked && c.hsd" @click="copy(renewMsg(Object.assign({ rn: fp.rn }, c)), 'Đã copy tin nhắn')">Copy</button>
+                          <button class="btn xs pri" x-show="can('renewCus') && !c.kicked && c.hsd && !c.masked" @click="openGh(c)">Gia hạn</button>
+                          <button class="btn xs" style="color:var(--bad)" x-show="can('vacate') && !c.kicked" :disabled="!!c.kicking" @click="kickCus(famOf(fp.rn), c)" x-text="c.kicking ? '…' : (c.kickConfirm ? 'Bấm lần nữa' : 'Kick')"></button>
+                        </div>
+                        <template x-if="c.gh">
+                          <div class="td-gh">
+                            <div class="row" style="gap:4px;flex-wrap:wrap">
+                              <template x-for="m in [1,3,6,12]" :key="m"><button class="chip" :class="c.gh.months===m && 'on'" @click="c.gh.months=m" x-text="m + 'th'"></button></template>
+                              <button class="chip" :class="c.gh.product==='YoutubePlus' && 'on'" @click="c.gh.product = c.gh.product==='YoutubePlus' ? 'Youtube' : 'YoutubePlus'">Plus</button>
+                              <template x-for="d in [0,7,30]" :key="d"><button class="chip" :class="c.gh.bonus===d && 'on'" @click="c.gh.bonus=d" x-text="d ? '+' + d + 'n' : 'Không tặng'"></button></template>
+                              <template x-if="c.daysLeft < 0"><span class="row" style="gap:4px"><button class="chip" :class="c.gh.base==='hsd' && 'on'" @click="c.gh.base='hsd'">Từ HSD cũ</button><button class="chip" :class="c.gh.base==='today' && 'on'" @click="c.gh.base='today'">Từ hôm nay</button></span></template>
+                            </div>
+                            <div class="row" style="gap:6px;margin-top:6px">
+                              <span class="grow" style="font-size:13px">HSD mới <b x-text="ghPreview(c)"></b></span>
+                              <button class="btn xs" @click="c.gh=null">Huỷ</button>
+                              <button class="btn xs pri" :disabled="c.gh.busy" @click="doGh(c)" x-text="c.gh.busy ? 'Đang ghi…' : (c.gh.confirm ? 'Bấm lần nữa' : 'Ghi gia hạn')"></button>
+                            </div>
+                          </div>
+                        </template>
+                        <div class="td-res" x-show="c.done || c.kicked" x-text="c.kicked ? '✓ Đã kick' : (c.done || '')"></div>
+                      </div>
+                    </template>
+                    <div class="mute" style="font-size:13px;padding:8px 0" x-text="((famOf(fp.rn).slots || []).filter(x => !x.email).length) + ' slot trống'"></div>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
       <div class="main">
       <div class="card" x-show="installHelp" style="padding:10px 14px;margin:8px 0;font-size:14px">
         <div class="row" style="gap:8px"><b>📲 Cài Thay Fam thành app</b><span class="grow"></span><button class="btn xs" @click="installHelp=false">Đóng</button></div>
@@ -1963,7 +2027,7 @@
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:4px;max-height:132px;overflow:auto;margin-top:6px">
               <template x-for="f in slotBase()" :key="'c' + f.rn">
-                <button class="chip" :class="slotRn===f.rn && 'on'" style="font-size:12px" @click="slotRn = slotRn===f.rn ? '' : f.rn" x-text="f.rn + ' · còn ' + f.days + ' ngày · ' + (f.free || 0) + ' slot'"></button>
+                <button class="chip" :class="[slotRn===f.rn && 'on', f.free ? 'chip-free' : (f.need ? 'chip-need' : 'chip-full')]" style="font-size:12px" @click="slotRn = slotRn===f.rn ? '' : f.rn" x-text="f.rn + ' · ' + (f.free ? f.free + ' slot trống' : (f.need ? 'cần mời' : 'hết slot')) + ' · còn ' + f.days + ' ngày'"></button>
               </template>
             </div>
           </div>
@@ -2143,8 +2207,8 @@
           <div>
           <div class="card row" :style="r.gh ? 'margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0' : ''">
             <div class="grow">
-              <div class="mono ellip"><input type="checkbox" x-show="can('sendMail')" style="margin-right:6px" :checked="!!mailSel[lcm(r.email)]" @change="toggleMail(r.email, r.rn, r.hsd)" title="Chọn để gửi mail"><span x-text="r.email"></span><span class="badge" x-show="mailLog[lcm(r.email)]" style="margin-left:6px;cursor:pointer" :title="mailTip(r.email)" @click="mailInfo = mailInfo === lcm(r.email) ? '' : lcm(r.email)" x-text="'✉ ' + (mailLog[lcm(r.email)] || {}).at"></span><div class="mute" style="font-size:12px;white-space:pre-wrap;font-family:inherit" x-show="mailInfo && mailInfo === lcm(r.email)" x-text="mailTip(r.email)"></div></div>
-              <div class="mute" style="font-size:13px"><span x-text="r.rn"></span> · HSD <span x-text="r.hsd"></span> · CTV <span x-text="r.ctv || '—'"></span></div>
+              <div class="mono ellip"><input type="checkbox" x-show="can('sendMail')" style="margin-right:6px" :checked="!!mailSel[lcm(r.email)]" @change="toggleMail(r.email, r.rn, r.hsd)" title="Chọn để gửi mail"><span x-text="r.email" style="cursor:pointer" @click="famPop(r.rn, r.email)" title="Xem fam của khách này"></span><span class="badge" x-show="mailLog[lcm(r.email)]" style="margin-left:6px;cursor:pointer" :title="mailTip(r.email)" @click="mailInfo = mailInfo === lcm(r.email) ? '' : lcm(r.email)" x-text="'✉ ' + (mailLog[lcm(r.email)] || {}).at"></span><div class="mute" style="font-size:12px;white-space:pre-wrap;font-family:inherit" x-show="mailInfo && mailInfo === lcm(r.email)" x-text="mailTip(r.email)"></div></div>
+              <div class="mute" style="font-size:13px"><button class="td-rn" @click="famPop(r.rn, r.email)" :title="'Xem fam ' + r.rn" x-text="r.rn"></button> · HSD <span x-text="r.hsd"></span> · CTV <span x-text="r.ctv || '—'"></span></div>
             </div>
             <span class="badge" :class="r.daysLeft<0 ? 'bad' : (r.daysLeft<=3 ? 'warn' : '')" x-text="r.daysLeft<0 ? 'Hết hạn ' + (-r.daysLeft) + ' ngày' : (r.daysLeft===0 ? 'Hết hạn hôm nay' : 'Còn ' + r.daysLeft + ' ngày')"></span>
             <button class="btn sm" @click="copy(renewMsg(r), 'Đã copy tin nhắn')">Copy tin nhắn</button>
@@ -2297,7 +2361,7 @@
                 <template x-for="(it, i) in t.items.slice(0, todoMore[t.id] ? 100 : 4)" :key="t.id + i">
                   <div>
                   <div class="td-it" :class="it.r && (it.r.kicked || it.r.done) && 'gone'">
-                    <button class="td-rn" x-show="!!it.rn" @click="todoRn(it.rn)" :title="'Mở fam ' + it.rn" x-text="it.rn"></button>
+                    <button class="td-rn" x-show="!!it.rn" @click="famPop(it.rn, it.r ? it.r.email : '')" :title="'Xem fam ' + it.rn" x-text="it.rn"></button>
                     <button class="td-a" :class="!it.go && 'ro'" @click="it.go && it.go()"><span class="mono ellip" x-text="it.a"></span><span class="mute ellip" x-text="it.b"></span></button>
                     <template x-if="it.r">
                       <span class="td-acts">
@@ -3080,7 +3144,7 @@ function app() {
     cmdText: '', cmdF: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
-    tlDays: 7, tlOnlyCus: false, todoMore: {}, memoOpen: lsGet('tf_memo_open') !== '0', memoText: '', memoBusy: false, memoErr: '',
+    tlDays: 7, tlOnlyCus: false, todoMore: {}, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '' }, memoText: '', memoBusy: false, memoErr: '',
     view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
     slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, wq: [], wqFail: [], wqOpen: false, wqRun: false, wPending: 0, wRetry: null, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
     mailTpl: {
@@ -4722,7 +4786,10 @@ function app() {
     },
     slotBase() {
       const k = this.slotFilter, m = this.slotMin || 0;
-      return this.slots.filter(f => (!k || (k === 'free' ? f.free : k === 'need' ? f.need : f.late)) && (!m || (f.days != null && f.days >= m)));
+      // ưu tiên: fam còn slot trống (nhiều slot trước) → fam có khách cần mời → còn lại; cùng nhóm thì fam còn nhiều ngày dùng trước
+      const rank = f => (f.free ? 0 : f.need ? 1 : 2);
+      return this.slots.filter(f => (!k || (k === 'free' ? f.free : k === 'need' ? f.need : f.late)) && (!m || (f.days != null && f.days >= m)))
+        .slice().sort((a, b) => rank(a) - rank(b) || (b.free || 0) - (a.free || 0) || (b.days || 0) - (a.days || 0));
     },
     stLabel(r) {
       return ({ free: 'Trống', reuse: 'Hết hạn, chưa mời · dùng lại được', need: 'Còn hạn, chưa mời', pending: 'Đã mời ' + (r.hours >= 48 ? Math.floor(r.hours / 24) + ' ngày' : r.hours + 'h') + ', chưa kiểm tra',
@@ -5174,6 +5241,9 @@ function app() {
       this.swap.newTwofa = '';
       this.tickOtp();
     },
+    // popup xem nhanh 1 fam (từ nhắc gia hạn / dashboard): khách trong fam + gia hạn / kick tại chỗ
+    famPop(rn, email) { this.warmSearch(); this.fp = { rn: String(rn || ''), email: email || '' }; },
+    famOf(rn) { const k = String(rn || '').toUpperCase(); return [this.allFams || [], this.due || [], this.results || []].flat().find(f => f && String(f.rn).toUpperCase() === k) || null; },
     // ===== Ghi chú làm sau (góc trái dưới): lưu vào sheet ghi chú qua action 'note' (rn = MEMO), xong = notes/done =====
     memos() { return (this.notes || []).filter(n => n.rn === 'MEMO' && n.status === 'Mở' && !n._gone).sort((a, b) => (+b.id || 0) - (+a.id || 0)); },
     async addMemo() {
@@ -5283,7 +5353,7 @@ function app() {
       const T = [], rn = f => ({ a: f.rn, go: () => this.todoRn(f.rn) }), adm = this.me.role === 'admin', dl = d => d == null ? '' : this.renewLabel(d);
       const now = this.todoSwapNow();
       T.push({ id: 'swap', ic: '🔁', tone: 'bad', t: 'Thay fam', n: now.length, why: 'Fam quá hạn / tới hạn hôm nay / đã xoá nhóm. Vào fam cũ xoá nhóm → lấy FR → Thay fam → mời lại khách.', items: now.map(f => ({ ...rn(f), b: this.tlTag(f) + (this.tlCus(f) ? ' · ' + this.tlCus(f) + ' khách' : '') + (f.daysToRenew > 0 ? '' : ' · ' + dl(f.daysToRenew)) })), go: () => this.flowGoDue(), goLb: 'Mở danh sách Đến hạn' });
-      if (this.me.role !== 'outsource') T.push({ id: 'gh', ic: '🔔', tone: 'warn', t: 'Nhắc gia hạn', n: this.renewals.filter(r => !r.done && !r.kicked).length, why: 'Bấm RN để mở fam, bấm email để mở khách. Gia hạn → ghi luôn. Không gia hạn → Kick (bấm 2 lần).', items: [...this.renewals].sort((a, b) => (a.daysLeft || 0) - (b.daysLeft || 0)).map(r => ({ r, rn: r.rn, a: r.email, b: 'HSD ' + r.hsd + (r.ctv ? ' · ' + r.ctv : ''), go: () => this.todoRn(r.email) })), go: () => this.todoMain({ tab: 'renew' }), goLb: 'Mở Nhắc gia hạn' });
+      if (this.me.role !== 'outsource') T.push({ id: 'gh', ic: '🔔', tone: 'warn', t: 'Nhắc gia hạn', n: this.renewals.filter(r => !r.done && !r.kicked).length, why: 'Bấm RN để mở fam, bấm email để mở khách. Gia hạn → ghi luôn. Không gia hạn → Kick (bấm 2 lần).', items: [...this.renewals].sort((a, b) => (a.daysLeft || 0) - (b.daysLeft || 0)).map(r => ({ r, rn: r.rn, a: r.email, b: 'HSD ' + r.hsd + (r.ctv ? ' · ' + r.ctv : ''), go: () => this.famPop(r.rn, r.email) })), go: () => this.todoMain({ tab: 'renew' }), goLb: 'Mở Nhắc gia hạn' });
       const need = this.todoFrNeed(), lack = Math.max(0, need - this.frs.length), up = this.tlSrc().filter(f => this.tlKind(f) !== 'ban' && f.daysToRenew > 0 && f.daysToRenew < 7);
       T.push({ id: 'fr', ic: '🧾', tone: lack ? 'bad' : 'info', t: 'Chuẩn bị FR', n: lack ? lack : (up.length ? up.length : 0), why: lack ? '7 ngày tới cần ' + need + ' FR, kho chỉ có ' + this.frs.length + ' → chuẩn bị thêm ' + lack + ' FR (thêm vào FamRenew) trước ngày thay.' : 'Đủ FR (' + this.frs.length + '/' + need + '). Các fam sắp tới hạn trong 7 ngày:', items: up.sort((a, b) => a.daysToRenew - b.daysToRenew).map(f => ({ ...rn(f), b: [dl(f.daysToRenew), f.status, this.tlCus(f) + ' khách'].filter(Boolean).join(' · ') })) });
       if (this.can('queue')) T.push({ id: 'cmd', ic: '🛠', tone: 'warn', t: 'Lệnh CTV chờ duyệt', n: this.cmdOpen(), why: 'Gia hạn / đơn mới / đổi mail / báo lỗi từ CTV và bot.', items: this.qOpen.flatMap(q => q.lines.filter((l, i) => !q.res[i]).map(l => ({ a: l, b: '', go: () => this.todoMain({ tabL: 'cmd' }) }))), go: () => this.todoMain({ tabL: 'cmd' }), goLb: 'Mở tab Lệnh' });
