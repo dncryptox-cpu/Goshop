@@ -811,11 +811,15 @@ const hhmm = (t: number) => new Date(t + TZ_MS).toISOString().slice(11, 16);
 function ghItemText(it: GhItem, s0?: GhSt) {
   return `<b>${ghLeft(it.d)}</b> · ${esc(it.rn)}\n<code>${esc(it.e)}</code>\nHSD ${esc(it.hsd)}` + (s0 ? `\n→ <b>${GH_LB[s0.st]}${s0.st === "gh" && s0.months ? " " + s0.months + "th" : ""}</b> · ${esc(s0.by)} ${hhmm(s0.at)}` : "");
 }
+/* nút đang chọn: tô màu (Bot API 9.4 "style") + ✔ + chữ HOA → nhìn qua là thấy */
 function ghItemKb(bid: string, i: number, s0?: GhSt, months = false) {
-  if (s0 && (s0.st === "ko" || s0.st === "gh")) return { inline_keyboard: [[{ text: "↩ Chọn lại (bấm nhầm)", callback_data: `rg:${bid}:${i}:u` }]] };
-  if (months) return { inline_keyboard: [[{ text: "3 tháng", callback_data: `rg:${bid}:${i}:3` }, { text: "6 tháng", callback_data: `rg:${bid}:${i}:6` }, { text: "12 tháng", callback_data: `rg:${bid}:${i}:12` }], [{ text: "↩ Quay lại", callback_data: `rg:${bid}:${i}:x` }]] };
-  const on = (k: string, t: string) => (s0?.st === k ? "✔ " : "") + t;
-  return { inline_keyboard: [[{ text: on("msg", "📩 Đã nhắn"), callback_data: `rg:${bid}:${i}:msg` }, { text: on("wait", "⏳ Chờ rep"), callback_data: `rg:${bid}:${i}:wait` }], [{ text: "✖ Không GH", callback_data: `rg:${bid}:${i}:ko` }, { text: "✅ Gia hạn", callback_data: `rg:${bid}:${i}:gh` }]] };
+  const cb = (x: string) => `rg:${bid}:${i}:${x}`;
+  if (s0 && (s0.st === "ko" || s0.st === "gh")) return { inline_keyboard: [
+    [{ text: s0.st === "ko" ? "✔ ✖ KHÔNG GIA HẠN" : `✔ ✅ GIA HẠN ${s0.months || ""}TH`, callback_data: cb("s"), style: s0.st === "ko" ? "danger" : "success" }],
+    [{ text: "↩ Chọn lại (bấm nhầm)", callback_data: cb("u") }]] };
+  if (months) return { inline_keyboard: [[{ text: "3 tháng", callback_data: cb("3"), style: "primary" }, { text: "6 tháng", callback_data: cb("6"), style: "primary" }, { text: "12 tháng", callback_data: cb("12"), style: "primary" }], [{ text: "↩ Quay lại", callback_data: cb("x") }]] };
+  const btn = (k: string, t: string) => s0?.st === k ? { text: "✔ " + t.toUpperCase(), callback_data: cb(k), style: "success" } : { text: t, callback_data: cb(k) };
+  return { inline_keyboard: [[btn("msg", "📩 Đã nhắn"), btn("wait", "⏳ Chờ rep")], [{ text: "✖ Không GH", callback_data: cb("ko") }, { text: "✅ Gia hạn", callback_data: cb("gh") }]] };
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function ttgSlow(body: Record<string, unknown>) {
@@ -886,6 +890,7 @@ async function ghCallback(q: any, bid: string, i: number, a: string) {
   const cv = cvOf(bt.cv), k = ghKey(cv.key, it.e, it.hsd), by = [q.from.first_name, q.from.last_name].filter(Boolean).join(" ") || "CTV";
   const edit = (months = false) => tg("editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: ghItemText(it, d.st[k]), parse_mode: "HTML", reply_markup: ghItemKb(bid, i, d.st[k], months) }).catch(() => {});
   const cur = d.st[k];
+  if (a === "s") return ans(cur ? GH_LB[cur.st] + " — bấm ↩ Chọn lại nếu nhầm" : "");
   if (a === "u") {   // bấm nhầm → bỏ trạng thái, gỡ thẻ ở tab Lệnh (không gia hạn) / báo DNC (gia hạn)
     if (!cur) { await ans(""); return edit(); }
     const msg = await ghUndo(cv, it, cur, by);
