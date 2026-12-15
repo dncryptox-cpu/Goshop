@@ -829,16 +829,19 @@ async function ghSend(cv: Ctv, force = false) {
   const d = await ghGet(); d.last ||= {};
   if (!force && d.last[cv.key] === today()) return { ok: true, skipped: "đã gửi hôm nay" };
   const dash = await tf({ action: "dashboard", ahead: 0 });
+  const isMon = new Date(Date.now() + TZ_MS).getUTCDay() === 1;
   const items: GhItem[] = (dash.renewals || []).filter((r: any) => normCtv(r.ctv) === cv.name && r.email)
     .sort((a: any, b: any) => (a.daysLeft ?? 0) - (b.daysLeft ?? 0)).slice(0, 40)
     .map((r: any) => ({ e: String(r.email), rn: String(r.rn || ""), hsd: String(r.hsd || ""), d: r.daysLeft ?? null }))
-    .filter((it: GhItem) => { const s0 = d.st[ghKey(cv.key, it.e, it.hsd)]; return !(s0 && (s0.st === "ko" || s0.st === "gh")); });   // đã báo không gia hạn / đã gia hạn → không nhắc lại
+    .filter((it: GhItem) => { const s0 = d.st[ghKey(cv.key, it.e, it.hsd)]; return !(s0 && (s0.st === "ko" || s0.st === "gh")); })   // đã báo không gia hạn / đã gia hạn → không nhắc lại
+    // thứ 2: cả tuần tới (quá hạn + hết trong 7 ngày); ngày khác: chỉ khách đã hết hạn (tính cả hết hôm nay) — không spam khách chưa tới hạn
+    .filter((it: GhItem) => it.d != null && (isMon ? it.d <= 6 : it.d <= 0));
   d.last[cv.key] = today();
   if (!items.length) { await ghPut(d); return { ok: true, n: 0 }; }
   const bid = cv.key[0] + today().slice(5).replace("-", "") + Date.now().toString(36).slice(-3);
   const bt = { cv: cv.key, chat, mid: 0, date: today(), items, v: 2 };
   const dd = bt.date.slice(8, 10) + "/" + bt.date.slice(5, 7);
-  const h = await ttgSlow({ chat_id: chat, text: `📅 <b>Khách ${cv.name} tới hạn gia hạn · ${dd}</b>\n${items.length} khách — mỗi khách 1 tin bên dưới, bấm nút ngay dưới tin đó.`, parse_mode: "HTML" });
+  const h = await ttgSlow({ chat_id: chat, text: `📅 <b>${isMon ? `Khách ${cv.name} tới hạn gia hạn trong tuần` : `Khách ${cv.name} đã hết hạn, chưa xử lý`} · ${dd}</b>\n${items.length} khách — mỗi khách 1 tin bên dưới, bấm nút ngay dưới tin đó.`, parse_mode: "HTML" });
   if (!h?.ok) return { ok: false, error: h?.description || "không gửi được" };
   bt.mid = h.result.message_id; d.b[bid] = bt as any; await ghPut(d);
   const job = (async () => {
