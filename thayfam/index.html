@@ -361,6 +361,8 @@
   .memo-l { max-height:240px; overflow:auto; margin-top:4px; }
   .memo-i { display:flex; gap:6px; align-items:flex-start; padding:5px 2px; border-top:1px solid var(--line); font-size:13px; cursor:pointer; }
   .memo-i input { margin-top:3px; }
+  .memo-dt { font-size:12px; padding:6px 2px 2px; }
+  .memo-i.done { cursor:default; align-items:center; } .memo-i.done .memo-t { text-decoration:line-through; color:var(--mute); }
   .memo-t { display:block; white-space:pre-wrap; word-break:break-word; } .memo-m { display:block; font-size:11px; }
   .app.min .memo .lb, .app.min .memo-b { display:none; }
   .app.min .memo-h { justify-content:center; flex-direction:column; gap:2px; padding:6px 0; }
@@ -459,6 +461,12 @@
               <label class="memo-i"><input type="checkbox" @change="doneMemo(n)" :disabled="n._busy"><span class="grow"><span class="memo-t" x-text="n.text"></span><span class="mute memo-m" x-text="n.pending ? 'đang lưu…' : n.time"></span></span></label>
             </template>
             <div class="mute" style="font-size:12px;padding:4px 2px" x-show="!memos().length" x-text="notesLoading ? 'Đang tải…' : 'Chưa có ghi chú.'"></div>
+          </div>
+          <button class="lnk memo-dt" x-show="memosDone().length" @click="memoShowDone=!memoShowDone" x-text="(memoShowDone ? '▾ ' : '▸ ') + 'Đã xong (' + memosDone().length + ')'"></button>
+          <div class="memo-l" x-show="memoShowDone">
+            <template x-for="n in memosDone().slice(0, 20)" :key="'d' + n.id">
+              <div class="memo-i done"><span class="grow"><span class="memo-t" x-text="n.text"></span><span class="mute memo-m" x-text="'xong ' + (n.doneAt || '')"></span></span><button class="btn xs" @click="noteOp('reopen', n.id)" :disabled="noteBusy" title="Đưa lại vào danh sách">Mở lại</button></div>
+            </template>
           </div>
         </div>
       </div>
@@ -3144,7 +3152,7 @@ function app() {
     cmdText: '', cmdF: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
-    tlDays: 7, tlOnlyCus: false, todoMore: {}, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '' }, memoText: '', memoBusy: false, memoErr: '',
+    tlDays: 7, tlOnlyCus: false, todoMore: {}, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '' }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
     view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
     slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, wq: [], wqFail: [], wqOpen: false, wqRun: false, wPending: 0, wRetry: null, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
     mailTpl: {
@@ -5246,6 +5254,7 @@ function app() {
     famOf(rn) { const k = String(rn || '').toUpperCase(); return [this.allFams || [], this.due || [], this.results || []].flat().find(f => f && String(f.rn).toUpperCase() === k) || null; },
     // ===== Ghi chú làm sau (góc trái dưới): lưu vào sheet ghi chú qua action 'note' (rn = MEMO), xong = notes/done =====
     memos() { return (this.notes || []).filter(n => n.rn === 'MEMO' && n.status === 'Mở' && !n._gone).sort((a, b) => (+b.id || 0) - (+a.id || 0)); },
+    memosDone() { return (this.notes || []).filter(n => n.rn === 'MEMO' && (n.status !== 'Mở' || n._gone)).sort((a, b) => (+b.id || 0) - (+a.id || 0)); },
     async addMemo() {
       const t = this.memoText.trim(); if (!t || this.memoBusy) return;
       this.memoBusy = true; this.memoErr = '';
