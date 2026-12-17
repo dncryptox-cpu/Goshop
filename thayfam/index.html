@@ -829,7 +829,7 @@
             </div>
             <template x-for="c in g.cards" :key="c.key">
               <div style="border-top:1px solid var(--line);padding:8px 0;font-size:13px" :style="['done','skip'].includes(c.st) ? 'opacity:.55' : ''">
-                <div class="mono" style="font-size:12px;color:var(--mute);white-space:pre-wrap;word-break:break-word"><template x-for="(pt, k) in cmdParts(c.raw)" :key="k"><span :class="pt.e && 'cp'" :style="pt.e ? 'color:var(--ink, #222)' : ''" @click="pt.e && copy(pt.t, 'Đã copy ' + pt.t)" x-text="pt.t"></span></template></div>
+                <div class="mono" style="font-size:12px;color:var(--mute);white-space:pre-wrap;word-break:break-word"><template x-for="(pt, k) in cmdParts(c.raw)" :key="k"><span :class="pt.e && 'cp'" :style="pt.e ? (c.viaPhu && pt.t.toLowerCase() === c.viaPhu ? 'color:var(--mute);text-decoration:line-through' : 'color:var(--ink, #222)') : ''" :title="c.viaPhu && pt.e && pt.t.toLowerCase() === c.viaPhu ? 'Mail phụ — KHÔNG mời mail này' : ''" @click="pt.e && copy(pt.t, 'Đã copy ' + pt.t)" x-text="pt.t"></span></template></div>
                 <div x-show="c.st==='loading'" class="mute">Đang tìm khách…</div>
                 <div x-show="c.st==='done'" style="color:var(--ok)" x-text="'✓ ' + (c.result || 'Đã xong')"></div>
                 <div x-show="c.st==='done' && c.info" class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">
@@ -845,6 +845,11 @@
                     </template>
                   </div>
                   <div x-show="c.cus" class="mute"><span>Khách: </span><span class="mono cp" @click="copy(c.cus.email, 'Đã copy email')" x-text="(c.cus || {}).email"></span><span x-text="c.cus ? ' · ' + c.cus.rn + (c.cus.arch ? ' (vùng lưu)' : '') + ' dòng ' + c.cus.row + ' · CTV ' + (c.cus.ctv || '—') + ' · HSD ' + (c.cus.hsd || '—') + (c.cus.mailPhu ? ' · mail phụ ' + c.cus.mailPhu : '') : ''"></span></div>
+                  <div x-show="c.cus && c.viaPhu" style="margin:6px 0;padding:8px 10px;border:2px solid #d97706;background:#fff7ed;border-radius:8px;font-size:14px">
+                    ⚠ Khách báo bằng <span class="mono" style="text-decoration:line-through;color:var(--mute)" x-text="c.viaPhu"></span> (mail phụ) — <b>MỜI MAIL CHÍNH:</b>
+                    <b class="mono cp" style="font-size:15px" @click="copy(c.cus.email, 'Đã copy mail chính')" x-text="(c.cus || {}).email"></b>
+                    <button class="btn xs pri" @click="copy(c.cus.email, 'Đã copy mail chính')">Copy mail chính</button>
+                  </div>
                   <div x-show="c.cus && !c.cus.arch && !c.cus.famRenewDate" style="font-size:13px;margin-top:2px"><span class="mute">Fam </span><b x-text="(c.cus || {}).rn"></b><span style="color:var(--warn)"> · chưa có ngày renew trong Kho TK</span> <button class="btn xs" @click="cmdFix(c, 'open')">Mở fam để sửa</button></div>
                   <div x-show="c.cus && !c.cus.arch && c.cus.famRenewDate" style="font-size:13px;margin-top:2px"><span class="mute">Fam </span><b x-text="(c.cus || {}).rn"></b><span x-text="c.cus ? ' · renew ' + c.cus.famRenewDate + (c.cus.famRenew != null ? (c.cus.famRenew < 0 ? ' (quá ' + (-c.cus.famRenew) + ' ngày)' : c.cus.famRenew === 0 ? ' (hôm nay)' : ' (còn ' + c.cus.famRenew + ' ngày)') : '') : ''" :style="c.cus && c.cus.famRenew != null && c.cus.famRenew <= 0 ? 'color:var(--bad)' : ''"></span></div>
                   <div x-show="c.type==='loi' && c.ok" style="margin:4px 0"><span class="badge ok" style="font-weight:700;font-size:13px">✓ Bình thường</span> <span class="mute" style="font-size:13px">Fam còn hạn, khách còn hạn. Khách vẫn báo lỗi → mở fam xem khách còn trong nhóm không.</span></div>
@@ -4154,7 +4159,7 @@ function app() {
         const cus = found.filter(x => x[1] && !x[1].phuOf);
         if (c.type === 'k12') {
           if (cus.length) { c.cus = cus[0][1]; c.newEmail = (found.find(x => x[0] !== c.cus.email.toLowerCase() && !(x[1] && !x[1].phuOf)) || [''])[0] || this.livePhu(c.cus.mailPhu); }
-          else { const p = found.find(x => x[1] && x[1].phuOf); if (p) { c.cus = p[1].phuOf.cus; c.note = p[0] + ' là mail phụ của ' + p[1].phuOf.email + ' (' + p[1].phuOf.rn + ').'; } }
+          else { const p = found.find(x => x[1] && x[1].phuOf); if (p) { c.cus = p[1].phuOf.cus; c.viaPhu = p[0]; c.note = p[0] + ' là mail phụ của ' + p[1].phuOf.email + ' (' + p[1].phuOf.rn + ').'; } }
           if (c.cus && c.cus.arch) c.note = 'Khách đang ở vùng lưu cuối sheet (không có slot): Tìm fam mời mail mới.';
         } else if (c.type === 'doimail') {
           if (cus.length) { c.cus = cus[0][1]; c.newEmail = (found.find(x => x[0] !== c.cus.email.toLowerCase() && !(x[1] && !x[1].phuOf)) || [''])[0]; }
@@ -4163,7 +4168,7 @@ function app() {
         } else if (c.type === 'huy' || c.type === 'loi' || c.type === 'kick') {
           let phuNote = '';
           if (cus.length) c.cus = cus[0][1];
-          else { const p = found.find(x => x[1] && x[1].phuOf); if (p) { phuNote = p[0] + ' là mail phụ của ' + p[1].phuOf.email + ' (' + p[1].phuOf.rn + ').'; c.cus = p[1].phuOf.cus; c.note = phuNote; } }
+          else { const p = found.find(x => x[1] && x[1].phuOf); if (p) { phuNote = p[0] + ' là mail phụ của ' + p[1].phuOf.email + ' (' + p[1].phuOf.rn + ').'; c.cus = p[1].phuOf.cus; c.viaPhu = p[0]; c.note = phuNote; } }
           if (c.type === 'loi' && c.cus) {
             const k = c.cus, why = [];
             if (k.arch) why.push('Khách đang ở vùng lưu cuối sheet, CHƯA có slot → chưa được mời lại.');
