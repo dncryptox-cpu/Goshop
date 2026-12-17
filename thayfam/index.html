@@ -119,6 +119,9 @@
   .chip{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:16px;padding:4px 12px;font-size:13px}
   .chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
   .cat-bar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px;position:sticky;top:0;z-index:5;background:var(--bg);padding:6px 0}
+  .cmd-q{display:flex;gap:6px;align-items:center;width:100%}
+  .cmd-q input{flex:1;min-width:0;font:inherit;font-size:16px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card,#fff)}
+  .cmd-q .mute{font-size:12px;white-space:nowrap}
   .cat-hint{font-size:13px;color:var(--mute);background:var(--soft);border-radius:8px;padding:6px 10px;margin:0 0 10px}
   .sec-h{display:flex;align-items:baseline;gap:8px;margin:18px 0 8px;padding:8px 12px;border-radius:8px;font-size:15px;font-weight:700;background:var(--soft);border-left:4px solid var(--line)}
   .sec-h b{font-size:13px;background:var(--ink, #222);color:#fff;border-radius:10px;padding:0 8px}
@@ -802,17 +805,18 @@
           <div class="mute" style="font-size:12px;margin-top:6px">"Đã copy" chỉ là ghi chú. Khách chỉ rời khung khi thẻ bên dưới được xử lý (Chuyển fam khác + mời · Tìm fam mời lại · Xong).</div>
         </div>
         <!-- Phân loại thẻ đang chờ: bấm chip để lọc, thẻ cùng loại xếp cạnh nhau -->
-        <div class="cat-bar" x-show="cmdCats().length > 1">
-          <button class="chip" :class="!cmdF && 'on'" @click="cmdF = ''" x-text="'Tất cả ' + cmdCats().reduce((n, x) => n + x.n, 0)"></button>
-          <template x-for="x in cmdCats()" :key="x.k">
+        <div class="cat-bar" x-show="cmdCards.length">
+          <div class="cmd-q"><input type="search" x-model="cmdQ" placeholder="🔍 Tìm mail, RN, CTV, nội dung tin…" @keydown.escape="cmdQ=''"><button class="btn xs" x-show="cmdQ" @click="cmdQ=''">✕</button><span class="mute" x-show="cmdQ.trim()" x-text="cmdGroups().open.length + cmdGroups().done.length + ' thẻ khớp'"></span></div>
+          <button class="chip" x-show="cmdCats().length > 1" :class="!cmdF && 'on'" @click="cmdF = ''" x-text="'Tất cả ' + cmdCats().reduce((n, x) => n + x.n, 0)"></button>
+          <template x-for="x in (cmdCats().length > 1 ? cmdCats() : [])" :key="x.k">
             <button class="chip" :class="cmdF === x.k && 'on'" @click="cmdF = cmdF === x.k ? '' : x.k" :title="x.hint"><span x-text="x.ic + ' ' + x.t + ' '"></span><b x-text="x.n"></b></button>
           </template>
         </div>
         <div class="cat-hint" x-show="cmdF && CMD_CAT[cmdF]" x-text="(CMD_CAT[cmdF] || {}).hint"></div>
-        <template x-for="g in cmdGroups().open.concat(cmdDoneOpen ? cmdGroups().done : [])" :key="g.key">
+        <template x-for="g in cmdGroups().open.concat(cmdDoneOpen || cmdQ.trim() ? cmdGroups().done : [])" :key="g.key">
           <div>
           <div class="sec-h" x-show="g.secHead" :class="'sec-' + (g.secHead || {}).k"><span x-text="(g.secHead || {}).ic + ' ' + (g.secHead || {}).t"></span><b x-text="(g.secHead || {}).n"></b><span class="mute" x-text="(g.secHead || {}).hint"></span></div>
-          <div class="sec-h sec-xong" x-show="cmdDoneOpen && g.key === (cmdGroups().done[0] || {}).key"><span>✓ Đã xong</span></div>
+          <div class="sec-h sec-xong" x-show="(cmdDoneOpen || cmdQ.trim()) && g.key === (cmdGroups().done[0] || {}).key"><span>✓ Đã xong</span></div>
           <div class="card" style="padding:10px 12px;margin-bottom:12px" :class="cmdTone(g) && 'dead-card'" :style="cmdTone(g) === 'del' ? 'border:2px solid var(--bad, #c0392b);background:#fdf0ee' : (cmdTone(g) === 'bad' ? 'border:2px solid #d97706;background:#fff6e5' : '')">
             <div class="row" style="gap:8px;font-size:13px">
               <b x-text="(g.qid || g.from) ? '📨 ' + (g.from || 'Bot') : '📋 Dán tay'"></b>
@@ -1024,8 +1028,9 @@
           </div>
         </template>
         <button class="btn sm" style="margin:4px 0 12px" x-show="cmdGroups().done.length" @click="cmdDoneOpen = !cmdDoneOpen" x-text="(cmdDoneOpen ? '▾ Ẩn ' : '▸ Xem ') + cmdGroups().done.length + ' việc đã xong'"></button>
-        <div class="empty" x-show="cmdF && !cmdGroups().open.length && !qLoading">Loại này đã xử lý hết. <a href="#" @click.prevent="cmdF = ''">Xem tất cả</a></div>
-        <div class="empty" x-show="!cmdF && !cmdGroups().open.length && !qLoading">Không còn lệnh nào chờ. Dán tin vào ô trên, hoặc nhắn cho bot.</div>
+        <div class="empty" x-show="cmdQ.trim() && !cmdGroups().open.length && !cmdGroups().done.length">Không thấy thẻ nào khớp "<span x-text="cmdQ.trim()"></span>". <a href="#" @click.prevent="cmdQ = ''; cmdF = ''">Xoá tìm</a></div>
+        <div class="empty" x-show="!cmdQ.trim() && cmdF && !cmdGroups().open.length && !qLoading">Loại này đã xử lý hết. <a href="#" @click.prevent="cmdF = ''">Xem tất cả</a></div>
+        <div class="empty" x-show="!cmdQ.trim() && !cmdF && !cmdGroups().open.length && !qLoading">Không còn lệnh nào chờ. Dán tin vào ô trên, hoặc nhắn cho bot.</div>
         <details x-show="qDone.length" style="font-size:13px;margin-top:10px"><summary class="mute">Tin bot đã xử lý gần đây</summary>
           <template x-for="q in qDone" :key="q.id"><div style="padding:4px 0;border-top:1px solid var(--line)"><span class="mute" x-text="q.at + ' · ' + q.status + ' · ' + (q.by || '')"></span> <button class="btn xs" @click="cmdRedo(q)">↩ Xử lý lại</button><div class="mono" style="font-size:12px;white-space:pre-wrap" x-text="q.text"></div></div></template>
         </details>
@@ -3177,7 +3182,7 @@ function app() {
     gm: { open: false, text: '', busy: false, err: '', items: [], groups: [] },
     gmUnlocked: (() => { try { const m = JSON.parse(localStorage.getItem('tf_gmUnlock') || '{}'), now = Date.now(); Object.keys(m).forEach(k => { if (now - m[k] > 5 * 864e5) delete m[k]; }); return m; } catch (_) { return {}; } })(),
     dlSel: {}, dlCopied: (() => { try { return JSON.parse(localStorage.getItem('tf_dlCopied') || '{}'); } catch (_) { return {}; } })(),
-    cmdText: '', cmdF: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
+    cmdText: '', cmdF: '', cmdQ: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
     tlDays: 7, tlOnlyCus: false, todoMore: {}, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, gh: { st: {}, busy: false, msg: '', at: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
@@ -3643,7 +3648,10 @@ function app() {
       const fin = g => g.cards.every(c => ['done', 'skip'].includes(c.st)) ? 1 : 0;
       const ord = Object.keys(this.CMD_CAT), oi = g => { const i = ord.indexOf(g.cat); return i < 0 ? 99 : i; };
       gs.forEach(g => { const c = g.cards.find(c => !['done', 'skip'].includes(c.st)); g.cat = c ? this.cmdCat(c) : ''; g.rn = c && c.cus ? String(c.cus.rn || '') : ''; });
-      const out = this.cmdF ? gs.filter(g => g.cat === this.cmdF) : gs;
+      let out = this.cmdF ? gs.filter(g => g.cat === this.cmdF) : gs;
+      // ô tìm: khớp mail, RN, CTV, nội dung tin, kết quả (không dấu, nhiều từ = phải khớp hết)
+      const qw = this.cmdNorm(this.cmdQ).split(/\s+/).filter(Boolean);
+      if (qw.length) out = out.filter(g => { const h = this.cmdNorm(g.cards.map(c => { const k = c.cus || {}, f = c.info || {}; return [c.raw, (c.emails || []).join(' '), c.from, c.at, c.newEmail, c.result, c.code, k.email, k.mailPhu, k.rn, k.ctv, f.email, f.old, f.rn, f.ctv].join(' '); }).join(' ')); return qw.every(w => h.includes(w)); });
       const si = g => { const i = this.CMD_SEC.findIndex(x => x.cats.includes(g.cat)); return i < 0 ? this.CMD_SEC.length - 1 : i; };
       // chưa xong lên trước → theo khối (tiền trước) → theo loại → cùng fam đứng cạnh nhau
       out.sort((a, b) => fin(a) - fin(b) || si(a) - si(b) || oi(a) - oi(b) || a.rn.localeCompare(b.rn, 'vi', { numeric: true }) || (a.qid ? 1 : 0) - (b.qid ? 1 : 0));
@@ -3679,6 +3687,7 @@ function app() {
       kick: { ic: '👢', t: 'Không gia hạn · kick', hint: 'CTV báo khách không gia hạn → xoá khách khỏi nhóm gia đình rồi bấm Kick (data cất xuống cuối sheet, fam thành Còn slot).' },
       chon: { ic: '✋', t: 'Chưa rõ loại', hint: 'Bot không đoán được loại việc → chọn tay trên thẻ.' },
     },
+    cmdNorm(x) { return String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd'); },
     cmdCat(c) {
       if (c.st === 'loading') return '';
       if (!c.type) return 'chon';
