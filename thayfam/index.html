@@ -2819,7 +2819,7 @@
       <section x-show="view==='frin'" class="frin" @paste="frInPaste($event)">
         <div class="card">
           <b>📥 Nhập kho FR</b>
-          <div class="mute" style="font-size:13px;margin:4px 0 10px">Dán chữ (copy từ Telegram/Zalo, mỗi dòng: <span class="mono">email pass 2FA</span>) hoặc dán / chọn ảnh chụp. AI tách email · pass · 2FA → kiểm lại bên dưới → bấm Thêm thì mới ghi vào FamRenew (KHO_RENEW), chèn sau dòng RN cuối.</div>
+          <div class="mute" style="font-size:13px;margin:4px 0 10px">Dán chữ (copy từ Telegram/Zalo, mỗi dòng: <span class="mono">email pass 2FA</span>) hoặc dán / chọn ảnh chụp. AI tách email · pass · 2FA → kiểm lại bên dưới → bấm Thêm thì mới ghi vào FamRenew (KHO_RENEW), điền lần lượt vào các dòng FR trống có sẵn (FR885, FR886…).</div>
           <textarea x-ref="frInTxt" rows="5" class="mono" style="width:100%;font-size:14px" x-model="frIn.text" @input.debounce.300ms="frInParse()" placeholder="abc123@gmail.com 0912345678 abcd efgh ijkl mnop qrst uvwx yz23 4567"></textarea>
           <div class="row" style="gap:8px;margin-top:8px;align-items:center">
             <label class="btn sm" style="cursor:pointer">📷 Chọn ảnh<input type="file" accept="image/*" hidden @change="frInPick($event)"></label>
@@ -5375,18 +5375,19 @@ function app() {
     async frInSave() {
       const F = this.frIn, list = this.frInReady(); if (!list.length || F.saving) return;
       F.saving = true; F.err = '';
+      list.forEach(r => r.msg = 'Đang thêm…');
       let n = 0;
-      for (const r of list) {
-        r.msg = 'Đang thêm…';
-        const email = r.email.trim().toLowerCase(), pass = r.pass.trim(), tw = r.twofa.replace(/\s+/g, '').toLowerCase();
-        try {
-          const x = await this.api({ action: 'ccFr', email, rn: '', pass, mkp: r.mkp || '', twofa: tw, manual: true });
-          const fr = Object.assign({ email, pass, mkp: r.mkp || '' }, x.fr || {});
-          if (tw && !fr.twofa && !fr.ccTwofa) fr.ccTwofa = tw;
-          if (fr.row && !(this.frsAll || []).some(y => String(y.row) === String(fr.row))) { this.frsAll = (this.frsAll || []).concat([fr]); this.frs = (this.frs || []).concat([fr]); }
-          r.st = 'ok'; r.on = false; r.msg = (x.added === false ? '✓ Đã có sẵn ' : '✓ Đã thêm ') + (fr.fr || '') + (tw ? '' : ' · chưa 2FA'); n++;
-        } catch (e) { r.st = 'err'; r.msg = /không được dùng/.test(e.message) ? 'Tài khoản này chưa được phép thêm FR' : e.message; }
-      }
+      try {
+        const items = list.map(r => ({ email: r.email.trim().toLowerCase(), pass: r.pass.trim(), mkp: r.mkp || '', twofa: r.twofa.replace(/\s+/g, '').toLowerCase() }));
+        const x = await this.api({ action: 'frFill', items });
+        (x.results || []).forEach((res, i) => {
+          const r = list[i]; if (!r) return;
+          if (!res.ok) { r.st = 'err'; r.msg = res.error || 'Lỗi'; return; }
+          const it = items[i], fr = { fr: res.fr, row: res.row, email: it.email, pass: it.pass, mkp: it.mkp, twofa: it.twofa };
+          if (res.added && fr.row && !(this.frsAll || []).some(y => String(y.row) === String(fr.row))) { this.frsAll = (this.frsAll || []).concat([fr]); this.frs = (this.frs || []).concat([fr]); }
+          r.st = 'ok'; r.on = false; r.msg = (res.added ? '✓ Đã thêm vào ' : '✓ Đã có sẵn ở ') + (res.fr || '') + (it.twofa ? '' : ' · chưa 2FA'); if (res.added) n++;
+        });
+      } catch (e) { F.err = /Unknown|không hỗ trợ|action/i.test(e.message) ? 'Backend chưa có lệnh frFill — cần Triển khai phiên bản mới Apps Script.' : e.message; list.forEach(r => { if (r.msg === 'Đang thêm…') r.msg = ''; }); }
       F.saving = false;
       if (n) { this.toast = '✓ Đã thêm ' + n + ' FR vào FamRenew'; setTimeout(() => this.toast = '', 2500); }
     },
