@@ -231,6 +231,13 @@
 .wk-pill{font-size:12px;border:1px solid var(--line);border-radius:99px;padding:2px 8px}
 .wk-pill.bad{border-color:var(--bad);color:var(--bad)}
 .wk-row{gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:14px}
+  .frin .card{margin-bottom:12px}
+  .frin-t{display:flex;flex-direction:column;gap:6px}
+  .frin-r{display:grid;grid-template-columns:22px minmax(180px,1.4fr) minmax(90px,.7fr) minmax(200px,1.6fr) minmax(120px,1fr);gap:6px;align-items:center}
+  .frin-r input[type=text]{width:100%;min-width:0;font-size:13px;padding:5px 7px}
+  .frin-r.done{opacity:.6}
+  .frin-hd{font-size:12px}
+  @media (max-width:760px){.frin-hd{display:none}.frin-r{grid-template-columns:22px 1fr;padding:8px 0;border-bottom:1px solid var(--line)}.frin-r>input[type=checkbox]{grid-row:1/5;align-self:start;margin-top:8px}.frin-r>input[type=text],.frin-r>span{grid-column:2}}
   .ask-m{display:flex;flex-direction:column;margin-bottom:10px}
   .ask-m.user{align-items:flex-end}
   .ask-b{max-width:760px;white-space:pre-wrap;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:14px;line-height:1.5}
@@ -440,6 +447,7 @@
           <button class="si" x-show="can('review')" :class="view==='sync' && 'on'" @click="view='sync'; loadReview()" title="Đồng bộ"><span class="ic">🔄</span><span class="lb">Đồng bộ</span><span class="n" x-text="review.length"></span></button>
           <button class="si" :class="view==='log' && 'on'" @click="view='log'; loadLog()" title="Lịch sử"><span class="ic">🕘</span><span class="lb">Lịch sử</span></button>
           <button class="si" x-show="me.role==='admin'" :class="view==='bot' && 'on'" @click="view='bot'; loadBot()" title="Bot khách"><span class="ic">📮</span><span class="lb">Bot khách</span></button>
+          <button class="si" x-show="me.role==='admin' || me.role==='nhanvien'" :class="view==='frin' && 'on'" @click="view='frin'; $nextTick(() => $refs.frInTxt && $refs.frInTxt.focus())" title="Nhập kho FR"><span class="ic">📥</span><span class="lb">Nhập kho FR</span></button>
           <button class="si" x-show="me.role==='admin'" :class="view==='ask' && 'on'" @click="view='ask'; $nextTick(() => $refs.askIn && $refs.askIn.focus())" title="Hỏi"><span class="ic">🤖</span><span class="lb">Hỏi</span></button>
           <button class="si" x-show="me.role==='admin'" :class="view==='users' && 'on'" @click="view='users'; loadUsers()" title="Tài khoản"><span class="ic">👤</span><span class="lb">Tài khoản</span></button>
         </nav></template>
@@ -2808,6 +2816,42 @@
           </div>
         </form>
       </section>
+      <section x-show="view==='frin'" class="frin" @paste="frInPaste($event)">
+        <div class="card">
+          <b>📥 Nhập kho FR</b>
+          <div class="mute" style="font-size:13px;margin:4px 0 10px">Dán chữ (copy từ Telegram/Zalo, mỗi dòng: <span class="mono">email pass 2FA</span>) hoặc dán / chọn ảnh chụp. AI tách email · pass · 2FA → kiểm lại bên dưới → bấm Thêm thì mới ghi vào FamRenew (KHO_RENEW), chèn sau dòng RN cuối.</div>
+          <textarea x-ref="frInTxt" rows="5" class="mono" style="width:100%;font-size:14px" x-model="frIn.text" @input.debounce.300ms="frInParse()" placeholder="abc123@gmail.com 0912345678 abcd efgh ijkl mnop qrst uvwx yz23 4567"></textarea>
+          <div class="row" style="gap:8px;margin-top:8px;align-items:center">
+            <label class="btn sm" style="cursor:pointer">📷 Chọn ảnh<input type="file" accept="image/*" hidden @change="frInPick($event)"></label>
+            <button class="btn sm" x-show="frIn.text.trim() && !frIn.rows.length" @click="frInAi()" :disabled="frIn.busy">🤖 Đọc bằng AI</button>
+            <span class="mute" style="font-size:13px" x-show="frIn.busy">AI đang đọc…</span>
+            <span class="grow"></span>
+            <button class="btn sm" x-show="frIn.text || frIn.img || frIn.rows.length" @click="frInReset()">Xoá hết</button>
+          </div>
+          <div x-show="frIn.img" style="margin-top:8px;display:flex;gap:8px;align-items:flex-start"><img :src="frIn.img" style="max-height:120px;max-width:100%;border-radius:8px;border:1px solid var(--line)"><button class="btn xs" @click="frIn.img = ''">✕</button></div>
+          <div class="err" x-show="frIn.err" x-text="frIn.err"></div>
+          <div class="warn" x-show="frIn.note" x-text="'AI: ' + frIn.note"></div>
+        </div>
+        <div class="card" x-show="frIn.rows.length">
+          <div class="row" style="align-items:center;margin-bottom:8px"><b x-text="frIn.rows.length + ' tài khoản đọc được'"></b><span class="grow"></span><span class="mute" style="font-size:12px">Sửa trực tiếp nếu AI đọc sai</span></div>
+          <div class="frin-t">
+            <div class="frin-r frin-hd mute"><span></span><span>Email</span><span>Pass</span><span>2FA secret</span><span>Trạng thái</span></div>
+            <template x-for="(r, i) in frIn.rows" :key="i">
+              <div class="frin-r" :class="r.st === 'ok' && 'done'">
+                <input type="checkbox" x-model="r.on" :disabled="r.st === 'ok' || frIn.saving">
+                <input type="text" class="mono" x-model="r.email" @input="frInCheck()" :disabled="r.st === 'ok'">
+                <input type="text" class="mono" x-model="r.pass" :disabled="r.st === 'ok'">
+                <input type="text" class="mono" x-model="r.twofa" placeholder="trống = cài 2FA sau" @input="frInCheck()" :disabled="r.st === 'ok'">
+                <span style="font-size:12.5px" :style="r.st === 'ok' ? 'color:var(--ok)' : ((r.st === 'err' || r.bad) ? 'color:var(--bad)' : (r.warn ? 'color:var(--warn)' : ''))" x-text="r.msg || r.bad || r.warn || 'Sẵn sàng'"></span>
+              </div>
+            </template>
+          </div>
+          <div class="row" style="gap:8px;margin-top:10px;align-items:center">
+            <button class="btn pri" @click="frInSave()" :disabled="frIn.saving || !frInReady().length" x-text="frIn.saving ? 'Đang thêm vào FamRenew…' : 'Thêm ' + frInReady().length + ' FR vào kho'"></button>
+            <span class="mute" style="font-size:13px" x-text="'Kho đang có ' + frs.length + ' FR sẵn sàng'"></span>
+          </div>
+        </div>
+      </section>
       <section x-show="view==='users'">
         <div class="card">
           <b>Thêm tài khoản</b>
@@ -3177,6 +3221,7 @@ function app() {
   return {
     pass: lsGet('thayfam_pass') || '', passInput: '',
     bot: { d: null, loading: false, saving: false, err: '', msg: '', txtOpen: false, txtEdit: '', khoOpen: '', khoLines: '', khoTimes: 1, khoMsg: '', uq: '', uBuy: false, chatOpen: null, chatLog: [], chatLoading: false },
+    frIn: { text: '', img: '', busy: false, saving: false, err: '', note: '', rows: [] },
     askQ: '', askBusy: false, askErr: '', askLog: (() => { try { return JSON.parse(sessionStorage.getItem('tf_ask') || '[]'); } catch (e) { return []; } })(),
     askSamples: ['Hôm nay cần thay fam nào?', 'Fam nào đang bị chặn mời, bao giờ mời lại được?', 'Khách Tuấn hết hạn trong 3 ngày tới', 'Fam nào còn slot trống?', 'Khách nào đã mời mà chưa vào nhóm?', 'Có bao nhiêu khách đang chờ xếp fam?'],
     gm: { open: false, text: '', busy: false, err: '', items: [], groups: [] },
@@ -5259,6 +5304,92 @@ function app() {
       this.tickOtp();
     },
     // Hết FR: nhập tay FR mới → thêm 1 dòng vào FamRenew (KHO_RENEW) rồi dùng luôn cho lần thay này
+    // ---- Nhập kho FR: dán chữ / ảnh → tách email · pass · 2FA → ccFr (manual) vào FamRenew ----
+    frInReset() { this.frIn = { text: '', img: '', busy: false, saving: false, err: '', note: '', rows: [] }; },
+    frInParseText(t) {
+      const out = [], emRe = /^[^\s@|,;:]+@[^\s@|,;:]+\.[a-z]{2,}$/i;
+      for (const line of String(t || '').split(/\r?\n/)) {
+        const tok = line.split(/[\s|,;]+/).map(x => x.trim()).filter(Boolean);
+        const ei = tok.findIndex(x => emRe.test(x)); if (ei < 0) continue;
+        const rest = tok.slice(ei + 1);
+        let mkp = '';
+        const mi = rest.findIndex(x => emRe.test(x)); if (mi >= 0) mkp = rest.splice(mi, 1)[0];
+        const pass = rest.shift() || '';
+        out.push({ email: tok[ei].toLowerCase(), pass, twofa: rest.join('').toLowerCase(), mkp });
+      }
+      return out;
+    },
+    frInSet(list) {
+      this.frIn.rows = list.map(x => ({ email: String(x.email || '').trim().toLowerCase(), pass: String(x.pass || '').trim(), twofa: String(x.twofa || '').replace(/\s+/g, '').toLowerCase(), mkp: String(x.mkp || '').trim(), on: true, st: '', msg: '', bad: '', warn: '' }));
+      this.frInCheck();
+    },
+    frInParse() {
+      if (this.frIn.saving || this.frIn.rows.some(r => r.st === 'ok')) return;
+      this.frIn.err = ''; this.frIn.note = '';
+      this.frInSet(this.frInParseText(this.frIn.text));
+    },
+    frInCheck() {
+      const known = new Set((this.frsAll || []).map(x => String(x.email || '').toLowerCase()));
+      for (const f of (this.allFams || [])) if (f.email) known.add(String(f.email).toLowerCase());
+      const seen = {};
+      for (const r of this.frIn.rows) {
+        if (r.st === 'ok') continue;
+        const em = String(r.email || '').trim().toLowerCase(), tw = String(r.twofa || '').replace(/\s+/g, '').toLowerCase();
+        r.bad = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em) ? 'Email sai' : (!String(r.pass || '').trim() ? 'Thiếu pass' : (tw && !/^[a-z2-7]{16,}$/.test(tw) ? '2FA sai ký tự (chỉ a-z, 2-7)' : ''));
+        r.warn = seen[em] ? 'Trùng dòng trên' : (known.has(em) ? 'Đã có trong kho / là RN' : (!tw ? 'Chưa có 2FA — cài sau' : ''));
+        if ((seen[em] || known.has(em)) && !r.st) r.on = false;
+        seen[em] = 1;
+      }
+    },
+    frInReady() { return this.frIn.rows.filter(r => r.on && r.st !== 'ok' && !r.bad); },
+    frInPaste(e) {
+      const it = Array.prototype.slice.call((e.clipboardData && e.clipboardData.items) || []).find(x => x.type.indexOf('image/') === 0);
+      if (it) { e.preventDefault(); this.frInImage(it.getAsFile()); }
+    },
+    frInPick(e) { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) this.frInImage(f); },
+    frInImage(file) {
+      const url = URL.createObjectURL(file), im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, 1800 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+        c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        this.frIn.img = c.toDataURL('image/png'); URL.revokeObjectURL(url);
+        this.frInAi();
+      };
+      im.src = url;
+    },
+    async frInAi() {
+      const F = this.frIn; if (F.busy) return;
+      const content = [];
+      if (F.img) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: F.img.split(',')[1] } });
+      content.push({ type: 'text', text: F.text.trim() || 'Đọc các tài khoản trong ảnh.' });
+      F.busy = true; F.err = ''; F.note = '';
+      try {
+        const r = await fetch('https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/gg-assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: 'frscan', pass: this.pass, messages: [{ role: 'user', content }] }) }).then(x => x.json());
+        if (!r.ok) throw new Error(r.error || 'AI lỗi');
+        if (!(r.items || []).length) throw new Error('AI không thấy tài khoản nào trong ảnh/chữ.');
+        this.frInSet(r.items); F.note = r.note || '';
+      } catch (e) { F.err = e.message === 'Failed to fetch' ? 'Không gọi được AI (mạng hoặc hàm AI chưa cập nhật).' : e.message; }
+      F.busy = false;
+    },
+    async frInSave() {
+      const F = this.frIn, list = this.frInReady(); if (!list.length || F.saving) return;
+      F.saving = true; F.err = '';
+      let n = 0;
+      for (const r of list) {
+        r.msg = 'Đang thêm…';
+        const email = r.email.trim().toLowerCase(), pass = r.pass.trim(), tw = r.twofa.replace(/\s+/g, '').toLowerCase();
+        try {
+          const x = await this.api({ action: 'ccFr', email, rn: '', pass, mkp: r.mkp || '', twofa: tw, manual: true });
+          const fr = Object.assign({ email, pass, mkp: r.mkp || '' }, x.fr || {});
+          if (tw && !fr.twofa && !fr.ccTwofa) fr.ccTwofa = tw;
+          if (fr.row && !(this.frsAll || []).some(y => String(y.row) === String(fr.row))) { this.frsAll = (this.frsAll || []).concat([fr]); this.frs = (this.frs || []).concat([fr]); }
+          r.st = 'ok'; r.on = false; r.msg = (x.added === false ? '✓ Đã có sẵn ' : '✓ Đã thêm ') + (fr.fr || '') + (tw ? '' : ' · chưa 2FA'); n++;
+        } catch (e) { r.st = 'err'; r.msg = /không được dùng/.test(e.message) ? 'Tài khoản này chưa được phép thêm FR' : e.message; }
+      }
+      F.saving = false;
+      if (n) { this.toast = '✓ Đã thêm ' + n + ' FR vào FamRenew'; setTimeout(() => this.toast = '', 2500); }
+    },
     async addManualFr() {
       const s = this.swap, m = s && s.mf; if (!m) return;
       m.err = '';

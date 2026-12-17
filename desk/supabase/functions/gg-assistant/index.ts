@@ -1,4 +1,4 @@
-// Trợ lý ảnh dùng chung cho godnc.com/gg1 và godnc.com/thayfam (tham số app): nhận ảnh + chữ + danh sách fam hiện có → Claude Haiku đọc ảnh, đề xuất ghi chú / sửa HSD / hỏi lại.
+// Trợ lý ảnh dùng chung cho godnc.com/gg1 và godnc.com/thayfam (tham số app; app "frscan" = đọc ảnh tài khoản FR để nhập kho): nhận ảnh + chữ + danh sách fam hiện có → Claude Haiku đọc ảnh, đề xuất ghi chú / sửa HSD / hỏi lại.
 // CHỈ ĐỀ XUẤT. Việc ghi vào sheet do trang GG1 làm sau khi DNC bấm "Áp dụng" (qua Apps Script có sẵn).
 // Tắt "Verify JWT". Secrets: ANTHROPIC_API_KEY (bắt buộc), TF_PASS (mật khẩu như Thay Fam), tuỳ chọn GG_AI_MODEL (mặc định claude-haiku-5-5)
 const MODEL = Deno.env.get("GG_AI_MODEL") || "claude-haiku-5-5";
@@ -68,6 +68,32 @@ const TOOL_TF = {
   },
 };
 
+const TOOL_FR = {
+  name: "ket_qua",
+  description: "Danh sách tài khoản Google (FR) đọc được.",
+  input_schema: {
+    type: "object",
+    properties: {
+      items: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            email: { type: "string", description: "Gmail, chép đúng từng ký tự" },
+            pass: { type: "string", description: "Mật khẩu: chuỗi ngay sau email (thường là dãy số). Chép đúng, không sửa." },
+            twofa: { type: "string", description: "Secret 2FA (base32: chữ a-z và số 2-7, thường 32 ký tự, có thể chia nhóm 4). Bỏ dấu cách, viết thường. Không có thì để trống." },
+            mkp: { type: "string", description: "Mail khôi phục nếu có, không thì trống" },
+          },
+          required: ["email"],
+        },
+      },
+      note: { type: "string", description: "1 câu tiếng Việt nếu có chỗ đọc không chắc (ký tự mờ, dòng bị cắt). Không có thì trống." },
+    },
+    required: ["items"],
+  },
+};
+const SYSTEM_FR = `Bạn đọc ảnh chụp / đoạn chữ chứa danh sách tài khoản Google của DNC (chính DNC sở hữu) để nhập vào kho FR. Mỗi tài khoản thường 1 dòng: email, mật khẩu, secret 2FA (có thể chia nhóm 4 ký tự bằng dấu cách). Bỏ qua tên người gửi, giờ gửi, chữ thừa. Chép CHÍNH XÁC từng ký tự, không đoán bừa; secret 2FA chỉ gồm chữ a-z và số 2-7 (không có số 0, 1, 8, 9 — nếu thấy 0/1/8/9 thì thường là chữ o/l/b/g bị đọc nhầm, chọn chữ đúng và nhắc trong note). Luôn trả lời bằng công cụ ket_qua.`;
+
 function systemGg1(ctx: any) {
   const d = new Date(Date.now() + 7 * 3600e3), today = `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
   const fams = (ctx?.fams || []).map((f: any) => `${f.id} | ${f.email} | ${f.plan} | ${f.status} | renew ${f.renew || "—"} | ghi chú: ${f.note || "—"} | khách: ${(f.customers || []).map((c: any) => `${c.email} (HSD ${c.hsd || "?"}, ${c.ctv || "-"}, ${c.status})`).join("; ") || "không"}`).join("\n");
@@ -111,6 +137,17 @@ Deno.serve(async (req) => {
     if (!pass || !key) return out({ ok: false, error: !key ? "Chưa có ANTHROPIC_API_KEY trong Supabase Secrets" : "Chưa đặt TF_PASS" });
     if (b.pass !== pass) return out({ ok: false, error: "Sai mật khẩu" }, 401);
     const tf = b.app === "thayfam";
+    if (b.app === "frscan") {
+      const rf = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST", signal: AbortSignal.timeout(50000),
+        headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({ model: MODEL, max_tokens: 3000, system: SYSTEM_FR, messages: (Array.isArray(b.messages) ? b.messages : []).slice(-1), tools: [TOOL_FR], tool_choice: { type: "tool", name: "ket_qua" } }),
+      });
+      if (!rf.ok) return out({ ok: false, error: `Claude ${rf.status}: ${(await rf.text()).slice(0, 200)}` });
+      const jf = await rf.json(), tfu = (jf.content || []).find((x: any) => x.type === "tool_use");
+      const it = tfu?.input || {};
+      return out({ ok: true, items: Array.isArray(it.items) ? it.items.slice(0, 60) : [], note: String(it.note || ""), model: MODEL });
+    }
     const msgs = (Array.isArray(b.messages) ? b.messages : []).slice(-14);
     if (!msgs.length) return out({ ok: false, error: "Chưa có tin nhắn" }, 400);
     const r = await fetch("https://api.anthropic.com/v1/messages", {
