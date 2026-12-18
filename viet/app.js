@@ -35,7 +35,11 @@ async function gh(path, opt = {}) {
   const r = await fetch(GH + path, { ...opt, headers: { authorization: 'Bearer ' + token, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', ...(opt.body ? { 'content-type': 'application/json' } : {}) }, cache: 'no-store' });
   const d = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (r.status === 401) { logout(); throw new Error('Token hết hạn hoặc sai. Dán token mới.'); }
-  if (!r.ok) { const e = new Error(d.message || 'Lỗi GitHub ' + r.status); e.status = r.status; throw e; }
+  if (!r.ok) {
+    let msg = d.message || 'Lỗi GitHub ' + r.status;
+    if (r.status === 403 && /personal access token/i.test(msg)) msg = 'Token chưa có quyền ghi. Vào GitHub › Settings › Fine-grained tokens › sửa token: chọn repo Goshop, Contents = Read and write, bấm Update rồi thử lại.';
+    const e = new Error(msg); e.status = r.status; throw e;
+  }
   return d;
 }
 async function fetchContent(ref) {
