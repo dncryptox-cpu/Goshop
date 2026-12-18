@@ -4338,6 +4338,17 @@ function app() {
           msg = 'Đổi mail ' + c.cus.email + ' → ' + c.newEmail.trim() + ' (' + c.cus.rn + ')' + (c.type === 'k12' ? ' · dính 12 tháng' : '');
         } else if (c.type === 'giahan') {
           const ra = this.cmdRenewArgs(c), want = this.cmdNewHsd(c);
+          // chống gia hạn trùng: thẻ giữ HSD lúc tạo thẻ; nếu HSD trên sheet giờ đã muộn hơn → đã gia hạn ở chỗ khác rồi
+          if (!c.cus.arch && !c.forceDup) {
+            const d = await this.api({ action: 'search', q: c.cus.email }), lc = x => String(x || '').toLowerCase();
+            let live = null; (d.items || []).forEach(f => (f.customers || []).forEach(k => { if (!live && lc(k.email) === lc(c.cus.email)) live = k; }));
+            const a = this.cmdDate(c.cus.hsd), b = live && this.cmdDate(live.hsd);
+            if (a && b && b > a) {
+              c.forceDup = true; c.busy = false;
+              c.err = 'HSD trên sheet giờ là ' + live.hsd + ' (thẻ tạo lúc HSD ' + c.cus.hsd + ') → đã gia hạn rồi. KHÔNG ghi. Nếu khách thật sự mua thêm lần nữa thì bấm Duyệt lại; không thì bấm Bỏ qua.';
+              return;
+            }
+          }
           if (c.cus.arch) {   // vùng lưu: chuyển vào slot đã mời trước, rồi gia hạn ở dòng mới
             const mv = await this.api({ action: 'move', email: c.cus.email, toRow: Number(c.toRow), invited: true });
             c.cus = { ...c.cus, arch: false, row: Number(c.toRow), rn: mv.to || mv.rn || c.cus.rn };
@@ -4448,6 +4459,19 @@ function app() {
         const gn = CTV_GROUPS[fk].name;
         this.tuanNotify(msg, c.emails, fk).then(ok => { c.result = (c.result || '') + (ok ? ' · đã báo nhóm ' + gn : ' · chưa báo được nhóm ' + gn); });
       }
+    },
+    // Gia hạn ở chỗ khác (tab RN & gia hạn, Tìm slot…) → thẻ Gia hạn đang chờ của khách đó ở tab Lệnh tự Xong, không còn nút Duyệt để bấm trùng
+    async cmdCloseRenewed(email, oldHsd, hsd) {
+      if (!this.can('queue') || !email) return;
+      const e = String(email).toLowerCase();
+      try { await this.loadQueue(); } catch (err) {}
+      const note = 'Đã gia hạn ở tab RN & gia hạn: ' + email + ' HSD ' + (oldHsd ? oldHsd + ' → ' : '') + hsd + ' → tự Xong';
+      const hit = this.cmdCards.filter(c => c.type === 'giahan' && !['done', 'skip'].includes(c.st) && !c.busy && ((c.cus && String(c.cus.email).toLowerCase() === e) || (c.emails || []).includes(e)));
+      for (const c of hit) {
+        c.st = 'done'; c.result = note; c.err = ''; c.confirm = false; c.tuanSent = true;
+        if (c.qid) { try { await this.queueMark(c, 'xong', note, { silent: true, noDup: true }); } catch (err) { c.err = err.message; } }
+      }
+      if (hit.length) this.lastDone += ' Đã tự đóng ' + hit.length + ' thẻ Gia hạn ở tab Lệnh.';
     },
     // Thay fam xong: các tin báo lỗi đang chờ của khách vừa được mời lại → tự đánh Xong (không báo nhóm lần nữa, list đã gửi)
     // opt.tuanMsg: tin báo nhóm Tuấn (khi tin báo lỗi đến từ nhóm Tuấn) — dùng khi chuyển fam lẻ; thay fam đã gửi list riêng nên không truyền
@@ -4735,6 +4759,7 @@ function app() {
         r.copyMsg = msg;
         if (this.ctvKey(r.ctv)) this.tuanDone({ email: x.email || r.email, months: g.months, kind: 'renew', hsd: x.hsd }, this.ctvKey(r.ctv)).then(t => { r.done = (r.done || '') + t; });
         r.hsd = x.hsd; r.daysLeft = hsdDays(x.hsd); r.gh = null;
+        this.cmdCloseRenewed(x.email || r.email, x.oldHsd, x.hsd);
         this.lastDone = x.email + ' · ' + r.done; this.lastActionId = x.actionId || '';
         this.lastCopy = msg; this.lastCopyFor = this.lastDone;
         this.copy(msg, 'Đã copy: ' + msg);
