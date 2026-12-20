@@ -1083,10 +1083,11 @@ function T(cfg: CusCfg, key: string, v: Record<string, string> = {}) {
    Secret: DV_BUYER_KEY. Cấu hình: desk_docs settings/dv_cfg. */
 const DV_KEY = Deno.env.get("DV_BUYER_KEY") || "";
 const DV_API = "https://canboso.com/api/v2/telegram-buyer";
-type DvCfg = { on: boolean; markup: number; ctvMarkup: number; low: number; ctv: { chat: string; name: string }[]; hide: string[] };
-const DV_DEF: DvCfg = { on: false, markup: 0, ctvMarkup: 0, low: 300000, ctv: [], hide: [] };
+type DvCfg = { on: boolean; markup: number; ctvMarkup: number; low: number; ctv: { chat: string; name: string }[]; hide: string[]; over: Record<string, { m?: number; c?: number }> };   // over: cộng thêm riêng từng SP (m = khách lẻ, c = CTV)
+const DV_DEF: DvCfg = { on: false, markup: 0, ctvMarkup: 0, low: 300000, ctv: [], hide: [], over: {} };
 type DvProd = { productId: string; name: string; description?: string; productType: string; price: { amount: number }; availability?: { available: number | null } };
-async function dvCfg(): Promise<DvCfg> { const c = await docGet<Partial<DvCfg>>("dv_cfg", {}); return { ...DV_DEF, ...c, ctv: c.ctv || [], hide: c.hide || [] } as DvCfg; }
+async function dvCfg(): Promise<DvCfg> { const c = await docGet<Partial<DvCfg>>("dv_cfg", {}); return { ...DV_DEF, ...c, ctv: c.ctv || [], hide: c.hide || [], over: c.over || {} } as DvCfg; }
+const dvAddOf = (dv: DvCfg, pid: string, ctv: boolean) => { const o = dv.over[pid] || {}, v = ctv ? o.c : o.m; return v != null ? v : ctv ? dv.ctvMarkup : dv.markup; };
 async function dvCall(path: string, body?: unknown, idem?: string): Promise<{ status: number; j: any }> {
   if (!DV_KEY) return { status: 0, j: { success: false, message: "chưa có secret DV_BUYER_KEY" } };
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), 25000);
@@ -1133,11 +1134,11 @@ const dvIsCtv = (dv: DvCfg, chat?: number | string) => chat != null && dv.ctv.so
 async function dvAdd(cfg: CusCfg, chat?: number | string) {
   if (!DV_KEY) return;
   const dv = await dvCfg(); if (!dv.on) return;
-  const isCtv = dvIsCtv(dv, chat), add = isCtv ? dv.ctvMarkup : dv.markup, groups = new Map<string, CusProd>();
+  const isCtv = dvIsCtv(dv, chat), groups = new Map<string, CusProd>();
   cfg.ctv = isCtv;
   for (const p of await dvProducts()) {
     if (dv.hide.includes(p.productId)) continue;
-    const g = dvGroup(p.name), gid = dvGid(g), cap = p.productType === "account", price = Math.round(p.price.amount + add), stock = p.availability?.available ?? null;
+    const g = dvGroup(p.name), gid = dvGid(g), cap = p.productType === "account", price = Math.round(p.price.amount + dvAddOf(dv, p.productId, isCtv)), stock = p.availability?.available ?? null;
     if (!groups.has(gid)) groups.set(gid, { id: gid, name: g, vars: [], dv: true });
     groups.get(gid)!.vars.push({ id: p.productId, label: dvLabel(p.name), months: 0, type: cap ? "cap" : "cc", price, stock });
     cfg.sell.packs.push({ id: "dv." + p.productId, name: p.name, months: 0, price, stock, ytb: false, auto: cap, desc: dvDesc(p.description), prod: gid, vlabel: dvLabel(p.name), type: cap ? "cap" : "cc", dv: p.productType });
@@ -2464,12 +2465,17 @@ async function cusAdmin(b: any) {
       const c = b.dv || {}, old = await dvCfg(), num = (v: unknown) => Math.max(0, Math.round(+String(v ?? "").replace(/[^\d]/g, "") || 0));
       const next: DvCfg = { on: !!c.on, markup: num(c.markup), ctvMarkup: num(c.ctvMarkup), low: num(c.low),
         ctv: Array.isArray(c.ctv) ? c.ctv.map((x: any) => ({ chat: String(x?.chat || "").replace(/[^\d-]/g, ""), name: String(x?.name || "").slice(0, 60) })).filter((x: { chat: string }) => x.chat).slice(0, 200) : old.ctv,
-        hide: Array.isArray(c.hide) ? c.hide.map(String).slice(0, 500) : old.hide };
+        hide: Array.isArray(c.hide) ? c.hide.map(String).slice(0, 500) : old.hide, over: old.over };
+      if (c.over && typeof c.over === "object") {
+        const ov: DvCfg["over"] = {}, n2 = (v: unknown) => v === "" || v == null ? undefined : num(v);
+        for (const [k, v] of Object.entries(c.over as Record<string, any>).slice(0, 500)) { const m = n2(v?.m), cc = n2(v?.c); if (m != null || cc != null) ov[String(k)] = { ...(m != null ? { m } : {}), ...(cc != null ? { c: cc } : {}) }; }
+        next.over = ov;
+      }
       await docPut("dv_cfg", next);
     }
     const dv = await dvCfg(), [list, bal] = await Promise.all([dvProducts(), dvCall("/balance")]);
     return { ok: true, key: !!DV_KEY, cfg: dv, bal: bal.j?.success ? bal.j.balance : null, balErr: bal.j?.success ? "" : String(bal.j?.message || ""), note: op === "dv_set" ? "Đã lưu ✓" : "",
-      items: list.map((p) => ({ id: p.productId, name: p.name, type: p.productType, group: dvGroup(p.name), cost: p.price.amount, stock: p.availability?.available ?? null, hide: dv.hide.includes(p.productId) })),
+      items: list.map((p) => ({ id: p.productId, name: p.name, type: p.productType, group: dvGroup(p.name), cost: p.price.amount, stock: p.availability?.available ?? null, hide: dv.hide.includes(p.productId), m: dv.over[p.productId]?.m ?? "", c: dv.over[p.productId]?.c ?? "" })),
       orders: Object.entries((await cusGet()).orders).filter(([, o]) => String(o.packId || "").startsWith("dv.")).map(([ma, o]) => ({ ma, pack: o.pack, price: o.got || o.price, cost: o.dv?.cost || 0, st: o.st, dvst: o.dv?.st || "", err: o.dv?.err || "", code: o.dv?.code || "", at: o.at, name: o.name, wal: !!o.wal })).sort((a, b) => b.at - a.at).slice(0, 30) };
   }
   let note = "";
