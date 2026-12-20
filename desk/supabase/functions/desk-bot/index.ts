@@ -1119,7 +1119,7 @@ async function dvProducts(): Promise<DvProd[]> {
 }
 const DV_BRANDS: [RegExp, string][] = [[/canva/i, "Canva"], [/duolingo/i, "Duolingo"], [/zoom/i, "Zoom"], [/chat\s*gpt|\bgpt\b|openai/i, "ChatGPT"], [/grok/i, "Grok"], [/gemini|google one|\bgg1\b/i, "Google / Gemini"],
   [/copilot|microsoft|office|\b365\b|windows/i, "Microsoft"], [/vpn/i, "VPN"], [/capcut/i, "CapCut"], [/netflix/i, "Netflix"], [/youtube/i, "YouTube"], [/spotify/i, "Spotify"], [/adobe|photoshop|lightroom/i, "Adobe"],
-  [/scribd/i, "Scribd"], [/claude/i, "Claude"], [/perplexity/i, "Perplexity"], [/cursor/i, "Cursor"], [/elevenlabs/i, "ElevenLabs"], [/midjourney/i, "Midjourney"], [/apple|icloud/i, "Apple"], [/quizlet/i, "Quizlet"], [/grammarly/i, "Grammarly"]];
+  [/scribd/i, "Scribd"], [/\bhma\b|surfshark|hotspot|adguard/i, "VPN"], [/mail.*otp|otp.*mail|thuê mail/i, "Mail OTP"], [/\bfpt\b/i, "FPT Play"], [/muse/i, "Muse AI"], [/kaspersky/i, "Kaspersky"], [/discord/i, "Discord"], [/notion/i, "Notion"], [/autodesk/i, "Autodesk"], [/claude/i, "Claude"], [/perplexity/i, "Perplexity"], [/cursor/i, "Cursor"], [/elevenlabs/i, "ElevenLabs"], [/midjourney/i, "Midjourney"], [/apple|icloud/i, "Apple"], [/quizlet/i, "Quizlet"], [/grammarly/i, "Grammarly"]];
 function dvGroup(n: string) {
   for (const [re, g] of DV_BRANDS) if (re.test(n)) return g;
   const w = n.replace(/\[[^\]]*\]/g, " ").replace(/nâng cấp|tài khoản|key/gi, " ").trim().split(/\s+/)[0] || "Khác";
@@ -1300,10 +1300,21 @@ const inStock = (p: CusPack) => p.stock == null || p.stock > 0;
 const packKb = (cfg: CusCfg, kind: "n" | "r") => ({ inline_keyboard: cfg.sell.packs.filter((p) => p.price > 0 && (kind === "n" || (isYtb(p) && p.months >= 3)))   /* gia hạn: chỉ gói từ 3 tháng */.map((p) => [inStock(p)
   ? { text: `${p.name} · ${money(p.price)}${p.stock != null ? ` · còn ${p.stock}` : ""}`, callback_data: `p:${p.id}:${kind}` }
   : { text: `${p.name} · Hết hàng 🔔`, callback_data: `w:${p.id}` }]) });
-const prodKb = (cfg: CusCfg) => ({ inline_keyboard: (cfg.sell.catalog || []).filter((pr) => pr.on !== false && pr.vars.some((v) => v.price > 0)).map((pr) => {
-  const ps = cfg.sell.packs.filter((p) => p.prod === pr.id && p.price > 0), min = Math.min(...ps.map((p) => p.price)), any = ps.some(inStock);
-  return [{ text: `${pr.name} · ${ps.length > 1 ? "từ " : ""}${money(min)}${any ? "" : " · hết hàng"}`, callback_data: `g:${pr.id}` }];
-}) });
+// menu sản phẩm: 2 nút / hàng, icon + tên + (số gói còn hàng), nút xanh = có hàng
+const PROD_ICON: [RegExp, string][] = [[/youtube/i, "▶️"], [/gemini|google/i, "✨"], [/canva/i, "🎨"], [/netflix/i, "🎬"], [/chat\s*gpt|openai/i, "🤖"], [/grok/i, "⚡"], [/claude/i, "🧠"],
+  [/capcut/i, "✂️"], [/autodesk/i, "📐"], [/discord/i, "💬"], [/duolingo/i, "🦉"], [/fpt/i, "📺"], [/vpn|kaspersky/i, "🛡️"], [/microsoft|office|copilot/i, "🪟"], [/muse/i, "🎵"],
+  [/notion/i, "📝"], [/scribd/i, "📚"], [/zoom/i, "📹"], [/spotify/i, "🎧"], [/adobe/i, "🅰️"], [/mail|otp/i, "📧"], [/apple|icloud/i, "🍎"], [/perplexity|cursor/i, "🔍"]];
+const prodIcon = (n: string) => (PROD_ICON.find(([re]) => re.test(n)) || [, "📦"])[1];
+const prodKb = (cfg: CusCfg) => {
+  const items = (cfg.sell.catalog || []).filter((pr) => pr.on !== false && pr.vars.some((v) => v.price > 0)).map((pr) => {
+    const ps = cfg.sell.packs.filter((p) => p.prod === pr.id && p.price > 0), n = ps.filter(inStock).length;
+    const name = pr.name.length > 20 ? pr.name.slice(0, 19).trim() + "…" : pr.name;
+    return { n, b: { text: `${prodIcon(pr.name)} ${name} (${n || "hết"})`, callback_data: `g:${pr.id}`, ...(n ? { style: "success" } : {}) } };
+  });
+  const all = [...items.filter((i) => i.n), ...items.filter((i) => !i.n)].map((i) => i.b), rows: any[] = [];
+  for (let i = 0; i < all.length; i += 2) rows.push(all.slice(i, i + 2));
+  return { inline_keyboard: rows };
+};
 function cusProd(cfg: CusCfg, pid: string) {
   const pr = (cfg.sell.catalog || []).find((x) => x.id === pid); if (!pr) return null;
   const ps = cfg.sell.packs.filter((p) => p.prod === pid && p.price > 0);
