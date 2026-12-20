@@ -1015,11 +1015,11 @@ const CUS_TEXTS: Record<string, [string, string]> = { // key: [mô tả, mặc �
   ai_kb: ["AI: kiến thức thêm (AI dựa vào đây để trả lời — viết như dặn nhân viên mới)", "- Gia hạn YouTube chỉ nhận gói từ 3 tháng trở lên. Mặc định cộng nối từ hạn cũ; muốn tính từ hôm nay thì báo shop.\n- YouTube Premium gia đình: shop mời email của khách vào nhóm gia đình. Khách phải bấm Chấp nhận lời mời trong email / tại https://myaccount.google.com/family/details\n- Nếu nhóm cũ báo \"không hoạt động\": khách rời nhóm cũ, đợi 30 giây rồi chấp nhận lời mời mới. Shop thường mời lại trong buổi.\n- Lỗi mất Premium: khách gửi email + chữ \"lỗi\" (vd: abc@gmail.com lỗi) để bot ghi nhận, xong bot nhắn lại.\n- Thanh toán chuyển khoản theo QR khi mua trong bot, shop kiểm tra tiền bằng tay rồi kích hoạt.\n- Không bảo hành: Gemini Pro 5TB + YouTube."],
   restock: ["Báo hàng về / tin chủ động báo khách", "🔥 {goi} đã có hàng!\n➕ Thêm: {them}\n📦 Tồn kho hiện tại: {ton}\n💵 Giá: {gia}"],
 };
-type CusPack = { id: string; name: string; months: number; price: number; stock?: number | null; ytb?: boolean; auto?: boolean; desc?: string; prod?: string; vlabel?: string; type?: "cap" | "cc" }; // stock null = không giới hạn; ytb = YouTube (xử lý qua Thay Fam); auto = tự giao từ kho tài khoản (tồn = số dòng trong kho)
+type CusPack = { id: string; name: string; months: number; price: number; stock?: number | null; ytb?: boolean; auto?: boolean; desc?: string; prod?: string; vlabel?: string; type?: "cap" | "cc"; dv?: string }; // stock null = không giới hạn; ytb = YouTube (xử lý qua Thay Fam); auto = tự giao từ kho tài khoản (tồn = số dòng trong kho)
 /* Danh mục: sản phẩm → biến thể. type "cap" = tài khoản cấp (giao từ kho), "cc" = chính chủ (xin email, admin mời).
    Bot làm phẳng thành "pack" (id = sp.bienthe) để dùng chung luồng mua. */
 type CusVar = { id: string; label: string; months: number; type: "cap" | "cc"; price: number; stock?: number | null };
-type CusProd = { id: string; name: string; desc?: string; ytb?: boolean; on?: boolean; vars: CusVar[] };
+type CusProd = { id: string; name: string; desc?: string; ytb?: boolean; on?: boolean; vars: CusVar[]; dv?: boolean };
 const VTYPE: Record<string, string> = { cap: "Cấp", cc: "Chính chủ" };
 const CATALOG_SEED: CusProd[] = [
   { id: "yt", name: "YouTube Premium", ytb: true, desc: "Chính chủ: mời email của bạn vào gia đình YouTube Premium.", vars: [
@@ -1042,7 +1042,7 @@ function flatten(cat: CusProd[]): CusPack[] {
 }
 const SEPAY_KEY = Deno.env.get("SEPAY_API_KEY") || "";
 const QR_MIN = 10;
-type CusCfg = { texts: Record<string, string>; sell: { on: boolean; packs: CusPack[]; catalog?: CusProd[]; bank: { id: string; acc: string; name: string } } };
+type CusCfg = { ctv?: boolean; texts: Record<string, string>; sell: { on: boolean; packs: CusPack[]; catalog?: CusProd[]; bank: { id: string; acc: string; name: string } } };
 const CUS_DEFAULT: CusCfg = { texts: {}, sell: { on: false, packs: [{ id: "p1", name: "1 tháng", months: 1, price: 0 }, { id: "p6", name: "6 tháng", months: 6, price: 0 }, { id: "p12", name: "12 tháng", months: 12, price: 0 }], bank: { id: "", acc: "", name: "" } } };
 async function docGet<T>(key: string, def: T): Promise<T> {
   const { data } = await db.from("desk_docs").select("data").eq("user_id", await owner()).eq("kind", "settings").eq("key", key).maybeSingle();
@@ -1051,7 +1051,7 @@ async function docGet<T>(key: string, def: T): Promise<T> {
 async function docPut(key: string, data: unknown) {
   await db.from("desk_docs").upsert({ user_id: await owner(), kind: "settings", key, data, updated_at: new Date().toISOString() }, { onConflict: "user_id,kind,key" });
 }
-async function cusCfg(): Promise<CusCfg> {
+async function cusCfg(chat?: number | string, withDv = true): Promise<CusCfg> {
   const c = await docGet<CusCfg>("cus_cfg", CUS_DEFAULT);
   const cfg: CusCfg = { texts: c.texts || {}, sell: { ...CUS_DEFAULT.sell, ...(c.sell || {}), bank: { ...CUS_DEFAULT.sell.bank, ...(c.sell?.bank || {}) } } };
   // chưa có danh mục → dùng danh mục mẫu (bản cũ chỉ có "packs")
@@ -1059,6 +1059,8 @@ async function cusCfg(): Promise<CusCfg> {
   cfg.sell.packs = flatten(cfg.sell.catalog!);
   // SP tự giao: tồn = số tài khoản còn trong kho
   if (cfg.sell.packs.some((p) => p.auto)) { const kho = await khoGet(); for (const p of cfg.sell.packs) if (p.auto) p.stock = (kho[p.id] || []).length; }
+  // hàng Đức Vinh (giá theo người xem); tab Bot khách gọi withDv=false để không lưu nhầm vào danh mục
+  if (withDv) { try { await dvAdd(cfg, chat); } catch (e) { console.error("dv add", (e as Error).message); } }
   return cfg;
 }
 async function khoGet(): Promise<Record<string, string[]>> { return docGet<Record<string, string[]>>("cus_kho", {}); }
@@ -1074,8 +1076,194 @@ function T(cfg: CusCfg, key: string, v: Record<string, string> = {}) {
   return esc(raw).replace(/\{(\w+)\}/g, (m, k) => (k in v ? `<b>${esc(v[k])}</b>` : m));
 }
 
+/* ---------- Hàng Đức Vinh Store (API canboso.com) ----------
+   Bán toàn bộ sản phẩm ĐV qua bot khách: giá = giá ĐV + X (khách lẻ) / + Y (CTV — danh sách Telegram ID ở tab Bot khách).
+   Khách trả (QR hoặc ví) → bot gọi POST /purchase (trừ ví bên ĐV) → giao tài khoản ngay.
+   Nâng cấp chính chủ / slot: ĐV kích hoạt sau → cron 10 phút tra /orders, xong thì nhắn khách.
+   Secret: DV_BUYER_KEY. Cấu hình: desk_docs settings/dv_cfg. */
+const DV_KEY = Deno.env.get("DV_BUYER_KEY") || "";
+const DV_API = "https://canboso.com/api/v2/telegram-buyer";
+type DvCfg = { on: boolean; markup: number; ctvMarkup: number; low: number; ctv: { chat: string; name: string }[]; hide: string[] };
+const DV_DEF: DvCfg = { on: false, markup: 0, ctvMarkup: 0, low: 300000, ctv: [], hide: [] };
+type DvProd = { productId: string; name: string; description?: string; productType: string; price: { amount: number }; availability?: { available: number | null } };
+async function dvCfg(): Promise<DvCfg> { const c = await docGet<Partial<DvCfg>>("dv_cfg", {}); return { ...DV_DEF, ...c, ctv: c.ctv || [], hide: c.hide || [] } as DvCfg; }
+async function dvCall(path: string, body?: unknown, idem?: string): Promise<{ status: number; j: any }> {
+  if (!DV_KEY) return { status: 0, j: { success: false, message: "chưa có secret DV_BUYER_KEY" } };
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 25000);
+  try {
+    const r = await fetch(DV_API + path, { method: body ? "POST" : "GET", signal: ac.signal, headers: { "x-buyer-key": DV_KEY, "Content-Type": "application/json", ...(idem ? { "Idempotency-Key": idem } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({ success: false, message: "HTTP " + r.status }));
+    return { status: r.status, j };
+  } catch (e) { return { status: 0, j: { success: false, message: "không gọi được ĐV: " + (e as Error).message } }; }
+  finally { clearTimeout(t); }
+}
+let dvMem: { at: number; list: DvProd[] } | null = null;
+async function dvProducts(): Promise<DvProd[]> {
+  if (dvMem && Date.now() - dvMem.at < 60e3) return dvMem.list;
+  const c = await docGet<{ at: number; list: DvProd[] }>("dv_cache", { at: 0, list: [] });
+  if (Date.now() - c.at < 120e3) { dvMem = c; return c.list; }
+  const r = await dvCall("/products");
+  if (!r.j?.success || !Array.isArray(r.j.products)) { dvMem = { at: Date.now(), list: c.list }; return c.list; }   // lỗi → dùng bản cũ, 1 phút sau thử lại
+  const list: DvProd[] = r.j.products.filter((p: any) => p?.productId && +p.price?.amount > 0)
+    .map((p: any) => ({ productId: p.productId, name: String(p.name || ""), description: String(p.description || "").slice(0, 2000), productType: String(p.productType || "account"), price: { amount: +p.price.amount }, availability: { available: p.availability?.available ?? null } }));
+  dvMem = { at: Date.now(), list };
+  await docPut("dv_cache", dvMem);
+  // hàng về: tồn cũ 0 → mới > 0 → báo khách đã bấm 🔔
+  try {
+    const old = new Map(c.list.map((p) => [p.productId, p.availability?.available])), doc = await cusGet();
+    const back = list.filter((p) => old.get(p.productId) === 0 && p.availability?.available !== 0 && doc.wait["dv." + p.productId]?.length);
+    if (back.length) { const cfg = await cusCfg(); for (const p of back) { const pk = cfg.sell.packs.find((x) => x.id === "dv." + p.productId); if (pk) await cusRestock(cfg, pk, p.availability?.available ?? 0); } }
+  } catch (e) { console.error("dv restock", (e as Error).message); }
+  return list;
+}
+const DV_BRANDS: [RegExp, string][] = [[/canva/i, "Canva"], [/duolingo/i, "Duolingo"], [/zoom/i, "Zoom"], [/chat\s*gpt|\bgpt\b|openai/i, "ChatGPT"], [/grok/i, "Grok"], [/gemini|google one|\bgg1\b/i, "Google / Gemini"],
+  [/copilot|microsoft|office|\b365\b|windows/i, "Microsoft"], [/vpn/i, "VPN"], [/capcut/i, "CapCut"], [/netflix/i, "Netflix"], [/youtube/i, "YouTube"], [/spotify/i, "Spotify"], [/adobe|photoshop|lightroom/i, "Adobe"],
+  [/scribd/i, "Scribd"], [/claude/i, "Claude"], [/perplexity/i, "Perplexity"], [/cursor/i, "Cursor"], [/elevenlabs/i, "ElevenLabs"], [/midjourney/i, "Midjourney"], [/apple|icloud/i, "Apple"], [/quizlet/i, "Quizlet"], [/grammarly/i, "Grammarly"]];
+function dvGroup(n: string) {
+  for (const [re, g] of DV_BRANDS) if (re.test(n)) return g;
+  const w = n.replace(/\[[^\]]*\]/g, " ").replace(/nâng cấp|tài khoản|key/gi, " ").trim().split(/\s+/)[0] || "Khác";
+  return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+}
+const dvGid = (g: string) => "dv" + (noAcc(g).replace(/[^a-z0-9]/g, "").slice(0, 10) || "khac");
+const dvLabel = (n: string) => n.replace(/bảo hành/gi, "BH").replace(/\s+/g, " ").trim().slice(0, 48);
+// mô tả của ĐV: bỏ dòng có tên / liên hệ bên cung cấp
+const dvDesc = (d = "") => d.split("\n").filter((l) => !/đức vinh|duc vinh|canboso|t\.me|@\w|zalo|liên hệ|lien he|hotline|admin|inbox/i.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 900);
+const dvIsCtv = (dv: DvCfg, chat?: number | string) => chat != null && dv.ctv.some((c) => c.chat === String(chat));
+/* thêm hàng ĐV vào danh mục bot (giá theo người xem: khách lẻ / CTV) */
+async function dvAdd(cfg: CusCfg, chat?: number | string) {
+  if (!DV_KEY) return;
+  const dv = await dvCfg(); if (!dv.on) return;
+  const isCtv = dvIsCtv(dv, chat), add = isCtv ? dv.ctvMarkup : dv.markup, groups = new Map<string, CusProd>();
+  cfg.ctv = isCtv;
+  for (const p of await dvProducts()) {
+    if (dv.hide.includes(p.productId)) continue;
+    const g = dvGroup(p.name), gid = dvGid(g), cap = p.productType === "account", price = Math.round(p.price.amount + add), stock = p.availability?.available ?? null;
+    if (!groups.has(gid)) groups.set(gid, { id: gid, name: g, vars: [], dv: true });
+    groups.get(gid)!.vars.push({ id: p.productId, label: dvLabel(p.name), months: 0, type: cap ? "cap" : "cc", price, stock });
+    cfg.sell.packs.push({ id: "dv." + p.productId, name: p.name, months: 0, price, stock, ytb: false, auto: cap, desc: dvDesc(p.description), prod: gid, vlabel: dvLabel(p.name), type: cap ? "cap" : "cc", dv: p.productType });
+  }
+  cfg.sell.catalog = [...(cfg.sell.catalog || []), ...[...groups.values()].sort((a, b) => a.name.localeCompare(b.name))];
+}
+function dvFmt(a: any) {
+  const r: string[] = [], f = (k: string, v: unknown) => { const s = String(v ?? "").trim(); if (s) r.push(`${k}: <code>${esc(s)}</code>`); };
+  f("Tài khoản", a?.user); f("Mật khẩu", a?.password); f("Email xác minh", a?.verifyEmail); f("Hạn", a?.expiryText); f("Ghi chú", a?.otherInfo);
+  return r.join("\n") || "<i>(trống — shop sẽ gửi sớm)</i>";
+}
+/* khách đã trả → mua bên ĐV → giao. attempt > 0 = DNC bấm Thử lại (Idempotency-Key mới) */
+async function dvFulfill(cfg: CusCfg, x: string, how: string, attempt = 0) {
+  const o0 = (await cusGet()).orders[x]; if (!o0) return { ok: false, error: "không thấy đơn " + x };
+  if (o0.st === "done" || o0.st === "cancel") return { ok: false, error: "đơn đã " + (ST_VI[o0.st] || o0.st) };
+  const pid = String(o0.packId).slice(3), prod = (await dvProducts()).find((p) => p.productId === pid), qty = o0.qty || 1;
+  const body: Record<string, unknown> = { key: DV_KEY, product_id: pid, quantity: qty };
+  if (prod?.productType === "upgrade_account") body.customer_accounts = Array(qty).fill(o0.email);
+  if (prod?.productType === "slot") { body.customer_email = o0.email; delete body.quantity; }
+  const r = await dvCall("/purchase", body, `goshop-${x}-${attempt}`);
+  const j = r.j || {}, od = j.order || {}, accs: any[] = Array.isArray(j.delivery?.accounts) ? j.delivery.accounts : [], cost = +j.payment?.amount || 0, bal = j.payment?.balance;
+  const doc = await cusGet(), o = doc.orders[x]; if (!o) return { ok: false, error: "không thấy đơn " + x };
+  const d = o.dv = { ...(o.dv || {}), try: attempt, code: od.orderCode || o.dv?.code, cost: cost || o.dv?.cost, st: String(od.fulfillmentStatus || od.status || ""), err: j.success ? "" : String(j.message || "HTTP " + r.status).slice(0, 200) };
+  const paid = o.got || o.price, lai = d.cost ? ` · vốn ${money(d.cost)} · lời <b>${money(paid - d.cost)}</b>` : "";
+  const low = bal == null ? "" : bal < (await dvCfg()).low ? `\n⚠️ Ví ĐV còn <b>${money(bal)}</b> — nạp thêm.` : `\nVí ĐV còn ${money(bal)}`;
+  if (!j.success) {
+    o.st = "paid"; await cusPut(doc);
+    await say(`⚠️ <b>Đơn ${esc(x)} chưa mua được bên ĐV</b>\n${esc(o.pack)} · khách đã trả ${money(paid)} (${esc(how)})\nKhách: ${whoOf(o)}\nLỗi: ${esc(d.err)}${bal != null ? `\nVí ĐV: ${money(bal)}` : ""}\n\nNạp ví ĐV rồi bấm Thử lại, hoặc hoàn tiền vào ví khách.`,
+      { reply_markup: { inline_keyboard: [[{ text: "🔁 Thử lại", callback_data: `dv:re:${x}` }, { text: "↩️ Hoàn vào ví khách", callback_data: `dv:rf:${x}` }], [{ text: "✅ Đã giao tay", callback_data: `cg:${x}` }]] } });
+    if (attempt === 0) await csay(o.chat, T(cfg, "pay_ok", { ma: x, gia: money(paid) }));
+    return { ok: false, error: d.err };
+  }
+  if (accs.length) {
+    const lines = accs.map((a) => [a.user, a.password, a.verifyEmail || a.otherInfo, a.expiryText].map((v) => String(v ?? "").trim()).join("|").replace(/\|+$/, ""));
+    const s = await csay(o.chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${accs.map((a, i) => (accs.length > 1 ? `<b>#${i + 1}</b>\n` : "") + dvFmt(a)).join("\n\n")}\n\nCảm ơn bạn!`);
+    o.st = s.ok ? "done" : "paid"; o.note = lines.join("\n").slice(0, 1500); d.wait = 0; await cusPut(doc);
+    await say(`🤖 <b>Đã giao qua ĐV</b> · ${esc(o.pack)} · đơn ${esc(x)}\nKhách trả ${money(paid)} (${esc(how)})${lai}\nKhách: ${whoOf(o)}${low}${s.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay:\n<code>" + esc(o.note) + "</code>"}`, s.ok ? {} : { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } });
+    return { ok: true, msg: "Đã giao" };
+  }
+  // nâng cấp chính chủ / slot: ĐV kích hoạt sau → cron tra trạng thái
+  o.st = "paid"; d.wait = 1; await cusPut(doc);
+  await csay(o.chat, `✅ Đã nhận đơn <b>${esc(x)}</b> (${esc(o.pack)}) cho <b>${esc(o.email)}</b>.\nBên mình đang kích hoạt, xong bot nhắn bạn tại đây.`);
+  await say(`🤖 <b>Đã đặt bên ĐV</b>, chờ ĐV kích hoạt · ${esc(o.pack)} · đơn ${esc(x)} → ĐV <code>${esc(d.code || "?")}</code>\n<code>${esc(o.email)}</code> · khách trả ${money(paid)} (${esc(how)})${lai}\nKhách: ${whoOf(o)}${low}`);
+  return { ok: true, msg: "Đã đặt, chờ ĐV kích hoạt" };
+}
+/* cron 10 phút: đơn nâng cấp/slot đang chờ ĐV → xong thì nhắn khách */
+async function dvPoll() {
+  if (!DV_KEY) return { n: 0 };
+  const doc0 = await cusGet(), todo = Object.entries(doc0.orders).filter(([, o]) => o.dv?.wait && o.dv.code && o.st === "paid").slice(0, 15);
+  if (!todo.length) return { n: 0 };
+  const cfg = await cusCfg(undefined, false), upd: Record<string, Partial<NonNullable<CusOrder["dv"]>> & { st2?: CusOrder["st"] }> = {};
+  for (const [x, o] of todo) {
+    const r = await dvCall("/orders?orderCode=" + encodeURIComponent(o.dv!.code!)), it = r.j?.orders?.[0]; if (!it) continue;
+    const s = String(it.status || "");
+    if (/complet|deliver|success|done|finish/i.test(s)) {
+      if (o.type === "cap") { upd[x] = { st: s, wait: 0 }; await say(`ℹ️ Đơn ĐV <code>${esc(o.dv!.code!)}</code> (${esc(x)}) đã xong nhưng API không trả tài khoản — lấy ở bot ĐV, gửi khách rồi bấm Đã giao.`, { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } }); continue; }
+      const m = await csay(o.chat, T(cfg, "cc_done", { goi: o.pack, email: o.email }));
+      upd[x] = { st: s, wait: 0, st2: m.ok ? "done" : "paid" };
+      await say(`✅ ĐV đã kích hoạt ${esc(o.pack)} cho <code>${esc(o.email)}</code> (đơn ${esc(x)})${m.ok ? " — đã nhắn khách." : " — ⚠️ không nhắn được khách."}`);
+    } else if (/cancel|refund|fail|reject|h[uủ]y/i.test(s)) {
+      upd[x] = { st: s, wait: 0 };
+      await say(`⚠️ ĐV báo đơn <code>${esc(o.dv!.code!)}</code> (${esc(x)} · ${esc(o.pack)}): <b>${esc(s)}</b>\nKhách: ${whoOf(o)}`, { reply_markup: { inline_keyboard: [[{ text: "🔁 Đặt lại", callback_data: `dv:re:${x}` }, { text: "↩️ Hoàn vào ví khách", callback_data: `dv:rf:${x}` }]] } });
+    } else if (Date.now() - o.at > 3 * 864e5 && !o.dv!.late) {
+      upd[x] = { st: s, late: 1 };
+      await say(`⏳ Đơn ĐV <code>${esc(o.dv!.code!)}</code> (${esc(x)} · ${esc(o.pack)}) chờ kích hoạt hơn 3 ngày: ${esc(s)}`);
+    } else if (s !== o.dv!.st) upd[x] = { st: s };
+  }
+  if (Object.keys(upd).length) {
+    const doc = await cusGet();   // đọc lại: trong lúc tra có thể có đơn mới
+    for (const [x, u] of Object.entries(upd)) { const o = doc.orders[x]; if (!o?.dv) continue; const { st2, ...rest } = u; Object.assign(o.dv, rest); if (st2) o.st = st2; }
+    await cusPut(doc);
+  }
+  return { n: todo.length };
+}
+
+async function dvRefund(x: string): Promise<{ ok: boolean; msg?: string; error?: string }> {
+  const o = (await cusGet()).orders[x];
+  if (!o) return { ok: false, error: "không thấy đơn " + x };
+  if (o.refunded) return { ok: false, error: "đã hoàn rồi" };
+  if (o.st === "done") return { ok: false, error: "đơn đã giao" };
+  if (!(o.got || o.wal)) return { ok: false, error: "khách chưa trả tiền" };
+  const amt = o.got || o.price, w = await walAdd(o.chat, amt, "Hoàn đơn " + x);
+  const doc = await cusGet(), o2 = doc.orders[x]; if (o2) { o2.refunded = 1; o2.st = "cancel"; if (o2.dv) o2.dv.wait = 0; await cusPut(doc); }
+  const cfg = await cusCfg(undefined, false);
+  await csay(o.chat, `↩️ Đơn <b>${esc(x)}</b> (${esc(o.pack)}) chưa giao được, shop đã hoàn <b>${money(amt)}</b> vào ví của bạn.\n💰 Số dư: <b>${money(w.bal)}</b> — dùng để mua sản phẩm khác, hoặc nhắn 💬 Hỗ trợ nếu muốn rút.`, cusMenu(cfg));
+  return { ok: true, msg: "Đã hoàn " + money(amt) + " vào ví khách" };
+}
+
+/* ---------- Ví khách (nạp trước, mua trừ ví — giao ngay không chờ xác nhận) ----------
+   Mỗi khách 1 bản ghi cuswal_<chat>; tổng hợp số dư ở cus_walsum để tab Bot khách hiện. */
+type Wal = { bal: number; log: { t: number; a: number; why: string }[] };
+const walQ: Record<string, Promise<unknown>> = {};
+async function walGet(chat: number | string): Promise<Wal> { const w = await docGet<Wal>("cuswal_" + chat, { bal: 0, log: [] }); w.log ||= []; w.bal = +w.bal || 0; return w; }
+function walAdd(chat: number | string, amt: number, why: string): Promise<{ ok: boolean; bal: number }> {
+  const key = String(chat);
+  const run = async () => {
+    const w = await walGet(key);
+    if (amt < 0 && w.bal + amt < 0) return { ok: false, bal: w.bal };
+    w.bal += amt; w.log.push({ t: Date.now(), a: amt, why: why.slice(0, 80) }); if (w.log.length > 100) w.log.splice(0, w.log.length - 100);
+    await docPut("cuswal_" + key, w);
+    const sum = await docGet<Record<string, number>>("cus_walsum", {}); sum[key] = w.bal; await docPut("cus_walsum", sum);
+    return { ok: true, bal: w.bal };
+  };
+  const p = (walQ[key] || Promise.resolve()).then(run, run) as Promise<{ ok: boolean; bal: number }>;
+  walQ[key] = p.catch(() => {});
+  return p;
+}
+const NAP_AMTS = [100000, 200000, 500000, 1000000];
+async function walShow(cfg: CusCfg, chat: number) {
+  const w = await walGet(chat);
+  const hist = w.log.slice(-5).reverse().map((l) => `${new Date(l.t + 7 * 3600e3).toISOString().slice(5, 16).replace("T", " ").replace(/^(\d\d)-(\d\d)/, "$2/$1")} · ${l.a > 0 ? "+" : ""}${money(l.a)} · ${esc(l.why)}`).join("\n");
+  return csay(chat, `💰 <b>Ví của bạn: ${money(w.bal)}</b>\n\nNạp trước vào ví thì lúc mua chỉ cần bấm <b>Trả bằng ví</b> — hàng giao ngay, không phải chờ xác nhận chuyển khoản.${hist ? "\n\n<b>Gần đây</b>\n" + hist : ""}\n\nChọn số tiền muốn nạp:`,
+    { reply_markup: { inline_keyboard: [NAP_AMTS.slice(0, 2).map((a) => ({ text: money(a), callback_data: `nap:${a}` })), NAP_AMTS.slice(2).map((a) => ({ text: money(a), callback_data: `nap:${a}` })), [{ text: "✏️ Số khác", callback_data: "nap:x" }]] } });
+}
+async function walTopup(cfg: CusCfg, doc: CusDoc, chat: number, from: any, amt: number) {
+  if (!(amt >= 10000 && amt <= 50000000)) return csay(chat, "Số tiền nạp từ 10.000đ đến 50.000.000đ, bạn gõ lại nhé (vd: 300k).");
+  const u = touchUser(doc, chat, from);
+  let ma = ""; do { ma = "NP" + Math.floor(10000 + Math.random() * 90000); } while (doc.orders[ma]);
+  doc.orders[ma] = { chat, name: nameOf(from), email: "Ví", pack: "Nạp ví", packId: "wallet", ytb: false, months: 0, price: amt, qty: 1, kind: "new", at: Date.now(), st: "wait", zalo: u.zalo, user: u.user, type: "nap" };
+  delete doc.state[String(chat)];
+  await cusPut(doc);
+  return cusPayMsg(cfg, chat, ma, amt, `💳 Nạp ví <b>${money(amt)}</b>\nNội dung chuyển khoản: <b>${ma}</b>\n⏳ Thanh toán trong ${QR_MIN} phút.`);
+}
+
 type CusSub = { chat: number; name: string; at: number; pending: boolean; kind?: "report" | "order" | "renew" | "mail"; to?: string };
-type CusOrder = { chat: number; name: string; email: string; pack: string; packId?: string; ytb?: boolean; months: number; price: number; kind: "new" | "renew"; at: number; st: "wait" | "check" | "paid" | "done" | "cancel"; note?: string; got?: number; auto?: boolean; qty?: number; zalo?: string; user?: string; type?: string; mid?: number; nf?: number };
+type CusOrder = { chat: number; name: string; email: string; pack: string; packId?: string; ytb?: boolean; months: number; price: number; kind: "new" | "renew"; at: number; st: "wait" | "check" | "paid" | "done" | "cancel"; note?: string; got?: number; auto?: boolean; qty?: number; zalo?: string; user?: string; type?: string; mid?: number; nf?: number; wal?: number; refunded?: number; dv?: { try?: number; code?: string; cost?: number; st?: string; err?: string; wait?: number; late?: number } };
 type CusUser = { name: string; at: number; user?: string; zalo?: string; first?: number; noZalo?: boolean; n?: number; emails?: string[]; last?: string };
 type CusDoc = { nag?: Record<string, { at: number; n: number; last?: number; lr?: number; pinged?: boolean }>; subs: Record<string, CusSub>; rate: Record<string, { day: string; emails: string[] }>; state: Record<string, { step: string; pack?: string; kind?: string; email?: string; qty?: number; emails?: string[]; line?: string; at: number }>; orders: Record<string, CusOrder>; wait: Record<string, number[]>; users: Record<string, CusUser>; pays: { id: string; at: number; amt: number; content: string; ma: string; res: string }[] };
 async function cusGet(): Promise<CusDoc> {
@@ -1130,13 +1318,14 @@ function cusProd(cfg: CusCfg, pid: string) {
   return { text: lines.join("\n"), kb: { inline_keyboard: kb } };
 }
 const sellReady = (cfg: CusCfg) => cfg.sell.on && cfg.sell.packs.some((p) => p.price > 0);
-const cusMenu = (cfg: CusCfg) => ({ reply_markup: { keyboard: [...(sellReady(cfg) ? [[{ text: "🛒 Mua hàng" }, { text: "📋 Đơn của tôi" }]] : []), [{ text: "🔎 Kiểm tra / báo lỗi" }, { text: "💬 Hỗ trợ" }]], resize_keyboard: true, is_persistent: true } });
+const cusMenu = (cfg: CusCfg) => ({ reply_markup: { keyboard: [...(sellReady(cfg) ? [[{ text: "🛒 Mua hàng" }, { text: "📋 Đơn của tôi" }, { text: "💰 Ví" }]] : []), [{ text: "🔎 Kiểm tra / báo lỗi" }, { text: "💬 Hỗ trợ" }]], resize_keyboard: true, is_persistent: true } });
 const ST_VI: Record<string, string> = { wait: "chờ thanh toán", check: "chờ shop xác nhận tiền", paid: "đã thanh toán, đang xử lý", done: "đã giao", cancel: "đã huỷ" };
 function cusDetail(_cfg: CusCfg, p: CusPack) {
   const how = isYtb(p) ? "Mời vào gia đình YouTube qua email của bạn" : p.auto ? "Email + Mật khẩu (+2FA nếu có)" : p.type === "cc" ? "Nâng cấp chính chủ trên email của bạn" : "Shop gửi sau khi xác nhận thanh toán";
   const lines = [`<b>${esc(p.name)}</b>`, `💰 Giá: <b>${money(p.price)}</b>`];
   if (p.stock != null) lines.push(`📊 Số lượng còn: <b>${Math.max(0, p.stock)}</b>`);
-  lines.push(`⏳ Thời hạn: <b>${p.vlabel || p.months + " tháng"}</b>`, "", `📦 Hình thức nhận hàng: <b>${how}</b>`);
+  if (!p.dv) lines.push(`⏳ Thời hạn: <b>${p.vlabel || p.months + " tháng"}</b>`);
+  lines.push("", `📦 Hình thức nhận hàng: <b>${how}</b>`);
   if (p.auto) lines.push("ℹ️ Thanh toán xong bot tự động gửi tài khoản.");
   if (p.desc) lines.push("", esc(p.desc));
   const kb: any[] = [];
@@ -1182,8 +1371,14 @@ async function cusStartOrder(cfg: CusCfg, doc: CusDoc, chat: number, from: any, 
   doc.orders[ma] = { chat, name: nameOf(from), email, pack: pname, packId: p.id, ytb: isYtb(p), months: p.months, price: total, qty, kind: isYtb(p) ? kind : "new", at: Date.now(), st: "wait", zalo: u.zalo, user: u.user, type: p.type };
   delete doc.state[String(chat)];
   await cusPut(doc);
-  const cap = T(cfg, "sell_pay", { ma, goi: pname, email, gia: money(total) }) + (SEPAY_KEY ? "\n\nChuyển đúng số tiền và nội dung — bot tự xác nhận." : "\n\nChuyển xong bấm “Tôi đã chuyển khoản”.");
-  const kb = { inline_keyboard: [[SEPAY_KEY ? { text: "🔄 Kiểm tra thanh toán", callback_data: `paid:${ma}` } : { text: "✅ Tôi đã chuyển khoản", callback_data: `paid:${ma}` }], [{ text: "Huỷ đơn", callback_data: `cx:${ma}` }]] };
+  const w = await walGet(chat), canWal = w.bal >= total;
+  const cap = T(cfg, "sell_pay", { ma, goi: pname, email, gia: money(total) }) + (canWal ? `\n\n💰 Ví của bạn đủ tiền (${money(w.bal)}) — bấm <b>Trả bằng ví</b> để nhận hàng ngay.` : "");
+  return cusPayMsg(cfg, chat, ma, total, cap, canWal ? w.bal : -1);
+}
+/* tin thanh toán: QR VietQR + nút (Trả bằng ví nếu đủ tiền) */
+async function cusPayMsg(cfg: CusCfg, chat: number, ma: string, total: number, cap0: string, walBal = -1) {
+  const cap = cap0 + (SEPAY_KEY ? "\n\nChuyển đúng số tiền và nội dung — bot tự xác nhận." : "\n\nChuyển xong bấm “Tôi đã chuyển khoản”.");
+  const kb = { inline_keyboard: [...(walBal >= 0 ? [[{ text: `💰 Trả bằng ví (dư ${money(walBal)})`, callback_data: `wp:${ma}` }]] : []), [SEPAY_KEY ? { text: "🔄 Kiểm tra thanh toán", callback_data: `paid:${ma}` } : { text: "✅ Tôi đã chuyển khoản", callback_data: `paid:${ma}` }], [{ text: "Huỷ đơn", callback_data: `cx:${ma}` }]] };
   const b = cfg.sell.bank;
   if (b.id && b.acc) {
     const qr = `https://img.vietqr.io/image/${encodeURIComponent(b.id)}-${encodeURIComponent(b.acc)}-compact2.png?amount=${total}&addInfo=${encodeURIComponent(ma)}&accountName=${encodeURIComponent(b.name || "")}`;
@@ -1215,7 +1410,7 @@ async function cusOrderEmail(cfg: CusCfg, doc: CusDoc, chat: number, from: any, 
 async function cusCallback(q: any) {
   const chat = q.message?.chat?.id; if (!chat) return;
   const [a, x, y] = String(q.data || "").split(":");
-  const cfg = await cusCfg(), doc = await cusGet();
+  const cfg = await cusCfg(chat), doc = await cusGet();
   { const u0 = touchUser(doc, chat, q.from); u0.n = (u0.n || 0) + 1; u0.last = `[bấm] ${String(q.data || "").slice(0, 30)}`; await cusPut(doc); }
   await ctg("answerCallbackQuery", { callback_query_id: q.id });
   // sửa ngay tin đang bấm (menu ↔ chi tiết) thay vì gửi tin mới
@@ -1243,7 +1438,7 @@ async function cusCallback(q: any) {
     }
     return;
   }
-  if (a === "buy") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu"), prodKb(cfg)); }
+  if (a === "buy") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu") + (cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), prodKb(cfg)); }
   if (a === "g") { const d = cusProd(cfg, x); if (!d) return csay(chat, "Sản phẩm này không còn bán."); return show(d.text, d.kb); }
   if (a === "p") {
     if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.");
@@ -1265,7 +1460,22 @@ async function cusCallback(q: any) {
     await cusPut(doc);
     return csay(chat, T(cfg, "wait_ok", { goi: pk.name }));
   }
+  if (a === "nap") {   // nạp ví: số tiền có sẵn hoặc "x" = tự gõ
+    if (!sellReady(cfg)) return csay(chat, T(cfg, "support"));
+    if (x === "x") { doc.state[String(chat)] = { step: "nap", at: Date.now() }; await cusPut(doc); return csay(chat, "Gõ số tiền muốn nạp (vd: 300k, 1tr)."); }
+    return walTopup(cfg, doc, chat, q.from, Math.round(+x || 0));
+  }
   const o = doc.orders[x]; if (!o || o.chat !== chat) return csay(chat, "Không tìm thấy đơn này.");
+  if (a === "wp") {   // trả bằng ví → giao ngay
+    if (o.st !== "wait" || o.packId === "wallet") return csay(chat, o.st === "cancel" ? "Đơn này đã huỷ." : `Đơn <b>${esc(x)}</b>: ${ST_VI[o.st] || o.st}.`);
+    const w = await walAdd(chat, -o.price, "Trả đơn " + x);
+    if (!w.ok) return csay(chat, `Ví không đủ (dư ${money(w.bal)}). Bạn nạp thêm ở 💰 Ví hoặc chuyển khoản theo QR nhé.`);
+    const d2 = await cusGet(), o2 = d2.orders[x];
+    if (!o2 || o2.st !== "wait") { await walAdd(chat, o.price, "Hoàn " + x); return csay(chat, "Đơn này đã được xử lý, bot đã trả lại tiền vào ví."); }
+    o2.got = o2.price; o2.st = "paid"; o2.wal = 1; await cusPut(d2);
+    await csay(chat, `💰 Đã trừ ví <b>${money(o.price)}</b> · còn <b>${money(w.bal)}</b>`);
+    return cusMarkPaid(cfg, await cusGet(), x, true, "ví");
+  }
   if (a === "cx") {
     if (o.st === "wait" || o.st === "check") { o.st = "cancel"; await cusPut(doc); await clearKb(o); return csay(chat, `Đã huỷ đơn <b>${esc(x)}</b>.`); }
     await clearKb(o);
@@ -1301,6 +1511,16 @@ async function cusMarkPaid(cfg: CusCfg, doc: CusDoc, x: string, auto: boolean, v
   const chat = o.chat, pk = cfg.sell.packs.find((p) => p.id === o.packId);
   const how = auto ? `đã nhận ${money(o.got || o.price)} (${via})` : "khách báo đã CK — kiểm tra tiền";
   o.auto = auto;
+  // nạp ví
+  if (o.packId === "wallet") {
+    const amt = o.got || o.price, w = await walAdd(o.chat, amt, "Nạp " + x);
+    o.st = "done"; await cusPut(doc);
+    await csay(chat, `✅ Đã nạp <b>${money(amt)}</b> vào ví (đơn ${esc(x)}).\n💰 Số dư: <b>${money(w.bal)}</b>\n\nGiờ mua hàng bấm <b>Trả bằng ví</b> là nhận ngay.`, cusMenu(cfg));
+    await say(`💰 <b>Nạp ví</b> +${money(amt)} · đơn ${esc(x)} (${esc(how)})\nKhách: ${whoOf(o)} · số dư ${money(w.bal)}`);
+    return;
+  }
+  // hàng Đức Vinh: mua qua API rồi giao
+  if (String(o.packId || "").startsWith("dv.")) { await cusPut(doc); await dvFulfill(cfg, x, auto ? (via === "tự động" ? "chuyển khoản" : via) : "khách báo CK"); return; }
   // SP tự giao
   if (o.ytb === false && pk?.auto) {
     const kho = await khoGet(), list = kho[pk.id] || [], n = o.qty || 1, accs = list.splice(0, n);
@@ -1784,7 +2004,7 @@ async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof li
 
 /* DNC xác nhận tiền (nút trên @goshopassistantbot hoặc tab Bot khách) */
 async function cusConfirm(ma: string, okPaid: boolean) {
-  const cfg = await cusCfg(), doc = await cusGet(), o = doc.orders[ma];
+  const cfg = await cusCfg(undefined, false), doc = await cusGet(), o = doc.orders[ma];
   if (!o) return { ok: false, error: "không thấy đơn " + ma };
   if (o.st !== "check" && o.st !== "wait") return { ok: false, error: `đơn đã ${ST_VI[o.st] || o.st}` };
   if (!okPaid) { o.st = "wait"; await cusPut(doc); await csay(o.chat, T(cfg, "pay_none", { ma, gia: money(o.price) }), { reply_markup: { inline_keyboard: [[{ text: "✅ Tôi đã chuyển khoản", callback_data: `paid:${ma}` }], [{ text: "Huỷ đơn", callback_data: `cx:${ma}` }]] } }); return { ok: true, msg: "Đã báo khách chưa nhận tiền" }; }
@@ -1799,7 +2019,7 @@ async function cusPay(b: any) {
   const doc = await cusGet(), id = String(b.id ?? b.referenceCode ?? "");
   if (id && doc.pays.some((p) => p.id === id)) return { success: true, dup: true };
   const amt = Math.round(+b.transferAmount || 0), content = String(b.content || b.description || b.code || "");
-  const m = content.toUpperCase().replace(/[^A-Z0-9]/g, "").match(/(YT|SP)(\d{5})/);
+  const m = content.toUpperCase().replace(/[^A-Z0-9]/g, "").match(/(YT|SP|NP)(\d{5})/);
   const ma = m ? m[1] + m[2] : "", o = ma ? doc.orders[ma] : undefined;
   let res = "không khớp đơn";
   if (o && (o.st === "wait" || o.st === "check" || o.st === "cancel")) {
@@ -1809,11 +2029,11 @@ async function cusPay(b: any) {
       doc.pays.push({ id, at: Date.now(), amt, content: content.slice(0, 80), ma, res });
       if (o.st === "cancel" || o.st === "check") o.st = "wait";
       await cusPut(doc);
-      await cusMarkPaid(await cusCfg(), await cusGet(), ma, true);
+      await cusMarkPaid(await cusCfg(undefined, false), await cusGet(), ma, true);
       return { success: true };
     }
     res = `thiếu (${money(o.got)}/${money(o.price)})`;
-    const cfg = await cusCfg();
+    const cfg = await cusCfg(undefined, false);
     await csay(o.chat, T(cfg, "pay_short", { ma, da: money(o.got), gia: money(o.price) }));
     await say(`⚠️ Đơn ${esc(ma)} chuyển thiếu: ${money(o.got)} / ${money(o.price)} (${esc(o.name || "")})`);
   } else if (o) res = "đơn đã xử lý — tiền thừa?";
@@ -1841,13 +2061,13 @@ async function cusHandle(u: any) {
   if (u.callback_query) return cusCallback(u.callback_query);
   const m = u.message || u.edited_message; if (!m || m.chat?.type !== "private") return;
   const chat = m.chat.id, text = String(m.text || m.caption || "").trim();
-  const cfg = await cusCfg();
+  const cfg = await cusCfg(chat);
   // lưu mọi người dùng bot (tên, @, lần đầu, gần nhất, số tin, tin cuối)
   try { const d0 = await cusGet(); const u0 = touchUser(d0, chat, m.from); u0.n = (u0.n || 0) + 1; u0.last = (text || (m.contact ? "[gửi SĐT]" : "[ảnh/tệp]")).slice(0, 80); await cusPut(d0); } catch (_) { /* bỏ qua */ }
   // đang chờ số Zalo (hoặc khách gõ /zalo để đổi)
   { const d0 = await cusGet(), st0 = d0.state[String(chat)];
     if (/^\/zalo\b/i.test(text)) { d0.state[String(chat)] = { step: "zalo", at: Date.now() }; await cusPut(d0); return csay(chat, T(cfg, "ask_zalo"), askZaloKb); }
-    if (st0?.step === "zalo" && !/^\/(start|help|mua)\b/i.test(text) && !["🛒 Mua hàng", "📋 Đơn của tôi", "💬 Hỗ trợ", "🔎 Kiểm tra / báo lỗi"].includes(text)) {
+    if (st0?.step === "zalo" && !/^\/(start|help|mua)\b/i.test(text) && !["🛒 Mua hàng", "📋 Đơn của tôi", "💰 Ví", "💬 Hỗ trợ", "🔎 Kiểm tra / báo lỗi"].includes(text)) {
       const skip = text === SKIP_ZALO || /^bo qua|^bỏ qua|^skip/i.test(text);
       const ph = skip ? "" : normPhone(m.contact?.phone_number || text);
       if (!ph && !skip) return csay(chat, T(cfg, "bad_zalo"), askZaloKb);
@@ -1859,9 +2079,11 @@ async function cusHandle(u: any) {
   }
   const startKb = cusMenu(cfg);
   if ((!text && !m.photo?.length) || /^\/(start|help)\b/i.test(text)) return csay(chat, T(cfg, "start"), startKb);
-  if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu"), { reply_markup: prodKb(cfg) }); }
+  if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu") + (cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), { reply_markup: prodKb(cfg) }); }
   if (/^\/don\b/i.test(text) || text === "📋 Đơn của tôi") return cusOrders(cfg, await cusGet(), chat);
   if (text === "💬 Hỗ trợ") return csay(chat, T(cfg, "support"), startKb);
+  if (text === "💰 Ví" || /^\/vi\b/i.test(text)) { if (!sellReady(cfg)) return csay(chat, T(cfg, "support"), startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return walShow(cfg, chat); }
+  { const d0 = await cusGet(); if (d0.state[String(chat)]?.step === "nap" && !/^\//.test(text)) { const amt = parseMoney(text); if (!amt) return csay(chat, "Gõ số tiền muốn nạp (vd: 300k, 1tr)."); return walTopup(cfg, d0, chat, m.from, amt); } }
   if (text === "🔎 Kiểm tra / báo lỗi") { const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "ask_email"), startKb); }
   const ems = [...new Set((text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map((x) => x.toLowerCase()))].slice(0, 3);
   const doc = await cusGet(), key = String(chat);
@@ -1908,7 +2130,7 @@ async function aiCmd(arg: string) {
 function aiCatalog(cfg: CusCfg) {
   return (cfg.sell.catalog || []).filter((p) => p.on !== false).map((p) => {
     const vs = (p.vars || []).map((v) => {
-      const pk = cfg.sell.packs.find((x) => x.id === `${p.id}.${v.id}`);
+      const pk = cfg.sell.packs.find((x) => x.id === (p.dv ? "dv." + v.id : `${p.id}.${v.id}`));
       const st = v.type === "cap" ? (pk?.stock ? "còn hàng" : "tạm hết") : v.stock != null && v.stock <= 0 ? "tạm hết" : "còn";
       return `  · ${v.label} (${VTYPE[v.type]}): ${v.price > 0 ? money(v.price) : "liên hệ shop"} — ${st}`;
     }).join("\n");
@@ -2010,7 +2232,7 @@ const ERR_WORDS = /mất\s*pre|mat\s*pre|lỗi|\bloi\b|không vào|khong vao|ko 
    Sản phẩm khác (CapCut…): đơn đã giao qua bot, hạn = ngày mua + thời hạn gói. Báo DNC danh sách + /lich_<chat> xem trò chuyện. */
 async function cusRemind(dry = false) {
   if (!CUS_TOKEN) return { sent: [] as string[] };
-  const cfg = await cusCfg(), doc = await cusGet(), rem = await docGet<Record<string, string>>("cus_remind", {});
+  const cfg = await cusCfg(undefined, false), doc = await cusGet(), rem = await docGet<Record<string, string>>("cus_remind", {});
   const chatOf: Record<string, number> = {};   // email → chat gần nhất
   for (const [c, u] of Object.entries(doc.users || {})) for (const e of u.emails || []) chatOf[e.toLowerCase()] = Number(c);
   for (const o of Object.values(doc.orders || {})) if (o.ytb !== false && o.email?.includes("@") && o.st === "done") chatOf[o.email.toLowerCase()] ||= o.chat;
@@ -2136,7 +2358,7 @@ async function cusReport(cfg: CusCfg, doc: CusDoc, chat: number, from: any, ems:
 
 /* Thay Fam gọi khi Xong / thay fam mời lại. Chỉ nhắn khách đang chờ, mỗi lần 1 tin; câu chữ theo loại (lỗi / đơn mới / gia hạn). */
 async function cusNotify(emails: string[], kind: string, info: { hsd?: string } = {}) {
-  const cfg = await cusCfg(), doc = await cusGet(); let sent = 0;
+  const cfg = await cusCfg(undefined, false), doc = await cusGet(); let sent = 0;
   for (const raw of emails) {
     const e = String(raw).toLowerCase(), s = doc.subs[e];
     if (!s || !s.pending) continue;
@@ -2165,7 +2387,7 @@ async function cusNotify(emails: string[], kind: string, info: { hsd?: string } 
 
 /* Đơn SP khác (không phải YouTube): DNC bấm Đã giao (bot riêng hoặc tab Bot khách, có thể kèm thông tin) → nhắn khách */
 async function cusDeliver(ma: string, note = "") {
-  const cfg = await cusCfg(), doc = await cusGet(), o = doc.orders[ma];
+  const cfg = await cusCfg(undefined, false), doc = await cusGet(), o = doc.orders[ma];
   if (!o) return { ok: false, error: "không thấy đơn " + ma };
   if (o.st === "done") return { ok: false, error: "đơn đã giao rồi" };
   const msg = T(cfg, o.type === "cc" ? "cc_done" : "delivered", { ma, goi: o.pack, email: o.email }) + (note.trim() ? `\n\n${esc(note.trim()).slice(0, 3000)}` : "");
@@ -2191,7 +2413,7 @@ async function cusRestock(cfg: CusCfg, p: CusPack, added: number) {
 }
 /* DNC chủ động báo: gửi tin sản phẩm (+ nút Mua ngay) cho khách chờ 🔔 hoặc tất cả khách từng dùng bot */
 async function cusBroadcast(id: string, to: string, added: number | null, extra: string) {
-  const cfg = await cusCfg(), p = cfg.sell.packs.find((x) => x.id === id);
+  const cfg = await cusCfg(undefined, false), p = cfg.sell.packs.find((x) => x.id === id);
   if (!p || !(p.price > 0)) return { ok: false, error: "sản phẩm chưa có giá / đã tắt" };
   const doc = await cusGet();
   const wait = doc.wait[p.id] || [];
@@ -2236,7 +2458,35 @@ async function cusAdmin(b: any) {
     return { ok: true, sent };
   }
   if (op === "chat") return { ok: true, log: await docGet<CLog>("cuslog_" + String(b.chat || "").replace(/\D/g, ""), []) };   // lịch sử trò chuyện 1 khách
+  // hàng Đức Vinh: xem / lưu cấu hình (giá cộng thêm, CTV, ẩn sản phẩm), số dư ví ĐV, đơn gần đây
+  if (op === "dv_get" || op === "dv_set") {
+    if (op === "dv_set") {
+      const c = b.dv || {}, old = await dvCfg(), num = (v: unknown) => Math.max(0, Math.round(+String(v ?? "").replace(/[^\d]/g, "") || 0));
+      const next: DvCfg = { on: !!c.on, markup: num(c.markup), ctvMarkup: num(c.ctvMarkup), low: num(c.low),
+        ctv: Array.isArray(c.ctv) ? c.ctv.map((x: any) => ({ chat: String(x?.chat || "").replace(/[^\d-]/g, ""), name: String(x?.name || "").slice(0, 60) })).filter((x: { chat: string }) => x.chat).slice(0, 200) : old.ctv,
+        hide: Array.isArray(c.hide) ? c.hide.map(String).slice(0, 500) : old.hide };
+      await docPut("dv_cfg", next);
+    }
+    const dv = await dvCfg(), [list, bal] = await Promise.all([dvProducts(), dvCall("/balance")]);
+    return { ok: true, key: !!DV_KEY, cfg: dv, bal: bal.j?.success ? bal.j.balance : null, balErr: bal.j?.success ? "" : String(bal.j?.message || ""), note: op === "dv_set" ? "Đã lưu ✓" : "",
+      items: list.map((p) => ({ id: p.productId, name: p.name, type: p.productType, group: dvGroup(p.name), cost: p.price.amount, stock: p.availability?.available ?? null, hide: dv.hide.includes(p.productId) })),
+      orders: Object.entries((await cusGet()).orders).filter(([, o]) => String(o.packId || "").startsWith("dv.")).map(([ma, o]) => ({ ma, pack: o.pack, price: o.got || o.price, cost: o.dv?.cost || 0, st: o.st, dvst: o.dv?.st || "", err: o.dv?.err || "", code: o.dv?.code || "", at: o.at, name: o.name, wal: !!o.wal })).sort((a, b) => b.at - a.at).slice(0, 30) };
+  }
   let note = "";
+  if (op === "ctv_toggle") {
+    const dv = await dvCfg(), ch = String(b.chat || "").replace(/[^\d-]/g, ""), i = dv.ctv.findIndex((c) => c.chat === ch);
+    if (!ch) return { ok: false, error: "thiếu chat id" };
+    if (i >= 0) dv.ctv.splice(i, 1); else dv.ctv.push({ chat: ch, name: String(b.name || "").slice(0, 60) });
+    await docPut("dv_cfg", dv); note = i >= 0 ? "Đã bỏ CTV" : "Đã đặt làm CTV (thấy giá CTV)";
+  }
+  if (op === "wal_adj") {   // shop cộng / trừ ví khách bằng tay
+    const amt = Math.round(+b.amt || 0), ch = String(b.chat || "").replace(/[^\d-]/g, "");
+    if (!amt || !ch) return { ok: false, error: "thiếu số tiền / khách" };
+    const why = String(b.why || "").trim().slice(0, 60) || (amt > 0 ? "Shop cộng" : "Shop trừ"), w = await walAdd(ch, amt, why);
+    if (!w.ok) return { ok: false, error: "ví không đủ (dư " + money(w.bal) + ")" };
+    if (b.notify) await csay(Number(ch), `💰 Ví của bạn ${amt > 0 ? "được cộng" : "bị trừ"} <b>${money(Math.abs(amt))}</b> (${esc(why)}).\nSố dư: <b>${money(w.bal)}</b>`);
+    note = "Ví còn " + money(w.bal);
+  }
   if (op === "deliver") { const r = await cusDeliver(String(b.ma || ""), String(b.note || "")); if (!r.ok) return r; note = "Đã nhắn khách đơn " + b.ma; }
   if (op === "broadcast") { const r = await cusBroadcast(String(b.id || ""), String(b.to || "wait"), b.them === "" || b.them == null ? null : Math.round(+b.them) || null, String(b.extra || "")); if (!r.ok) return r; note = r.msg || ""; }
   if (op === "confirm") { const r = await cusConfirm(String(b.ma || ""), !!b.paid); if (!r.ok) return r; note = r.msg || ""; }
@@ -2253,10 +2503,10 @@ async function cusAdmin(b: any) {
     }
     await docPut("cus_kho", kho);
     const after = (kho[id] || []).length; note = op === "kho_clear" ? "Đã xoá kho" : op === "kho_del" ? `Kho còn ${after}` : `Kho ${after} (+${after - before})`;
-    if (before === 0 && after > 0) { const cfg0 = await cusCfg(), p0 = cfg0.sell.packs.find((p) => p.id === id); if (p0 && p0.price > 0) { const n = await cusRestock(cfg0, p0, after); if (n) note += ` · đã báo hàng về cho ${n} khách`; } }
+    if (before === 0 && after > 0) { const cfg0 = await cusCfg(undefined, false), p0 = cfg0.sell.packs.find((p) => p.id === id); if (p0 && p0.price > 0) { const n = await cusRestock(cfg0, p0, after); if (n) note += ` · đã báo hàng về cho ${n} khách`; } }
   }
   if (op === "set") {
-    const prev = await cusCfg();
+    const prev = await cusCfg(undefined, false);
     const c = b.cfg || {}, texts: Record<string, string> = {};
     for (const k of Object.keys(CUS_TEXTS)) { const v = String(c.texts?.[k] ?? "").slice(0, 1500); if (v.trim() && v.trim() !== CUS_TEXTS[k][1]) texts[k] = v; }
     const bank = { id: String(c.sell?.bank?.id || "").trim().slice(0, 30), acc: String(c.sell?.bank?.acc || "").replace(/\s+/g, "").slice(0, 30), name: String(c.sell?.bank?.name || "").trim().slice(0, 60) };
@@ -2285,10 +2535,10 @@ async function cusAdmin(b: any) {
     if (CUS_TOKEN === TOKEN) return { ok: false, error: "CUS_BOT_TOKEN phải là bot khác @goshopassistantbot" };
     const self = `${SB_URL}/functions/v1/desk-bot?cus=1`;
     const set = await ctg("setWebhook", { url: self, secret_token: SECRET, allowed_updates: ["message", "edited_message", "callback_query"], max_connections: 2 });
-    await ctg("setMyCommands", { commands: [{ command: "start", description: "Hướng dẫn" }, { command: "mua", description: "Mua / gia hạn" }, { command: "don", description: "Đơn của tôi" }, { command: "zalo", description: "Đổi số Zalo" }] });
+    await ctg("setMyCommands", { commands: [{ command: "start", description: "Hướng dẫn" }, { command: "mua", description: "Mua / gia hạn" }, { command: "don", description: "Đơn của tôi" }, { command: "vi", description: "Ví · nạp tiền" }, { command: "zalo", description: "Đổi số Zalo" }] });
     if (!set.ok) return { ok: false, error: set.description || "setWebhook lỗi" };
   }
-  const cfg = await cusCfg(), doc = await cusGet();
+  const cfg = await cusCfg(undefined, false), doc = await cusGet();
   let bot: any = null, hook: any = null;
   if (CUS_TOKEN) { const [me, wh] = await Promise.all([ctg("getMe", {}), ctg("getWebhookInfo", {})]); bot = me.result?.username || null; hook = wh.result ? { url: wh.result.url, ok: wh.result.url === `${SB_URL}/functions/v1/desk-bot?cus=1`, err: wh.result.last_error_message || "", pending: wh.result.pending_update_count || 0 } : null; }
   const texts: Record<string, { label: string; def: string; val: string }> = {};
@@ -2300,9 +2550,10 @@ async function cusAdmin(b: any) {
   // kho gộp dòng trùng: [{line, n}] để admin xem (chỉ trả về cho admin)
   const khoList: Record<string, { line: string; n: number }[]> = {};
   for (const [k, l] of Object.entries(kho)) { const m = new Map<string, number>(); for (const x of l) m.set(x, (m.get(x) || 0) + 1); khoList[k] = [...m].map(([line, n]) => ({ line, n })); }
+  const walsum = await docGet<Record<string, number>>("cus_walsum", {}), dvc = await dvCfg();
   const buyers = Object.entries(doc.users).map(([chat, u]) => {
     const os = Object.values(doc.orders).filter((o) => String(o.chat) === chat && (o.st === "paid" || o.st === "done"));
-    return { chat, name: u.name, user: u.user || "", zalo: u.zalo || "", n: os.length, spent: os.reduce((a, o) => a + (o.price || 0), 0), first: u.first || u.at || 0, last: Math.max(u.at || 0, ...os.map((o) => o.at)), msgs: u.n || 0, lastText: u.last || "",
+    return { chat, bal: walsum[chat] || 0, ctv: dvc.ctv.some((c) => c.chat === chat), name: u.name, user: u.user || "", zalo: u.zalo || "", n: os.length, spent: os.reduce((a, o) => a + (o.price || 0), 0), first: u.first || u.at || 0, last: Math.max(u.at || 0, ...os.map((o) => o.at)), msgs: u.n || 0, lastText: u.last || "",
       emails: [...new Set([...os.map((o) => o.email), ...(u.emails || [])].filter((e) => /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(e)))].join(", ") };
   }).sort((a, b) => b.last - a.last).slice(0, 1000);
   return { ok: true, token: !!CUS_TOKEN, bot, hook, sell: cfg.sell, texts, orders, waiting, waitN, khoN, khoList, buyers, users: Object.keys(doc.users).length, note,
@@ -3037,6 +3288,16 @@ async function handle(u: any) {
       if (r.ok) await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: ca === "ok" ? "✅ Đã xác nhận nhận tiền" : "✖️ Đã báo khách chưa nhận", callback_data: "noop" }]] } });
       return;
     }
+    if (String(q.data || "").startsWith("dv:")) {   // đơn hàng Đức Vinh lỗi: thử lại / hoàn vào ví khách
+      const [, da, ma] = String(q.data).split(":");
+      await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: "⏳ Đang xử lý…", callback_data: "noop" }]] } }).catch(() => {});
+      let r: { ok: boolean; msg?: string; error?: string };
+      if (da === "rf") r = await dvRefund(ma);
+      else { const o = (await cusGet()).orders[ma]; r = o ? await dvFulfill(await cusCfg(undefined, false), ma, "DNC thử lại", (o.dv?.try || 0) + 1) : { ok: false, error: "không thấy đơn" }; }
+      await tg("answerCallbackQuery", { callback_query_id: q.id, text: r.ok ? r.msg : r.error });
+      await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: (r.ok ? "✅ " + (r.msg || "Xong") : "ℹ️ " + String(r.error || "")).slice(0, 60), callback_data: "noop" }]] } }).catch(() => {});
+      return;
+    }
     if (String(q.data || "").startsWith("cg:")) {
       const ma = String(q.data).slice(3), r = await cusDeliver(ma);
       await tg("answerCallbackQuery", { callback_query_id: q.id, text: r.ok ? "Đã nhắn khách" : r.error });
@@ -3304,7 +3565,9 @@ Deno.serve(async (req) => {
     if (url.searchParams.has("retry")) {
       // cron gọi: trả lời ngay, thử lại chạy nền (mỗi mục có thể mất tới ~60s khi Gemini bận)
       const p = retryPending().catch((e) => console.error("retry", e));
-      if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) { EdgeRuntime.waitUntil(p); return ok({ started: true }); }
+      const p2 = dvPoll().catch((e) => console.error("dv poll", e));   // đơn ĐV chờ kích hoạt
+      if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) { EdgeRuntime.waitUntil(p); EdgeRuntime.waitUntil(p2); return ok({ started: true }); }
+      await p2;
       return ok(await p);
     }
     // webhook Telegram

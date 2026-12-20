@@ -2693,6 +2693,60 @@
               <div class="mute" style="font-size:12px;margin-top:4px" x-show="bot.d.sell.bank.id && bot.d.sell.bank.acc">Xem thử QR: <a target="_blank" :href="'https://img.vietqr.io/image/' + encodeURIComponent(bot.d.sell.bank.id) + '-' + encodeURIComponent(bot.d.sell.bank.acc) + '-compact2.png?amount=10000&addInfo=TEST&accountName=' + encodeURIComponent(bot.d.sell.bank.name || '')">mở ảnh QR 10.000đ</a></div>
             </div>
 
+            <div class="card bk" id="dv">
+              <h3>⚡ Hàng Đức Vinh <span class="mute" style="font-size:13px;font-weight:400">· tự đặt qua API, giao ngay</span>
+                <template x-if="bot.dv"><label style="font-weight:400;font-size:14px;margin-left:8px"><input type="checkbox" x-model="bot.dv.cfg.on" @change="dvCall('dv_set')"> bật bán</label></template></h3>
+              <div class="mute" x-show="!bot.dv && !bot.dvErr">Đang tải…</div>
+              <div class="err" x-show="bot.dvErr" x-text="bot.dvErr"></div>
+              <template x-if="bot.dv">
+                <div>
+                  <div x-show="!bot.dv.key" class="warn" style="margin-bottom:8px">Chưa có secret <span class="mono">DV_BUYER_KEY</span> trên Supabase › Edge Functions › Secrets (dán API key lấy ở nút API của bot Đức Vinh).</div>
+                  <div class="mute" style="font-size:13px;margin-bottom:8px">Khách chọn hàng ĐV → trả QR hoặc ví → bot tự mua bên ĐV (trừ ví ĐV) rồi gửi tài khoản cho khách. Hàng nâng cấp chính chủ: ĐV kích hoạt xong bot tự nhắn khách. Cần bật <b>bật bán qua bot</b> ở trên.</div>
+                  <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+                    <span>Ví ĐV: <b :class="bot.dv.bal != null && bot.dv.bal < bot.dv.cfg.low ? 'bad' : 'okc'" x-text="bot.dv.bal == null ? '?' : vnd(bot.dv.bal)"></b></span>
+                    <span class="mute" style="font-size:12px" x-show="bot.dv.balErr" x-text="bot.dv.balErr"></span>
+                    <button class="btn sm" @click="dvCall('dv_get')" :disabled="bot.dvBusy">↻ Tải lại</button>
+                  </div>
+                  <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px">
+                    <label style="font-size:13px">Khách lẻ: giá ĐV +<br><input type="text" inputmode="numeric" x-model="bot.dv.cfg.markup" style="width:110px"> đ</label>
+                    <label style="font-size:13px">CTV: giá ĐV +<br><input type="text" inputmode="numeric" x-model="bot.dv.cfg.ctvMarkup" style="width:110px"> đ</label>
+                    <label style="font-size:13px">Báo khi ví ĐV dưới<br><input type="text" inputmode="numeric" x-model="bot.dv.cfg.low" style="width:110px"> đ</label>
+                    <button class="btn pri" @click="dvCall('dv_set')" :disabled="bot.dvBusy">Lưu</button>
+                    <span class="okc" style="font-size:13px" x-text="bot.dvMsg"></span>
+                  </div>
+                  <div style="font-size:13px;margin-bottom:8px">CTV (<span x-text="bot.dv.cfg.ctv.length"></span>):
+                    <template x-for="c in bot.dv.cfg.ctv" :key="c.chat"><span class="chip" style="display:inline-block;border:1px solid var(--line);border-radius:12px;padding:1px 8px;margin:2px"><span x-text="c.name || c.chat"></span> <a href="#" @click.prevent="botCall('ctv_toggle', { chat: c.chat }).then(() => dvCall('dv_get'))" title="Bỏ CTV">✕</a></span></template>
+                    <span class="mute">— đặt CTV ở cột <b>CTV</b> trong bảng Người dùng bot bên dưới.</span>
+                  </div>
+                  <button class="btn sm" @click="bot.dvList = !bot.dvList" x-text="(bot.dvList ? '▾ Ẩn' : '▸ Xem') + ' ' + bot.dv.items.length + ' sản phẩm (' + bot.dv.items.filter(i => !i.hide).length + ' đang bán)'"></button>
+                  <div x-show="bot.dvList" style="margin-top:6px">
+                    <input type="text" x-model="bot.dvQ" placeholder="Tìm sản phẩm…" style="width:100%;max-width:320px;margin-bottom:6px">
+                    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Bán</th><th>Nhóm</th><th>Sản phẩm</th><th>Vốn</th><th>Giá lẻ</th><th>Giá CTV</th><th>Tồn</th></tr></thead><tbody>
+                      <template x-for="it in dvItems()" :key="it.id"><tr :style="it.hide && 'opacity:.5'">
+                        <td><input type="checkbox" :checked="!it.hide" @change="it.hide = !$event.target.checked; dvHide()"></td>
+                        <td x-text="it.group"></td>
+                        <td style="white-space:normal;min-width:190px;max-width:320px"><span x-text="it.name"></span> <span class="mute" style="font-size:11px" x-text="it.type === 'account' ? '' : it.type === 'slot' ? '· slot (xin email)' : '· chính chủ (xin email)'"></span></td>
+                        <td x-text="vnd(it.cost)"></td><td x-text="vnd(it.cost + dvNum(bot.dv.cfg.markup))"></td><td x-text="vnd(it.cost + dvNum(bot.dv.cfg.ctvMarkup))"></td>
+                        <td x-text="it.stock == null ? '∞' : it.stock" :class="it.stock === 0 && 'bad'"></td>
+                      </tr></template>
+                    </tbody></table></div>
+                    <div class="mute" style="font-size:12px">Bỏ tick = không bán món đó (lưu ngay).</div>
+                  </div>
+                  <div x-show="bot.dv.orders.length" style="margin-top:10px">
+                    <b style="font-size:14px">Đơn ĐV gần đây</b> <span class="mute" style="font-size:13px" x-text="'· lời ' + vnd(bot.dv.orders.filter(o => o.cost && o.st === 'done').reduce((a, o) => a + o.price - o.cost, 0))"></span>
+                    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Đơn</th><th>Sản phẩm</th><th>Thu</th><th>Vốn</th><th>Lời</th><th>Trạng thái</th><th>Lúc</th></tr></thead><tbody>
+                      <template x-for="o in bot.dv.orders" :key="o.ma"><tr>
+                        <td class="mono" x-text="o.ma"></td><td style="white-space:normal;min-width:170px;max-width:260px" x-text="o.pack"></td>
+                        <td x-text="vnd(o.price) + (o.wal ? ' (ví)' : '')"></td><td x-text="o.cost ? vnd(o.cost) : ''"></td><td x-text="o.cost ? vnd(o.price - o.cost) : ''"></td>
+                        <td :class="o.err && o.st !== 'done' ? 'bad' : ''" x-text="({ wait: 'chờ trả tiền', check: 'chờ xác nhận', paid: o.err ? 'lỗi: ' + o.err : 'chờ ĐV kích hoạt', done: 'đã giao', cancel: 'huỷ / đã hoàn ví' })[o.st] || o.st"></td>
+                        <td class="mute" x-text="new Date(o.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })"></td>
+                      </tr></template>
+                    </tbody></table></div>
+                  </div>
+                </div>
+              </template>
+            </div>
+
             <div class="card bk" id="kho">
               <h3>Kho tài khoản (🔑 Cấp) <span class="mute" style="font-size:13px;font-weight:400" x-text="'· ' + botKhoRows().reduce((a, r) => a + r.n, 0) + ' tài khoản'"></span></h3>
               <div class="mute" style="font-size:12px;margin-bottom:6px">Mỗi dòng 1 tài khoản <span class="mono">mail|pass|2fa</span>. Tài khoản <b>dùng chung</b> (GPT Plus…) thì đặt "mỗi tk bán cho N khách" — bot giao cùng 1 tài khoản cho N khách.</div>
@@ -2784,19 +2838,21 @@
                 <label style="font-size:13px"><input type="checkbox" x-model="bot.uBuy"> chỉ khách đã mua</label>
                 <button class="btn sm" @click="botCsv()">Copy CSV</button>
               </div>
-              <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Khách</th><th>Zalo</th><th>Đơn</th><th>Đã trả</th><th>Email</th><th>Lần đầu</th><th>Gần nhất</th><th>Tin cuối</th></tr></thead>
+              <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Khách</th><th>Zalo</th><th>Ví</th><th>CTV</th><th>Đơn</th><th>Đã trả</th><th>Email</th><th>Lần đầu</th><th>Gần nhất</th><th>Tin cuối</th></tr></thead>
                 <template x-for="b in botUsers()" :key="b.chat"><tbody><tr>
                   <td><span x-text="b.name || ('#' + b.chat)"></span><div class="mute" style="font-size:12px"><a x-show="b.user" :href="'https://t.me/' + b.user" target="_blank" x-text="'@' + b.user"></a></div>
                     <button class="btn sm" style="margin-top:3px" @click="botChat(b.chat)" x-text="bot.chatOpen === b.chat ? '✕ Đóng chat' : '💬 Xem chat'"></button></td>
                   <td class="mono"><a x-show="b.zalo" :href="'https://zalo.me/' + b.zalo" target="_blank" x-text="b.zalo"></a>
                     <button class="btn sm" @click="const z = prompt('Số Zalo của ' + b.name + ':', b.zalo || ''); if (z !== null) botCall('set_zalo', { chat: b.chat, zalo: z })" x-text="b.zalo ? 'Sửa' : '+'"></button></td>
+                  <td style="white-space:nowrap"><span x-text="b.bal ? vnd(b.bal) : ''"></span> <button class="btn sm" @click="botWal(b)" title="Cộng / trừ ví">±</button></td>
+                  <td><input type="checkbox" :checked="b.ctv" @change="botCall('ctv_toggle', { chat: b.chat, name: b.name }).then(() => bot.dv && dvCall('dv_get'))" title="CTV thấy giá CTV hàng Đức Vinh"></td>
                   <td x-text="b.n || ''"></td><td x-text="b.spent ? Number(b.spent).toLocaleString('vi-VN') + 'đ' : ''"></td>
                   <td class="mono" style="font-size:12px;max-width:220px;white-space:normal" x-text="b.emails"></td>
                   <td x-text="b.first ? new Date(b.first).toLocaleDateString('vi-VN') : ''"></td>
                   <td x-text="new Date(b.last).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })"></td>
                   <td class="mute" style="font-size:12px;max-width:200px;white-space:normal" x-text="b.lastText"></td>
                 </tr>
-                <tr x-show="bot.chatOpen === b.chat"><td colspan="8" style="background:var(--bg)">
+                <tr x-show="bot.chatOpen === b.chat"><td colspan="10" style="background:var(--bg)">
                   <div class="mute" x-show="bot.chatLoading">Đang tải…</div>
                   <div class="mute" x-show="!bot.chatLoading && !(bot.chatLog || []).length">Chưa có lịch sử (bot lưu từ 20/11/2026).</div>
                   <div style="max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:6px 2px">
@@ -3240,7 +3296,7 @@ const PRICES = [['1 tháng', '30k'], ['3 tháng', '80k'], ['6 tháng', '150k'], 
 function app() {
   return {
     pass: lsGet('thayfam_pass') || '', passInput: '',
-    bot: { d: null, loading: false, saving: false, err: '', msg: '', txtOpen: false, txtEdit: '', khoOpen: '', khoLines: '', khoTimes: 1, khoMsg: '', uq: '', uBuy: false, chatOpen: null, chatLog: [], chatLoading: false },
+    bot: { d: null, loading: false, saving: false, err: '', msg: '', txtOpen: false, txtEdit: '', khoOpen: '', khoLines: '', khoTimes: 1, khoMsg: '', uq: '', uBuy: false, chatOpen: null, chatLog: [], chatLoading: false, dv: null, dvErr: '', dvMsg: '', dvBusy: false, dvList: false, dvQ: '' },
     frIn: { text: '', img: '', busy: false, saving: false, err: '', note: '', rows: [] },
     askQ: '', askBusy: false, askErr: '', askLog: (() => { try { return JSON.parse(sessionStorage.getItem('tf_ask') || '[]'); } catch (e) { return []; } })(),
     askSamples: ['Hôm nay cần thay fam nào?', 'Fam nào đang bị chặn mời, bao giờ mời lại được?', 'Khách Tuấn hết hạn trong 3 ngày tới', 'Fam nào còn slot trống?', 'Khách nào đã mời mà chưa vào nhóm?', 'Có bao nhiêu khách đang chờ xếp fam?'],
@@ -3475,7 +3531,29 @@ function app() {
       if (note === null) return;
       this.botCall('deliver', { ma: o.ma, note: note });
     },
-    loadBot() { if (!this.bot.d) this.botCall('get'); },
+    loadBot() { if (!this.bot.d) this.botCall('get'); if (!this.bot.dv) this.dvCall('dv_get'); },
+    vnd(n) { return Number(n || 0).toLocaleString('vi-VN') + 'đ'; },
+    dvNum(v) { return Number(String(v == null ? '' : v).replace(/[^\d]/g, '')) || 0; },
+    dvItems() { const q = (this.bot.dvQ || '').toLowerCase().trim(); return (this.bot.dv.items || []).filter(i => !q || (i.name + ' ' + i.group).toLowerCase().includes(q)).sort((a, b) => a.group.localeCompare(b.group) || a.cost - b.cost); },
+    async dvCall(op) {
+      const b = this.bot; b.dvErr = ''; b.dvMsg = ''; b.dvBusy = true;
+      try {
+        const body = { pass: this.pass, op: op };
+        if (op === 'dv_set') { const c = b.dv.cfg; body.dv = { on: c.on, markup: this.dvNum(c.markup), ctvMarkup: this.dvNum(c.ctvMarkup), low: this.dvNum(c.low), hide: b.dv.items.filter(i => i.hide).map(i => i.id) }; }
+        const r = await fetch(CUS_ADMIN_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) }).then(x => x.json());
+        if (!r.ok) throw new Error(r.error || 'Lỗi');
+        b.dv = r; b.dvMsg = r.note || '';
+      } catch (e) { b.dvErr = 'Hàng ĐV: ' + e.message; }
+      b.dvBusy = false;
+    },
+    dvHide() { clearTimeout(this._dvT); this._dvT = setTimeout(() => this.dvCall('dv_set'), 600); },
+    async botWal(b) {
+      const v = prompt('Cộng / trừ ví của ' + (b.name || b.chat) + ' (đang ' + this.vnd(b.bal || 0) + ').\nGõ số, trừ thì thêm dấu - (vd: 100000 hoặc -50000):', '');
+      if (v === null || !v.trim()) return;
+      const amt = Number(v.replace(/[^\d-]/g, '')); if (!amt) { alert('Số không đúng'); return; }
+      const why = prompt('Lý do (khách thấy):', amt > 0 ? 'Shop cộng' : 'Shop trừ'); if (why === null) return;
+      await this.botCall('wal_adj', { chat: b.chat, amt: amt, why: why, notify: confirm('Nhắn khách báo thay đổi ví?') });
+    },
     botCopyLink() { const u = 'https://t.me/' + this.bot.d.bot; try { navigator.clipboard.writeText(u); this.bot.msg = 'Đã copy ' + u; } catch (e) { this.bot.msg = u; } },
     askSave() { try { sessionStorage.setItem('tf_ask', JSON.stringify(this.askLog.slice(-30))); } catch (e) {} },
     async askSend() {
