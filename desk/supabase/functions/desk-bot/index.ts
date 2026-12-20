@@ -1042,7 +1042,7 @@ function flatten(cat: CusProd[]): CusPack[] {
 }
 const SEPAY_KEY = Deno.env.get("SEPAY_API_KEY") || "";
 const QR_MIN = 10;
-type CusCfg = { ctv?: boolean; texts: Record<string, string>; sell: { on: boolean; packs: CusPack[]; catalog?: CusProd[]; bank: { id: string; acc: string; name: string } } };
+type CusCfg = { ctv?: boolean; icons?: Record<string, string>; texts: Record<string, string>; sell: { on: boolean; packs: CusPack[]; catalog?: CusProd[]; bank: { id: string; acc: string; name: string } } };
 const CUS_DEFAULT: CusCfg = { texts: {}, sell: { on: false, packs: [{ id: "p1", name: "1 tháng", months: 1, price: 0 }, { id: "p6", name: "6 tháng", months: 6, price: 0 }, { id: "p12", name: "12 tháng", months: 12, price: 0 }], bank: { id: "", acc: "", name: "" } } };
 async function docGet<T>(key: string, def: T): Promise<T> {
   const { data } = await db.from("desk_docs").select("data").eq("user_id", await owner()).eq("kind", "settings").eq("key", key).maybeSingle();
@@ -1059,6 +1059,7 @@ async function cusCfg(chat?: number | string, withDv = true): Promise<CusCfg> {
   cfg.sell.packs = flatten(cfg.sell.catalog!);
   // SP tự giao: tồn = số tài khoản còn trong kho
   if (cfg.sell.packs.some((p) => p.auto)) { const kho = await khoGet(); for (const p of cfg.sell.packs) if (p.auto) p.stock = (kho[p.id] || []).length; }
+  cfg.icons = await docGet<Record<string, string>>("cus_icons", {});   // icon menu do DNC tự đặt (Thay Fam)
   // hàng Đức Vinh (giá theo người xem); tab Bot khách gọi withDv=false để không lưu nhầm vào danh mục
   if (withDv) { try { await dvAdd(cfg, chat); } catch (e) { console.error("dv add", (e as Error).message); } }
   return cfg;
@@ -1309,7 +1310,7 @@ const prodKb = (cfg: CusCfg) => {
   const items = (cfg.sell.catalog || []).filter((pr) => pr.on !== false && pr.vars.some((v) => v.price > 0)).map((pr) => {
     const ps = cfg.sell.packs.filter((p) => p.prod === pr.id && p.price > 0), n = ps.filter(inStock).length;
     const name = pr.name.length > 20 ? pr.name.slice(0, 19).trim() + "…" : pr.name;
-    return { n, b: { text: `${prodIcon(pr.name)} ${name} (${n || "hết"})`, callback_data: `g:${pr.id}`, ...(n ? { style: "success" } : {}) } };
+    return { n, b: { text: `${cfg.icons?.[pr.id] || prodIcon(pr.name)} ${name} (${n || "hết"})`, callback_data: `g:${pr.id}`, ...(n ? { style: "success" } : {}) } };
   });
   const all = [...items.filter((i) => i.n), ...items.filter((i) => !i.n)].map((i) => i.b), rows: any[] = [];
   for (let i = 0; i < all.length; i += 2) rows.push(all.slice(i, i + 2));
@@ -2490,6 +2491,11 @@ async function cusAdmin(b: any) {
       orders: Object.entries((await cusGet()).orders).filter(([, o]) => String(o.packId || "").startsWith("dv.")).map(([ma, o]) => ({ ma, pack: o.pack, price: o.got || o.price, cost: o.dv?.cost || 0, st: o.st, dvst: o.dv?.st || "", err: o.dv?.err || "", code: o.dv?.code || "", at: o.at, name: o.name, wal: !!o.wal })).sort((a, b) => b.at - a.at).slice(0, 30) };
   }
   let note = "";
+  if (op === "icons_set") {   // icon menu sản phẩm: { id: emoji }, trống = icon tự chọn
+    const ic: Record<string, string> = {};
+    for (const [k, v] of Object.entries((b.icons || {}) as Record<string, unknown>).slice(0, 300)) { const e = String(v ?? "").trim().slice(0, 8); if (e) ic[String(k).slice(0, 40)] = e; }
+    await docPut("cus_icons", ic); note = "Đã lưu icon ✓";
+  }
   if (op === "ctv_toggle") {
     const dv = await dvCfg(), ch = String(b.chat || "").replace(/[^\d-]/g, ""), i = dv.ctv.findIndex((c) => c.chat === ch);
     if (!ch) return { ok: false, error: "thiếu chat id" };
@@ -2573,7 +2579,10 @@ async function cusAdmin(b: any) {
     return { chat, bal: walsum[chat] || 0, ctv: dvc.ctv.some((c) => c.chat === chat), name: u.name, user: u.user || "", zalo: u.zalo || "", n: os.length, spent: os.reduce((a, o) => a + (o.price || 0), 0), first: u.first || u.at || 0, last: Math.max(u.at || 0, ...os.map((o) => o.at)), msgs: u.n || 0, lastText: u.last || "",
       emails: [...new Set([...os.map((o) => o.email), ...(u.emails || [])].filter((e) => /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(e)))].join(", ") };
   }).sort((a, b) => b.last - a.last).slice(0, 1000);
-  return { ok: true, token: !!CUS_TOKEN, bot, hook, sell: cfg.sell, texts, orders, waiting, waitN, khoN, khoList, buyers, users: Object.keys(doc.users).length, note,
+  // danh sách nút menu (SP tự bán + nhóm ĐV) để đặt icon
+  const mc = await cusCfg(undefined, true), icons = mc.icons || {};
+  const menu = (mc.sell.catalog || []).filter((pr) => pr.vars.some((v) => v.price > 0)).map((pr) => ({ id: pr.id, name: pr.name, dv: !!pr.dv, def: prodIcon(pr.name), icon: icons[pr.id] || "" }));
+  return { ok: true, token: !!CUS_TOKEN, bot, hook, sell: cfg.sell, texts, menu, orders, waiting, waitN, khoN, khoList, buyers, users: Object.keys(doc.users).length, note,
     sepay: { on: !!SEPAY_KEY, url: `${SB_URL}/functions/v1/desk-bot?pay=1` }, pays: doc.pays.slice(-15).reverse() };
 }
 
