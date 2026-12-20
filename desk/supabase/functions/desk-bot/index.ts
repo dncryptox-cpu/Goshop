@@ -1018,7 +1018,7 @@ const CUS_TEXTS: Record<string, [string, string]> = { // key: [mô tả, mặc �
 type CusPack = { id: string; name: string; months: number; price: number; stock?: number | null; ytb?: boolean; auto?: boolean; desc?: string; prod?: string; vlabel?: string; type?: "cap" | "cc"; dv?: string }; // stock null = không giới hạn; ytb = YouTube (xử lý qua Thay Fam); auto = tự giao từ kho tài khoản (tồn = số dòng trong kho)
 /* Danh mục: sản phẩm → biến thể. type "cap" = tài khoản cấp (giao từ kho), "cc" = chính chủ (xin email, admin mời).
    Bot làm phẳng thành "pack" (id = sp.bienthe) để dùng chung luồng mua. */
-type CusVar = { id: string; label: string; months: number; type: "cap" | "cc"; price: number; stock?: number | null };
+type CusVar = { id: string; label: string; months: number; type: "cap" | "cc"; price: number; ctv?: number; stock?: number | null };   // ctv: giá CTV (0/trống = như giá lẻ)
 type CusProd = { id: string; name: string; desc?: string; ytb?: boolean; on?: boolean; vars: CusVar[]; dv?: boolean };
 const VTYPE: Record<string, string> = { cap: "Cấp", cc: "Chính chủ" };
 const CATALOG_SEED: CusProd[] = [
@@ -1059,7 +1059,12 @@ async function cusCfg(chat?: number | string, withDv = true): Promise<CusCfg> {
   cfg.sell.packs = flatten(cfg.sell.catalog!);
   // SP tự giao: tồn = số tài khoản còn trong kho
   if (cfg.sell.packs.some((p) => p.auto)) { const kho = await khoGet(); for (const p of cfg.sell.packs) if (p.auto) p.stock = (kho[p.id] || []).length; }
-  cfg.icons = await docGet<Record<string, string>>("cus_icons", {});   // icon menu do DNC tự đặt (Thay Fam)
+  cfg.icons = await docGet<Record<string, string>>("cus_icons", {});
+  // CTV (danh sách ở dv_cfg): sản phẩm tự bán có giá CTV thì dùng giá đó
+  if (withDv && chat != null && dvIsCtv(await dvCfg(), chat)) {
+    cfg.ctv = true;
+    for (const pr of cfg.sell.catalog || []) for (const v of pr.vars || []) { const pk = cfg.sell.packs.find((p) => p.id === `${pr.id}.${v.id}`); if (pk && +v.ctv! > 0) pk.price = +v.ctv!; }
+  }   // icon menu do DNC tự đặt (Thay Fam)
   // hàng Đức Vinh (giá theo người xem); tab Bot khách gọi withDv=false để không lưu nhầm vào danh mục
   if (withDv) { try { await dvAdd(cfg, chat); } catch (e) { console.error("dv add", (e as Error).message); } }
   return cfg;
@@ -2543,7 +2548,7 @@ async function cusAdmin(b: any) {
         // tồn không sửa trên web → giữ số hiện tại (bot có thể đã trừ)
         const old = prev.sell.catalog?.find((x) => x.id === sid(pr.id, "sp" + i))?.vars.find((x) => x.id === sid(v.id, "v" + k));
         if (type === "cc" && old && "stock0" in v && String(v.stock ?? "") === String(v.stock0 ?? "")) stock = old.stock ?? null;
-        return { id: sid(v.id, "v" + k), label: String(v.label || "").trim().slice(0, 30) || `${+v.months || 1} tháng`, months: Math.max(0, Math.min(60, Math.round(+v.months || 0))), type, price: Math.max(0, Math.round(+v.price || 0)), stock };
+        return { id: sid(v.id, "v" + k), label: String(v.label || "").trim().slice(0, 30) || `${+v.months || 1} tháng`, months: Math.max(0, Math.min(60, Math.round(+v.months || 0))), type, price: Math.max(0, Math.round(+v.price || 0)), ...(+v.ctv > 0 ? { ctv: Math.round(+v.ctv) } : {}), stock };
       }).filter((v: CusVar, k: number, a: CusVar[]) => a.findIndex((x) => x.id === v.id) === k),
     })).filter((pr: CusProd, k: number, a: CusProd[]) => pr.name && a.findIndex((x) => x.id === pr.id) === k);
     const next: CusCfg = { texts, sell: { on: !!c.sell?.on, packs: [], catalog, bank } };
