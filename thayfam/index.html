@@ -2769,19 +2769,27 @@
 
             <div class="card bk" id="icons" x-show="bot.d && bot.d.menu && bot.d.menu.length">
               <h3>🎨 Icon menu sản phẩm <span class="mute" style="font-size:13px;font-weight:400">· icon đứng đầu mỗi nút khi khách bấm 🛒 Mua hàng</span></h3>
-              <div class="mute" style="font-size:13px;margin-bottom:8px">Dán emoji muốn dùng vào ô (trên điện thoại mở bàn phím emoji). Để trống = dùng icon tự chọn (hiện mờ trong ô).</div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 14px">
+              <div class="mute" style="font-size:13px;margin-bottom:8px">Bấm vào icon của sản phẩm → chọn icon mới trong bảng hiện ra (tự lưu).</div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px 14px">
                 <template x-for="m in (bot.d && bot.d.menu) || []" :key="m.id">
-                  <label class="row" style="gap:8px;align-items:center;font-size:14px">
-                    <input type="text" x-model="m.icon" :placeholder="m.def" maxlength="8" style="width:52px;text-align:center;font-size:18px;padding:4px">
-                    <span><span x-text="m.name"></span> <span class="mute" style="font-size:11px" x-show="m.dv">ĐV</span></span>
-                  </label>
+                  <div>
+                    <button type="button" class="row" @click="bot.icPick = bot.icPick === m.id ? null : m.id" :style="'gap:8px;align-items:center;font-size:14px;background:none;border:0;padding:2px;cursor:pointer;text-align:left;width:100%;' + (bot.icPick === m.id ? 'outline:2px solid var(--acc, #2e8b57);border-radius:8px' : '')">
+                      <span style="width:40px;height:36px;display:inline-flex;align-items:center;justify-content:center;font-size:20px;border:1px solid var(--line);border-radius:8px;flex:none" x-text="m.icon || m.def"></span>
+                      <span><span x-text="m.name"></span> <span class="mute" style="font-size:11px" x-show="m.dv">ĐV</span></span>
+                    </button>
+                    <div x-show="bot.icPick === m.id" style="margin:6px 0 4px;padding:8px;border:1px solid var(--line);border-radius:10px">
+                      <div style="display:flex;flex-wrap:wrap;gap:4px">
+                        <template x-for="e in ICONS" :key="e"><button type="button" @click="icSet(m, e)" :style="'font-size:20px;width:36px;height:36px;border:1px solid var(--line);border-radius:8px;background:none;cursor:pointer;' + ((m.icon || m.def) === e ? 'outline:2px solid #2e8b57' : '')" x-text="e"></button></template>
+                      </div>
+                      <div class="row" style="gap:6px;align-items:center;margin-top:6px;font-size:13px">
+                        <input type="text" placeholder="hoặc dán emoji khác" style="width:150px" @keydown.enter.prevent="$event.target.value.trim() && icSet(m, $event.target.value.trim())">
+                        <button type="button" class="btn sm" @click="icSet(m, '')">Về mặc định</button>
+                      </div>
+                    </div>
+                  </div>
                 </template>
               </div>
-              <div class="row" style="gap:8px;align-items:center;margin-top:10px">
-                <button class="btn pri" @click="botCall('icons_set', { icons: Object.fromEntries(bot.d.menu.filter(m => (m.icon || '').trim()).map(m => [m.id, m.icon.trim()])) })" :disabled="bot.saving">Lưu icon</button>
-                <span class="mute" style="font-size:12px">Lưu xong khách bấm 🛒 Mua hàng lại là thấy.</span>
-              </div>
+              <div class="okc" style="font-size:13px;margin-top:8px" x-text="bot.icMsg"></div>
             </div>
 
             <div class="card bk" id="kho">
@@ -3333,7 +3341,7 @@ const PRICES = [['1 tháng', '30k'], ['3 tháng', '80k'], ['6 tháng', '150k'], 
 function app() {
   return {
     pass: lsGet('thayfam_pass') || '', passInput: '',
-    bot: { d: null, loading: false, saving: false, err: '', msg: '', txtOpen: false, txtEdit: '', khoOpen: '', khoLines: '', khoTimes: 1, khoMsg: '', uq: '', uBuy: false, chatOpen: null, chatLog: [], chatLoading: false, dv: null, dvErr: '', dvMsg: '', dvBusy: false, dvList: false, dvQ: '' },
+    bot: { d: null, loading: false, saving: false, err: '', msg: '', txtOpen: false, txtEdit: '', khoOpen: '', khoLines: '', khoTimes: 1, khoMsg: '', uq: '', uBuy: false, chatOpen: null, chatLog: [], chatLoading: false, icPick: null, icMsg: '', dv: null, dvErr: '', dvMsg: '', dvBusy: false, dvList: false, dvQ: '' },
     frIn: { text: '', img: '', busy: false, saving: false, err: '', note: '', rows: [] },
     askQ: '', askBusy: false, askErr: '', askLog: (() => { try { return JSON.parse(sessionStorage.getItem('tf_ask') || '[]'); } catch (e) { return []; } })(),
     askSamples: ['Hôm nay cần thay fam nào?', 'Fam nào đang bị chặn mời, bao giờ mời lại được?', 'Khách Tuấn hết hạn trong 3 ngày tới', 'Fam nào còn slot trống?', 'Khách nào đã mời mà chưa vào nhóm?', 'Có bao nhiêu khách đang chờ xếp fam?'],
@@ -3569,6 +3577,13 @@ function app() {
       this.botCall('deliver', { ma: o.ma, note: note });
     },
     loadBot() { if (!this.bot.d) this.botCall('get'); if (!this.bot.dv) this.dvCall('dv_get'); },
+    ICONS: ['▶️','✨','🎨','🎬','🤖','🧠','⚡','✂️','📐','💬','🦉','📺','🛡️','🔒','🪟','💼','🎵','🎧','📝','📚','📹','🎥','🅰️','📧','🍎','🔍','🎮','🎓','📖','🗣️','🌐','☁️','💾','🖥️','💻','📱','📷','🖼️','🎤','🎙️','🎹','🎸','⭐','🔥','💎','👑','🚀','💡','🔑','🧾','🛒','🎁','📦','🟢','🔵','🟣','🟠','🔴','⚫','⚪'],
+    async icSet(m, e) {
+      m.icon = String(e || '').slice(0, 8); this.bot.icPick = null; this.bot.icMsg = 'Đang lưu…';
+      const icons = Object.fromEntries(this.bot.d.menu.filter(x => (x.icon || '').trim()).map(x => [x.id, x.icon.trim()]));
+      try { const r = await fetch(CUS_ADMIN_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass: this.pass, op: 'icons_set', icons }) }).then(x => x.json()); this.bot.icMsg = r.ok ? 'Đã lưu ✓ ' + m.name + ' → ' + (m.icon || m.def) : 'Lỗi: ' + (r.error || ''); }
+      catch (err) { this.bot.icMsg = 'Lỗi: ' + err.message; }
+    },
     vnd(n) { return Number(n || 0).toLocaleString('vi-VN') + 'đ'; },
     dvNum(v) { return Number(String(v == null ? '' : v).replace(/[^\d]/g, '')) || 0; },
     dvItems() { const q = (this.bot.dvQ || '').toLowerCase().trim(); return (this.bot.dv.items || []).filter(i => !q || (i.name + ' ' + i.group).toLowerCase().includes(q)).sort((a, b) => a.group.localeCompare(b.group) || a.cost - b.cost); },
