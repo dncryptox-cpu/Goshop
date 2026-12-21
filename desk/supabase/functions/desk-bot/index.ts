@@ -1030,10 +1030,10 @@ const CUS_TEXTS: Record<string, [string, string]> = { // key: [mô tả, mặc �
   ai_kb: ["AI: kiến thức thêm (AI dựa vào đây để trả lời — viết như dặn nhân viên mới)", "- Gia hạn YouTube chỉ nhận gói từ 3 tháng trở lên. Mặc định cộng nối từ hạn cũ; muốn tính từ hôm nay thì báo shop.\n- YouTube Premium gia đình: shop mời email của khách vào nhóm gia đình. Khách phải bấm Chấp nhận lời mời trong email / tại https://myaccount.google.com/family/details\n- Nếu nhóm cũ báo \"không hoạt động\": khách rời nhóm cũ, đợi 30 giây rồi chấp nhận lời mời mới. Shop thường mời lại trong buổi.\n- Lỗi mất Premium: khách gửi email + chữ \"lỗi\" (vd: abc@gmail.com lỗi) để bot ghi nhận, xong bot nhắn lại.\n- Thanh toán chuyển khoản theo QR khi mua trong bot, shop kiểm tra tiền bằng tay rồi kích hoạt.\n- Không bảo hành: Gemini Pro 5TB + YouTube."],
   restock: ["Báo hàng về / tin chủ động báo khách", "🔥 {goi} đã có hàng!\n➕ Thêm: {them}\n📦 Tồn kho hiện tại: {ton}\n💵 Giá: {gia}"],
 };
-type CusPack = { id: string; name: string; months: number; price: number; stock?: number | null; ytb?: boolean; auto?: boolean; desc?: string; prod?: string; vlabel?: string; type?: "cap" | "cc"; dv?: string }; // stock null = không giới hạn; ytb = YouTube (xử lý qua Thay Fam); auto = tự giao từ kho tài khoản (tồn = số dòng trong kho)
+type CusPack = { id: string; name: string; months: number; price: number; stock?: number | null; ytb?: boolean; auto?: boolean; desc?: string; prod?: string; vlabel?: string; type?: "cap" | "cc"; dv?: string; gv?: string }; // stock null = không giới hạn; ytb = YouTube (xử lý qua Thay Fam); auto = tự giao từ kho tài khoản (tồn = số dòng trong kho)
 /* Danh mục: sản phẩm → biến thể. type "cap" = tài khoản cấp (giao từ kho), "cc" = chính chủ (xin email, admin mời).
    Bot làm phẳng thành "pack" (id = sp.bienthe) để dùng chung luồng mua. */
-type CusVar = { id: string; label: string; months: number; type: "cap" | "cc"; price: number; ctv?: number; stock?: number | null };   // ctv: giá CTV (0/trống = như giá lẻ)
+type CusVar = { id: string; label: string; months: number; type: "cap" | "cc"; price: number; ctv?: number; stock?: number | null; gv?: string };   // gv: id gói bên admin GI (kho chung)   // ctv: giá CTV (0/trống = như giá lẻ)
 type CusProd = { id: string; name: string; desc?: string; ytb?: boolean; on?: boolean; vars: CusVar[]; dv?: boolean };
 const VTYPE: Record<string, string> = { cap: "Cấp", cc: "Chính chủ" };
 const CATALOG_SEED: CusProd[] = [
@@ -1052,7 +1052,7 @@ const CATALOG_SEED: CusProd[] = [
 ];
 function flatten(cat: CusProd[]): CusPack[] {
   const out: CusPack[] = [];
-  for (const pr of cat) { if (pr.on === false) continue; for (const v of pr.vars || []) out.push({ id: `${pr.id}.${v.id}`, name: `${pr.name} · ${v.label}${pr.vars.some((x) => x.type !== v.type) ? ` (${VTYPE[v.type]})` : ""}`, months: v.months, price: v.price, stock: v.type === "cap" ? 0 : (v.stock ?? null), ytb: !!pr.ytb && v.type === "cc", auto: v.type === "cap", desc: pr.desc, prod: pr.id, vlabel: v.label, type: v.type }); }
+  for (const pr of cat) { if (pr.on === false) continue; for (const v of pr.vars || []) out.push({ id: `${pr.id}.${v.id}`, name: `${pr.name} · ${v.label}${pr.vars.some((x) => x.type !== v.type) ? ` (${VTYPE[v.type]})` : ""}`, months: v.months, price: v.price, stock: v.type === "cap" ? (v.gv ? (v.stock ?? 0) : 0) : (v.stock ?? null), ytb: !!pr.ytb && v.type === "cc", auto: v.type === "cap", desc: pr.desc, prod: pr.id, vlabel: v.label, type: v.type, gv: v.gv }); }
   return out;
 }
 const SEPAY_KEY = Deno.env.get("SEPAY_API_KEY") || "";
@@ -1069,11 +1069,13 @@ async function docPut(key: string, data: unknown) {
 async function cusCfg(chat?: number | string, withDv = true): Promise<CusCfg> {
   const c = await docGet<CusCfg>("cus_cfg", CUS_DEFAULT);
   const cfg: CusCfg = { texts: c.texts || {}, sell: { ...CUS_DEFAULT.sell, ...(c.sell || {}), bank: { ...CUS_DEFAULT.sell.bank, ...(c.sell?.bank || {}) } } };
-  // chưa có danh mục → dùng danh mục mẫu (bản cũ chỉ có "packs")
-  if (!Array.isArray(cfg.sell.catalog)) cfg.sell.catalog = JSON.parse(JSON.stringify(CATALOG_SEED));
+  // danh mục SP tự bán + kho: lấy từ admin GI (gốc chung cho web & bot); GI lỗi mà chưa từng đọc được → danh mục cũ trong cus_cfg
+  const gc = await giCatalog();
+  if (gc) cfg.sell.catalog = gc;
+  else if (!Array.isArray(cfg.sell.catalog)) cfg.sell.catalog = JSON.parse(JSON.stringify(CATALOG_SEED));
   cfg.sell.packs = flatten(cfg.sell.catalog!);
-  // SP tự giao: tồn = số tài khoản còn trong kho
-  if (cfg.sell.packs.some((p) => p.auto)) { const kho = await khoGet(); for (const p of cfg.sell.packs) if (p.auto) p.stock = (kho[p.id] || []).length; }
+  // gói cũ (không có trong GI): tồn = kho cũ của bot
+  if (cfg.sell.packs.some((p) => p.auto && !p.gv)) { const kho = await khoGet(); for (const p of cfg.sell.packs) if (p.auto && !p.gv) p.stock = (kho[p.id] || []).length; }
   cfg.icons = await docGet<Record<string, string>>("cus_icons", {});
   // CTV (danh sách ở dv_cfg): sản phẩm tự bán có giá CTV thì dùng giá đó
   if (withDv && chat != null && dvIsCtv(await dvCfg(), chat)) {
@@ -1083,6 +1085,25 @@ async function cusCfg(chat?: number | string, withDv = true): Promise<CusCfg> {
   // hàng Đức Vinh (giá theo người xem); tab Bot khách gọi withDv=false để không lưu nhầm vào danh mục
   if (withDv) { try { await dvAdd(cfg, chat); } catch (e) { console.error("dv add", (e as Error).message); } }
   return cfg;
+}
+/* danh mục SP tự bán từ admin GI — cache 60s; GI không trả lời thì dùng bản đọc được gần nhất (desk_docs gi_cat) */
+let giCatMem: { at: number; cat: CusProd[] } | null = null;
+async function giCatalog(): Promise<CusProd[] | null> {
+  if (giCatMem && Date.now() - giCatMem.at < 60e3) return giCatMem.cat;
+  try {
+    const list: any[] = await giRpc("bot_catalog", {});
+    const sh = (u: string) => String(u).replace(/-/g, "").slice(0, 7);
+    const cat: CusProd[] = (list || []).map((p) => ({ id: "g" + sh(p.id), name: String(p.name || ""), desc: String(p.description || ""), ytb: !!p.ytb, on: !!p.is_active,
+      vars: (p.variants || []).map((v: any) => ({ id: sh(v.id), label: String(v.label || ""), months: Math.max(0, Math.round((+v.days || 0) / 30)), type: (v.kind === "manual" ? "cc" : "cap") as "cap" | "cc",
+        price: v.is_active ? Math.round(+v.price || 0) : 0, ...(+v.ctv_price > 0 ? { ctv: Math.round(+v.ctv_price) } : {}), stock: v.kind === "manual" ? null : +v.stock || 0, gv: String(v.id) })) }));
+    giCatMem = { at: Date.now(), cat }; await docPut("gi_cat", giCatMem);
+    return cat;
+  } catch (e) {
+    console.error("gi catalog", (e as Error).message);
+    const c = await docGet<{ at: number; cat: CusProd[] } | null>("gi_cat", null);
+    if (c?.cat) { giCatMem = { at: Date.now() - 30e3, cat: c.cat }; return c.cat; }
+    return null;
+  }
 }
 async function khoGet(): Promise<Record<string, string[]>> { return docGet<Record<string, string[]>>("cus_kho", {}); }
 /* "mail|pass|2fa" → dòng dễ đọc */
@@ -1104,7 +1125,7 @@ function T(cfg: CusCfg, key: string, v: Record<string, string> = {}) {
    Secret: DV_BUYER_KEY. Cấu hình: desk_docs settings/dv_cfg. */
 const DV_KEY = Deno.env.get("DV_BUYER_KEY") || "";
 const DV_API = "https://canboso.com/api/v2/telegram-buyer";
-type DvCfg = { on: boolean; markup: number; ctvMarkup: number; low: number; ctv: { chat: string; name: string }[]; hide: string[]; over: Record<string, { m?: number; c?: number }> };   // over: cộng thêm riêng từng SP (m = khách lẻ, c = CTV)
+type DvCfg = { on: boolean; markup: number; ctvMarkup: number; low: number; ctv: { chat: string; name: string }[]; hide: string[]; over: Record<string, { m?: number; c?: number }>; pick?: Record<string, string> };   // pick: nhóm trùng chọn bên bán; over: cộng thêm riêng từng SP (m = khách lẻ, c = CTV)
 const DV_DEF: DvCfg = { on: false, markup: 0, ctvMarkup: 0, low: 300000, ctv: [], hide: [], over: {} };
 type DvProd = { productId: string; name: string; description?: string; productType: string; price: { amount: number }; availability?: { available: number | null } };
 async function dvCfg(): Promise<DvCfg> { const c = await docGet<Partial<DvCfg>>("dv_cfg", {}); return { ...DV_DEF, ...c, ctv: c.ctv || [], hide: c.hide || [], over: c.over || {} } as DvCfg; }
@@ -1295,13 +1316,15 @@ async function giSync(force = false): Promise<{ ok: boolean; n?: number; error?:
     const r = await giRpc("dv_sync", { p_items: items });
     // Thay Fam chọn "Đức Vinh" cho nhóm trùng (SP tự bán bị tắt trong bot) → web cũng ẩn SP tự bán đó
     const kwOf = (t: string) => noAcc(t).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !["pro", "plus", "premium", "thang", "nam", "full", "dung", "chung", "bao", "hanh", "khong", "google"].includes(w));
-    const groups = [...new Set(items.map((i) => i.group))], off: string[] = [];
-    for (const pr of (await cusCfg(undefined, false)).sell.catalog || []) {
-      if (pr.on !== false) continue;
-      const pw = kwOf(pr.name);
-      for (const g of groups) for (const w of kwOf(g)) if (pw.includes(w) && !off.includes(w)) off.push(w);
-    }
+    const off: string[] = [];
+    for (const [g, pk] of Object.entries(dv.pick || {})) if (pk === "dv" || pk === "none") for (const w of kwOf(g)) if (!off.includes(w)) off.push(w);
     const r2 = await giRpc("dv_own_off", { p_kw: off }).catch((e) => ({ error: (e as Error).message }));
+    // kho chung: gói hết → vừa nhập thêm ở admin GI → báo khách đã bấm 🔔 trên bot
+    try {
+      giCatMem = null; const cfg = await cusCfg(undefined, false), snap = await docGet<Record<string, number>>("gi_stock_snap", {}), now: Record<string, number> = {};
+      for (const pk of cfg.sell.packs) if (pk.gv && pk.auto) { now[pk.gv] = pk.stock || 0; if ((snap[pk.gv] ?? -1) === 0 && (pk.stock || 0) > 0) await cusRestock(cfg, pk, pk.stock || 0); }
+      await docPut("gi_stock_snap", now);
+    } catch (e) { console.error("gi restock", (e as Error).message); }
     giSyncAt = Date.now();
     return { ok: true, n: items.length, r, own_off: { kw: off, r: r2 } };
   } catch (e) { console.error("gi sync", (e as Error).message); return { ok: false, error: (e as Error).message }; }
@@ -1656,9 +1679,14 @@ async function cusMarkPaid(cfg: CusCfg, doc: CusDoc, x: string, auto: boolean, v
   if (String(o.packId || "").startsWith("dv.")) { await cusPut(doc); await dvFulfill(cfg, x, auto ? (via === "tự động" ? "chuyển khoản" : via) : "khách báo CK"); return; }
   // SP tự giao
   if (o.ytb === false && pk?.auto) {
-    const kho = await khoGet(), list = kho[pk.id] || [], n = o.qty || 1, accs = list.splice(0, n);
+    const n = o.qty || 1; let accs: string[] = [], list: string[] = [];
+    if (pk.gv) {   // kho chung ở admin GI
+      const r = await giRpc("bot_take", { p_variant: pk.gv, p_qty: n, p_ref: x }).catch((e) => ({ ok: false, error: (e as Error).message }));
+      if (r?.ok) accs = (r.items || []).map((i: any) => [i.login, i.password, i.expires_at ? "HSD " + String(i.expires_at).split("-").reverse().join("/") : ""].filter(Boolean).join("|"));
+      giCatMem = null;
+      list = Array(Math.max(0, (pk.stock || 0) - accs.length)).fill("");
+    } else { const kho = await khoGet(); list = kho[pk.id] || []; accs = list.splice(0, n); if (accs.length) { kho[pk.id] = list; await docPut("cus_kho", kho); } }
     if (accs.length) {
-      kho[pk.id] = list; await docPut("cus_kho", kho);
       const body = accs.map((a, i) => (accs.length > 1 ? `<b>#${i + 1}</b>\n` : "") + fmtAcc(a)).join("\n\n");
       const r = await csay(chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${body}${accs.length < n ? `\n\n⚠️ Còn thiếu ${n - accs.length} tài khoản — shop sẽ gửi sớm.` : ""}\n\nCảm ơn bạn!`);
       o.st = r.ok && accs.length === n ? "done" : "paid"; o.note = accs.join("\n").slice(0, 1500); await cusPut(doc);
@@ -2613,6 +2641,23 @@ async function cusAdmin(b: any) {
   }
   let note = "";
   if (op === "gi_sync") return await giSync(true);
+  if (op === "kho_migrate") {   // 1 lần: chuyển kho bot (cus_kho) sang kho chung admin GI, sao lưu bản cũ ở cus_kho_bak
+    const kho = await khoGet(), map: Record<string, string> = b.map || {}, out: Record<string, number> = {}, left: Record<string, number> = {};
+    await docPut("cus_kho_bak", { at: new Date().toISOString(), kho });
+    for (const [k, list] of Object.entries(kho)) {
+      const gv = map[k];
+      if (gv && list.length) { out[k] = await giRpc("bot_import", { p_variant: gv, p_lines: list }); delete kho[k]; }
+      else if (list.length) left[k] = list.length;
+    }
+    await docPut("cus_kho", kho); giCatMem = null;
+    return { ok: true, moved: out, left };
+  }
+  if (op === "dv_pick") {   // nhóm trùng: chọn bên bán (mine / dv / both) → web + bot (admin GI ẩn/hiện SP tự bán)
+    const dv = await dvCfg(), g = String(b.group || "").slice(0, 60), pk = String(b.pick || "");
+    if (!g || !["mine", "dv", "both", "none"].includes(pk)) return { ok: false, error: "thiếu nhóm / lựa chọn" };
+    dv.pick = { ...(dv.pick || {}), [g]: pk }; await docPut("dv_cfg", dv);
+    await giSync(true); giCatMem = null; note = "Đã chọn " + g;
+  }
   if (op === "gi_link_set") {   // khoá nối GO INTELLIGENCE (GI chỉ giữ bản băm)
     const sec = String(b.secret || "").trim(); if (sec.length < 32) return { ok: false, error: "khoá quá ngắn" };
     await docPut("gi_link", { secret: sec }); return { ok: true, test: await giRun(), sync: await giSync(true) };
@@ -2640,7 +2685,8 @@ async function cusAdmin(b: any) {
   if (op === "broadcast") { const r = await cusBroadcast(String(b.id || ""), String(b.to || "wait"), b.them === "" || b.them == null ? null : Math.round(+b.them) || null, String(b.extra || "")); if (!r.ok) return r; note = r.msg || ""; }
   if (op === "confirm") { const r = await cusConfirm(String(b.ma || ""), !!b.paid); if (!r.ok) return r; note = r.msg || ""; }
   if (op === "set_zalo") { const d = await cusGet(), u = d.users[String(b.chat)]; if (!u) return { ok: false, error: "không thấy khách" }; const ph = normPhone(String(b.zalo || "")); if (b.zalo && !ph) return { ok: false, error: "số không đúng" }; u.zalo = ph || undefined; await cusPut(d); note = "Đã lưu Zalo"; }
-  if (op === "kho_add" || op === "kho_clear" || op === "kho_del") {
+  if (op === "kho_add" || op === "kho_clear" || op === "kho_del") return { ok: false, error: "Kho đã chuyển sang admin GI (godnc.com/gi/admin.html › Sản phẩm)" };
+  if (op === "kho_add_legacy" || op === "kho_clear" || op === "kho_del") {
     const id = String(b.id || ""), kho = await khoGet(), before = (kho[id] || []).length;
     if (op === "kho_clear") kho[id] = [];
     else if (op === "kho_del") { const line = String(b.line || ""), l0 = kho[id] || []; if (b.all) kho[id] = l0.filter((l) => l !== line); else { const i = l0.indexOf(line); if (i >= 0) l0.splice(i, 1); kho[id] = l0; } }
@@ -2672,12 +2718,10 @@ async function cusAdmin(b: any) {
         return { id: sid(v.id, "v" + k), label: String(v.label || "").trim().slice(0, 30) || `${+v.months || 1} tháng`, months: Math.max(0, Math.min(60, Math.round(+v.months || 0))), type, price: Math.max(0, Math.round(+v.price || 0)), ...(+v.ctv > 0 ? { ctv: Math.round(+v.ctv) } : {}), stock };
       }).filter((v: CusVar, k: number, a: CusVar[]) => a.findIndex((x) => x.id === v.id) === k),
     })).filter((pr: CusProd, k: number, a: CusProd[]) => pr.name && a.findIndex((x) => x.id === pr.id) === k);
-    const next: CusCfg = { texts, sell: { on: !!c.sell?.on, packs: [], catalog, bank } };
+    // danh mục + kho giờ ở admin GI → giữ nguyên danh mục cũ trong cus_cfg (chỉ làm dự phòng), chỉ lưu bật bán / ngân hàng / câu chữ
+    const raw = await docGet<CusCfg>("cus_cfg", CUS_DEFAULT);
+    const next: CusCfg = { texts, sell: { on: !!c.sell?.on, packs: [], catalog: raw.sell?.catalog || catalog, bank } };
     await docPut("cus_cfg", next);
-    // hàng về (biến thể chính chủ có giới hạn): tồn cũ ≤ 0 → mới > 0
-    let n = 0; const after = flatten(catalog);
-    for (const p of after) { if (p.auto) continue; const o = prev.sell.packs.find((x) => x.id === p.id); if (o && !o.auto && o.stock != null && o.stock <= 0 && p.stock != null && p.stock > 0) n += await cusRestock({ ...next, sell: { ...next.sell, packs: after } }, p, p.stock - Math.max(0, o.stock)); }
-    if (n) note = `Đã báo hàng về cho ${n} khách`;
   }
   if (op === "setup") {
     if (!CUS_TOKEN) return { ok: false, error: "chưa có secret CUS_BOT_TOKEN trên Supabase" };

@@ -68,8 +68,9 @@ async function loadTodo() {
 }
 let DVV = {};
 async function loadProducts() {
-  const [ps, dv] = await Promise.all([call('admin_products'), sb.rpc('admin_dv_variants')]);
+  const [ps, dv, ct] = await Promise.all([call('admin_products'), sb.rpc('admin_dv_variants'), sb.rpc('admin_ctv_prices')]);
   A.products = ps || []; DVV = Object.fromEntries(((dv && dv.data) || []).map(v => [v.id, { pid: v.pid, stock: v.stock }]));
+  const CT = (ct && ct.data) || {}; for (const p of A.products) for (const v of (p.variants || [])) v.ctv_price = CT[v.id] ?? null;
 }
 async function refresh() { try { await Promise.all([loadTodo(), loadProducts()]); } catch (e) { console.error(e); } render(); }
 
@@ -171,13 +172,13 @@ function pCard(p) {
   const vs = p.variants || [];
   return `<div class="pc ${p.is_active ? '' : 'off'}"><div class="pch">${logo(p, 'sm')}<b>${esc(p.name)}</b><small>${esc(p.category || '')}${p.dv_off ? ' · ẩn vì đang bán hàng Đức Vinh' : ''}</small>
     <button class="sw-btn ${p.is_active ? 'on' : ''}" onclick="toggleProduct('${p.id}',${!p.is_active})">${p.is_active ? 'Đang bán' : 'Đã ẩn'}</button></div>
-    <div class="tw"><table><thead><tr><th>Gói</th><th>Cách giao</th><th>Giá nhập</th><th>Giá bán</th><th>Giá trả ví</th><th>Lãi</th><th>Kho</th><th></th></tr></thead><tbody>
-    ${vs.map(v => vRow(p, v)).join('') || '<tr><td colspan="8" style="color:var(--dim)">Chưa có gói — bấm "+ Thêm gói" bên dưới</td></tr>'}
+    <div class="tw"><table><thead><tr><th>Gói</th><th>Cách giao</th><th>Giá nhập</th><th>Giá bán</th><th>Giá trả ví</th><th title="Giá cho người được tick CTV trên bot Telegram">Giá CTV</th><th>Lãi</th><th>Kho</th><th></th></tr></thead><tbody>
+    ${vs.map(v => vRow(p, v)).join('') || '<tr><td colspan="9" style="color:var(--dim)">Chưa có gói — bấm "+ Thêm gói" bên dưới</td></tr>'}
     </tbody></table></div>
     ${A.addv === p.id ? addForm(p) : `<button class="btn sm ghost" style="margin-top:8px" onclick="A.addv='${p.id}';render()">+ Thêm gói (vd 3 tháng, 6 tháng…)</button>`}</div>`;
 }
 function vRow(p, v) {
-  if (DVV[v.id]) return `<tr style="${v.is_active ? '' : 'opacity:.5'}"><td>${esc(v.label)} <small style="color:var(--dim)">${v.days} ngày</small></td><td><span class="tag auto">⚡ Đức Vinh</span></td><td class="mono">${vnd(v.cost)}</td><td class="mono">${vnd(v.price)}</td><td>—</td><td class="mono">${vnd(v.margin)}</td><td class="mono">${DVV[v.id].stock ?? '∞'}</td><td></td></tr>`;
+  if (DVV[v.id]) return `<tr style="${v.is_active ? '' : 'opacity:.5'}"><td>${esc(v.label)} <small style="color:var(--dim)">${v.days} ngày</small></td><td><span class="tag auto">⚡ Đức Vinh</span></td><td class="mono">${vnd(v.cost)}</td><td class="mono">${vnd(v.price)}</td><td>—</td><td>—</td><td class="mono">${vnd(v.margin)}</td><td class="mono">${DVV[v.id].stock ?? '∞'}</td><td></td></tr>`;
   const stockCell = v.kind === 'manual' ? '<small style="color:var(--dim)">giao tay</small>'
     : `<b class="mono" style="${v.stock_avail ? '' : 'color:#FDBA8C'}">${v.stock_avail}</b> sẵn${v.stock_hold ? ` <small style="color:var(--gold)">+${v.stock_hold} giữ</small>` : ''}${v.next_expiry ? `<br><small style="color:var(--dim)">lô gần nhất còn ${daysLeft(v.next_expiry)}n</small>` : ''}
        <br><button class="btn sm" style="margin-top:4px" onclick="A.imp=A.imp==='${v.id}'?null:'${v.id}';A.kstock=null;render()">${A.imp === v.id ? 'Đóng' : '+ Nhập kho'}</button>`;
@@ -186,10 +187,11 @@ function vRow(p, v) {
     <td><input class="inp mono" type="number" step="1000" id="c-${v.id}" value="${v.cost}" aria-label="Giá nhập"></td>
     <td><input class="inp mono" type="number" step="1000" id="p-${v.id}" value="${v.price}" aria-label="Giá bán"></td>
     <td><input class="inp mono" type="number" step="1000" id="w-${v.id}" value="${v.wallet_price ?? ''}" placeholder="như giá bán" aria-label="Giá khi trả bằng ví"></td>
+    <td><input class="inp mono" type="number" step="1000" id="t-${v.id}" value="${v.ctv_price ?? ''}" placeholder="như giá bán" aria-label="Giá CTV (bot Telegram)"></td>
     <td class="mono" style="color:${v.margin > 0 ? 'var(--accent-text)' : '#FDBA8C'}">${vnd(v.margin)}</td>
     <td>${stockCell}</td>
     <td><div class="row-act"><button class="btn sm" onclick="saveVariant('${v.id}')">Lưu giá</button><button class="sw-btn ${v.is_active ? 'on' : ''}" onclick="toggleVariant('${v.id}',${!v.is_active})">${v.is_active ? 'Bán' : 'Ẩn'}</button></div></td></tr>`;
-  if (A.imp === v.id) h += `<tr><td colspan="8"><div class="impbox">
+  if (A.imp === v.id) h += `<tr><td colspan="9"><div class="impbox">
     <label class="fl">Dán tài khoản vào "${esc(v.label)}", mỗi dòng 1 cái<small>${v.kind === 'fixed' ? 'Định dạng: <span class="mono">tài_khoản|mật_khẩu|HSD dd/mm/yyyy</span>' : 'Định dạng: <span class="mono">tài_khoản|mật_khẩu</span>'}</small>
     <textarea class="inp" id="imp-${v.id}" rows="4" style="width:100%;min-height:96px" placeholder="${v.kind === 'fixed' ? 'team01@mail.com|Pass123|08/11/2026' : 'acc01@mail.com|Pass123'}"></textarea></label>
     <div class="row-act"><button class="btn" onclick="importStock('${v.id}')">Nhập kho</button><button class="btn sm ghost" onclick="loadKStock('${v.id}')">Xem tài khoản trong kho</button></div>
@@ -227,10 +229,11 @@ async function toggleProduct(id, on) { const { error } = await sb.from('products
 async function toggleVariant(id, on) { const { error } = await sb.from('variants').update({ is_active: on }).eq('id', id); if (error) return toast(errText(error)); await loadProducts(); render(); }
 async function saveVariant(id) {
   const cost = Number($('#c-' + id).value), price = Number($('#p-' + id).value), wv = $('#w-' + id).value.trim();
-  const wallet_price = wv === '' ? null : Number(wv);
+  const wallet_price = wv === '' ? null : Number(wv), tv = ($('#t-' + id) || { value: '' }).value.trim(), ctv_price = tv === '' ? null : Number(tv);
+  if (ctv_price !== null && !(ctv_price > 0)) return toast('Giá CTV phải > 0 (để trống = như giá bán)');
   if (!(price > 0) || cost < 0) return toast('Giá không hợp lệ');
   if (wallet_price !== null && !(wallet_price > 0 && wallet_price <= price)) return toast('Giá trả ví phải > 0 và không cao hơn giá bán');
-  const { error } = await sb.from('variants').update({ cost, price, wallet_price }).eq('id', id); if (error) return toast(errText(error));
+  const { error } = await sb.rpc('admin_set_price', { p_variant: id, p_cost: cost, p_price: price, p_wallet: wallet_price, p_ctv: ctv_price }); if (error) return toast(errText(error));
   toast('Đã lưu giá'); await loadProducts(); render();
 }
 

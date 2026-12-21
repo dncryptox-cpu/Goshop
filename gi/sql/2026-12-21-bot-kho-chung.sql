@@ -31,7 +31,7 @@ create or replace function public.bot_catalog(p_secret text) returns jsonb langu
 begin
   if not public._dv_ok(p_secret) then raise exception 'DV_FORBIDDEN'; end if;
   return coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'category', p.category, 'description', p.description,
-      'icon_key', p.icon_key, 'is_active', p.is_active, 'ytb', p.bot_ytb, 'sort', p.sort,
+      'icon_key', p.icon_key, 'is_active', p.is_active and not coalesce(p.dv_off, false), 'ytb', p.bot_ytb, 'sort', p.sort,
       'variants', coalesce((select jsonb_agg(jsonb_build_object('id', v.id, 'label', v.label, 'days', v.days, 'kind', v.kind, 'require_email', v.require_email,
           'price', v.price, 'ctv_price', v.ctv_price, 'is_active', v.is_active,
           'stock', case when v.kind = 'manual' then null else (select count(*) from public.stock s where s.variant_id = v.id and s.status = 'avail' and (v.kind <> 'fixed' or s.expires_at > current_date)) end)
