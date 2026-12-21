@@ -162,10 +162,7 @@ function vProducts() {
   let h = `<div class="pbar"><div class="legend">${Object.values(HOW).map(([t, d]) => `<span title="${esc(d)}"><b>${t}</b>: ${esc(d)}</span>`).join('')}</div>
     <button class="btn gold" onclick="tab('new')">+ Thêm sản phẩm</button></div>`;
   h += own.map(pCard).join('') || '<p class="sub">Chưa có sản phẩm tự bán.</p>';
-  if (dvp.length) h += `<details class="dvsec"><summary>⚡ Hàng Đức Vinh · ${dvp.length} sản phẩm · ${nDv} gói <small>tự đồng bộ 10 phút/lần — giá & ẩn/hiện chỉnh ở Thay Fam › Bot khách</small></summary>
-    <div class="row-act" style="margin:8px 0"><button class="btn sm" onclick="dvSyncNow()">Đồng bộ ngay</button></div>
-    ${dvp.map(p => `<div class="dvrow">${logo(p, 'sm')}<b>${esc(p.name)}</b><span>${p.variants.filter(v => v.is_active).length}/${p.variants.length} gói đang bán · từ <b class="mono">${vnd(Math.min(...p.variants.map(v => v.price)))}</b></span>
-      <button class="sw-btn ${p.is_active ? 'on' : ''}" onclick="toggleProduct('${p.id}',${!p.is_active})">${p.is_active ? 'Đang bán' : 'Đã ẩn'}</button></div>`).join('')}</details>`;
+  h += dvPanel(own, dvp);
   return h;
 }
 function pCard(p) {
@@ -517,6 +514,87 @@ async function dvSyncNow() {
     if (!r.ok) { if (/pass|mật khẩu|sai/i.test(r.error || '')) localStorage.removeItem('gi_tf_pass'); throw new Error(r.error || 'Lỗi'); }
     toast('Đã đồng bộ ' + r.n + ' gói Đức Vinh'); await loadProducts(); render();
   } catch (e) { toast('Lỗi: ' + e.message); }
+}
+// giá bán hàng ĐV = giá ĐV + số cộng thêm (chung, hoặc riêng từng món) — lưu ở desk-bot (dv_cfg), web + bot cùng dùng
+async function dvApi(op, extra) {
+  let pass = localStorage.getItem('gi_tf_pass');
+  if (!pass) { pass = prompt('Mật khẩu Thay Fam (chỉ hỏi 1 lần):') || ''; if (!pass) throw new Error('Chưa nhập mật khẩu'); localStorage.setItem('gi_tf_pass', pass); }
+  const r = await fetch(DV_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass, op, ...(extra || {}) }) }).then(x => x.json());
+  if (!r.ok) { if (/pass|mật khẩu|sai/i.test(r.error || '')) localStorage.removeItem('gi_tf_pass'); throw new Error(r.error || 'Lỗi'); }
+  return r;
+}
+const dvN = v => Number(String(v == null ? '' : v).replace(/[^\d]/g, '')) || 0;
+function dvAdd(it, ctv) { const v = String((ctv ? it.c : it.m) ?? '').trim(); return v !== '' ? dvN(v) : dvN(ctv ? A.dv.cfg.ctvMarkup : A.dv.cfg.markup); }
+async function dvLoad() { if (A.dvBusy) return; A.dvBusy = true; try { A.dv = await dvApi('dv_get'); A.dvErr = ''; } catch (e) { A.dvErr = e.message; } A.dvBusy = false; render(); }
+function dvRead() {   // lấy số đang gõ trong các ô (chưa lưu) vào A.dv
+  const c = A.dv.cfg; for (const k of ['markup', 'ctvMarkup', 'low']) { const el = $('#dvc-' + k); if (el) c[k] = el.value; }
+  for (const it of A.dv.items) { const m = $('#dvm-' + it.id), cc = $('#dvx-' + it.id); if (m) it.m = m.value; if (cc) it.c = cc.value; }
+}
+async function dvSave(msg) {
+  dvRead(); const c = A.dv.cfg, over = {};
+  for (const i of A.dv.items) if (String(i.m ?? '').trim() !== '' || String(i.c ?? '').trim() !== '') over[i.id] = { m: String(i.m ?? '').trim(), c: String(i.c ?? '').trim() };
+  toast('Đang lưu…');
+  try { A.dv = await dvApi('dv_set', { dv: { on: c.on, markup: dvN(c.markup), ctvMarkup: dvN(c.ctvMarkup), low: dvN(c.low), hide: A.dv.items.filter(i => i.hide).map(i => i.id), over } }); toast(msg || 'Đã lưu giá ✓ (web + bot)'); await loadProducts(); }
+  catch (e) { toast('Lỗi: ' + e.message); }
+  render();
+}
+function dvHide(id, on) { dvRead(); const it = A.dv.items.find(i => i.id === id); if (it) it.hide = !on; dvSave(on ? 'Đã bật bán' : 'Đã ẩn'); }
+function dvOnAll(on) { dvRead(); A.dv.cfg.on = on; dvSave(on ? 'Đã bật bán hàng ĐV' : 'Đã tắt bán hàng ĐV'); }
+const dvW = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !['pro', 'plus', 'premium', 'thang', 'nam', 'full'].includes(w));
+function dvDups(own) {
+  const groups = {}; for (const it of A.dv.items) (groups[it.group] = groups[it.group] || []).push(it);
+  const out = [];
+  for (const [g, items] of Object.entries(groups)) {
+    const gw = dvW(g), mine = own.find(p => dvW(p.name).some(w => gw.includes(w))); if (!mine) continue;
+    const m = mine.is_active && !mine.dv_off, d = items.some(i => !i.hide);
+    out.push({ group: g, items, mine, pick: (A.dv.cfg.pick || {})[g] || (m && d ? 'both' : m ? 'mine' : d ? 'dv' : 'none') });
+  }
+  return out;
+}
+async function dvPick(g, pick) {
+  dvRead(); const ids = A.dv.items.filter(i => i.group === g).map(i => i.id);
+  for (const it of A.dv.items) if (ids.includes(it.id)) it.hide = !(pick === 'dv' || pick === 'both');
+  await dvSave('Đã chọn ' + g);
+  try { await dvApi('dv_pick', { group: g, pick }); A.dv.cfg.pick = { ...(A.dv.cfg.pick || {}), [g]: pick }; await loadProducts(); render(); } catch (e) { toast('Lỗi: ' + e.message); }
+}
+function dvPanel(own, dvp) {
+  if (!A.dv) { if (!A.dvErr) setTimeout(dvLoad, 0);
+    return `<div class="dvsec"><b>⚡ Hàng Đức Vinh</b> ${A.dvErr ? `<span style="color:#FDBA8C">${esc(A.dvErr)}</span> <button class="btn sm" onclick="A.dvErr='';dvLoad()">Thử lại</button>` : '<small style="color:var(--dim)">đang tải…</small>'}</div>`; }
+  const d = A.dv, c = d.cfg, q = (A.dvQ || '').toLowerCase().trim();
+  const items = d.items.filter(i => !q || (i.name + ' ' + i.group).toLowerCase().includes(q)).sort((a, b) => a.group.localeCompare(b.group) || a.cost - b.cost);
+  const dups = dvDups(own), on = d.items.filter(i => !i.hide).length;
+  const inp = (id, v, ph) => `<input class="inp mono" style="width:90px" inputmode="numeric" id="${id}" value="${esc(String(v ?? ''))}" placeholder="${esc(String(ph ?? ''))}" onkeydown="if(event.key==='Enter')dvSave()">`;
+  return `<div class="dvsec">
+    <div class="row-act" style="flex-wrap:wrap;gap:10px;align-items:center"><b>⚡ Hàng Đức Vinh</b>
+      <button class="sw-btn ${c.on ? 'on' : ''}" onclick="dvOnAll(${!c.on})">${c.on ? 'Đang bán' : 'Đã tắt'}</button>
+      <span>Ví ĐV: <b class="mono" style="${d.bal != null && d.bal < dvN(c.low) ? 'color:#FDBA8C' : ''}">${d.bal == null ? '?' : vnd(d.bal)}</b></span>
+      ${d.key ? '' : '<span style="color:#FDBA8C">chưa có DV_BUYER_KEY</span>'}
+      <button class="btn sm" onclick="dvLoad()">↻ Tải lại</button></div>
+    <p class="sub" style="margin:6px 0">Giá bán = <b>giá ĐV + số cộng thêm</b>. Áp cho cả web và bot Telegram. Ô riêng từng món để trống = dùng số chung.</p>
+    <div class="row-act" style="flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <label><small>Khách lẻ: giá ĐV +</small><br>${inp('dvc-markup', c.markup)}</label>
+      <label><small>CTV: giá ĐV +</small><br>${inp('dvc-ctvMarkup', c.ctvMarkup)}</label>
+      <label><small>Báo khi ví ĐV dưới</small><br>${inp('dvc-low', c.low)}</label>
+      <button class="btn gold" onclick="dvSave()">Lưu giá</button></div>
+    ${dups.length ? `<div style="margin-top:10px"><b>Trùng với sản phẩm tự bán — chọn bên bán</b>${dups.map(g => `<div class="row-act" style="flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center">
+      <span style="min-width:190px"><b>${esc(g.group)}</b> <small style="color:var(--dim)">của mình: ${esc(g.mine.name)}</small></span>
+      ${[['mine', 'Của mình'], ['dv', 'Đức Vinh'], ['both', 'Cả hai'], ['none', 'Tắt cả hai']].map(([k, t]) => `<button class="btn sm ${g.pick === k ? 'gold' : ''}" onclick="dvPick('${esc(g.group)}','${k}')">${t}</button>`).join('')}</div>`).join('')}</div>` : ''}
+    <details style="margin-top:10px" ${A.dvOpen ? 'open' : ''} ontoggle="A.dvOpen=this.open"><summary style="cursor:pointer">Bảng giá từng món · ${on}/${d.items.length} đang bán</summary>
+      <input class="inp" style="max-width:320px;margin:8px 0" placeholder="Tìm sản phẩm…" value="${esc(A.dvQ || '')}" oninput="A.dvQ=this.value;dvRead();clearTimeout(window._dq);window._dq=setTimeout(()=>{render();const e=document.querySelector('.dvsec details input.inp');if(e){e.focus();e.setSelectionRange(99,99)}},300)">
+      <div class="tw"><table><thead><tr><th>Bán</th><th>Nhóm</th><th>Sản phẩm</th><th>Giá ĐV</th><th>+ lẻ</th><th>Giá lẻ</th><th>+ CTV</th><th>Giá CTV</th><th>Kho</th></tr></thead><tbody>
+      ${items.map(it => `<tr style="${it.hide ? 'opacity:.5' : ''}"><td><input type="checkbox" ${it.hide ? '' : 'checked'} onchange="dvHide('${it.id}',this.checked)"></td>
+        <td>${esc(it.group)}</td><td style="white-space:normal;min-width:180px">${esc(it.name)}</td><td class="mono">${vnd(it.cost)}</td>
+        <td>${inp('dvm-' + it.id, it.m, dvN(c.markup))}</td><td class="mono"><b>${vnd(it.cost + dvAdd(it, false))}</b></td>
+        <td>${inp('dvx-' + it.id, it.c, dvN(c.ctvMarkup))}</td><td class="mono">${vnd(it.cost + dvAdd(it, true))}</td>
+        <td class="mono" style="${it.stock === 0 ? 'color:#FDBA8C' : ''}">${it.stock == null ? '∞' : it.stock}</td></tr>`).join('')}
+      </tbody></table></div>
+      <button class="btn gold sm" style="margin-top:6px" onclick="dvSave()">Lưu giá</button></details>
+    ${d.orders.length ? `<details style="margin-top:8px"><summary style="cursor:pointer">Đơn ĐV qua bot gần đây (${d.orders.length})</summary><div class="tw"><table><thead><tr><th>Đơn</th><th>Sản phẩm</th><th>Thu</th><th>Vốn</th><th>Lời</th><th>Trạng thái</th></tr></thead><tbody>
+      ${d.orders.map(o => `<tr><td class="mono">${esc(o.ma)}</td><td style="white-space:normal">${esc(o.pack)}</td><td class="mono">${vnd(o.price)}</td><td class="mono">${o.cost ? vnd(o.cost) : ''}</td><td class="mono">${o.cost ? vnd(o.price - o.cost) : ''}</td><td>${esc(o.st === 'done' ? 'xong' : o.err || o.dvst || o.st)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+    <details style="margin-top:8px"><summary style="cursor:pointer">${dvp.length} sản phẩm ĐV trên cửa hàng web</summary><div class="row-act" style="margin:8px 0"><button class="btn sm" onclick="dvSyncNow()">Đồng bộ ngay</button></div>
+    ${dvp.map(p => `<div class="dvrow">${logo(p, 'sm')}<b>${esc(p.name)}</b><span>${p.variants.filter(v => v.is_active).length}/${p.variants.length} gói đang bán · từ <b class="mono">${vnd(Math.min(...p.variants.map(v => v.price)))}</b></span>
+      <button class="sw-btn ${p.is_active ? 'on' : ''}" onclick="toggleProduct('${p.id}',${!p.is_active})">${p.is_active ? 'Đang bán' : 'Đã ẩn'}</button></div>`).join('')}</details>
+  </div>`;
 }
 async function dvRetry(id) { await call('dv_retry', { p_order: id }); toast('Đã gửi lại cho bot · đợi vài giây rồi tải lại'); setTimeout(refresh, 6000); }
 </script>

@@ -2625,7 +2625,7 @@ async function cusAdmin(b: any) {
       const c = b.dv || {}, old = await dvCfg(), num = (v: unknown) => Math.max(0, Math.round(+String(v ?? "").replace(/[^\d]/g, "") || 0));
       const next: DvCfg = { on: !!c.on, markup: num(c.markup), ctvMarkup: num(c.ctvMarkup), low: num(c.low),
         ctv: Array.isArray(c.ctv) ? c.ctv.map((x: any) => ({ chat: String(x?.chat || "").replace(/[^\d-]/g, ""), name: String(x?.name || "").slice(0, 60) })).filter((x: { chat: string }) => x.chat).slice(0, 200) : old.ctv,
-        hide: Array.isArray(c.hide) ? c.hide.map(String).slice(0, 500) : old.hide, over: old.over };
+        hide: Array.isArray(c.hide) ? c.hide.map(String).slice(0, 500) : old.hide, over: old.over, ...(old.pick ? { pick: old.pick } : {}) };
       if (c.over && typeof c.over === "object") {
         const ov: DvCfg["over"] = {}, n2 = (v: unknown) => v === "" || v == null ? undefined : num(v);
         for (const [k, v] of Object.entries(c.over as Record<string, any>).slice(0, 500)) { const m = n2(v?.m), cc = n2(v?.c); if (m != null || cc != null) ov[String(k)] = { ...(m != null ? { m } : {}), ...(cc != null ? { c: cc } : {}) }; }

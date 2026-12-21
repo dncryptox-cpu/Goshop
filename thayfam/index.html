@@ -2663,76 +2663,8 @@
             </div>
 
             <div class="card bk" id="dv">
-              <h3>⚡ Hàng Đức Vinh <span class="mute" style="font-size:13px;font-weight:400">· tự đặt qua API, giao ngay</span>
-                <template x-if="bot.dv"><label style="font-weight:400;font-size:14px;margin-left:8px"><input type="checkbox" x-model="bot.dv.cfg.on" @change="dvCall('dv_set')"> bật bán</label></template></h3>
-              <div class="mute" x-show="!bot.dv && !bot.dvErr">Đang tải…</div>
-              <div class="err" x-show="bot.dvErr" x-text="bot.dvErr"></div>
-              <template x-if="bot.dv">
-                <div>
-                  <div x-show="!bot.dv.key" class="warn" style="margin-bottom:8px">Chưa có secret <span class="mono">DV_BUYER_KEY</span> trên Supabase › Edge Functions › Secrets (dán API key lấy ở nút API của bot Đức Vinh).</div>
-                  <div class="mute" style="font-size:13px;margin-bottom:8px">Khách chọn hàng ĐV → trả QR hoặc ví → bot tự mua bên ĐV (trừ ví ĐV) rồi gửi tài khoản cho khách. Hàng nâng cấp chính chủ: ĐV kích hoạt xong bot tự nhắn khách. Cần bật <b>bật bán qua bot</b> ở trên.</div>
-                  <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
-                    <span>Ví ĐV: <b :class="bot.dv.bal != null && bot.dv.bal < bot.dv.cfg.low ? 'bad' : 'okc'" x-text="bot.dv.bal == null ? '?' : vnd(bot.dv.bal)"></b></span>
-                    <span class="mute" style="font-size:12px" x-show="bot.dv.balErr" x-text="bot.dv.balErr"></span>
-                    <button class="btn sm" @click="dvCall('dv_get')" :disabled="bot.dvBusy">↻ Tải lại</button>
-                  </div>
-                  <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px">
-                    <label style="font-size:13px">Khách lẻ: giá ĐV +<br><input type="text" inputmode="numeric" x-model="bot.dv.cfg.markup" style="width:110px"> đ</label>
-                    <label style="font-size:13px">CTV: giá ĐV +<br><input type="text" inputmode="numeric" x-model="bot.dv.cfg.ctvMarkup" style="width:110px"> đ</label>
-                    <label style="font-size:13px">Báo khi ví ĐV dưới<br><input type="text" inputmode="numeric" x-model="bot.dv.cfg.low" style="width:110px"> đ</label>
-                    <button class="btn pri" @click="dvCall('dv_set')" :disabled="bot.dvBusy">Lưu</button>
-                    <span class="okc" style="font-size:13px" x-text="bot.dvMsg"></span>
-                  </div>
-                  <div style="font-size:13px;margin-bottom:8px">CTV (<span x-text="bot.dv.cfg.ctv.length"></span>):
-                    <template x-for="c in bot.dv.cfg.ctv" :key="c.chat"><span class="chip" style="display:inline-block;border:1px solid var(--line);border-radius:12px;padding:1px 8px;margin:2px"><span x-text="c.name || c.chat"></span> <a href="#" @click.prevent="botCall('ctv_toggle', { chat: c.chat }).then(() => dvCall('dv_get'))" title="Bỏ CTV">✕</a></span></template>
-                    <span class="mute">— đặt CTV ở cột <b>CTV</b> trong bảng Người dùng bot bên dưới.</span>
-                  </div>
-                  <template x-if="dvDups().length">
-                    <div class="pk" style="margin-bottom:8px">
-                      <b style="font-size:14px">Trùng với sản phẩm tự bán — chọn bên bán</b>
-                      <template x-for="g in dvDups()" :key="g.group">
-                        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:14px">
-                          <span style="min-width:200px"><b x-text="g.group"></b> <span class="mute" x-text="'· của mình: ' + g.mine.name + ' · ĐV: ' + g.items.length + ' SP'"></span></span>
-                          <template x-for="o in [['mine', 'Của mình'], ['dv', 'Đức Vinh'], ['both', 'Cả hai']]" :key="o[0]">
-                            <button class="btn sm" :class="g.pick === o[0] && 'pri'" :disabled="bot.dvBusy || bot.saving" @click="dvPick(g, o[0])" x-text="o[1]"></button>
-                          </template>
-                          <span class="mute" style="font-size:12px" x-show="g.pick === 'none'">đang tắt cả hai</span>
-                        </div>
-                      </template>
-                    </div>
-                  </template>
-                  <button class="btn sm" @click="bot.dvList = !bot.dvList" x-text="(bot.dvList ? '▾ Ẩn' : '▸ Xem') + ' ' + bot.dv.items.length + ' sản phẩm (' + bot.dv.items.filter(i => !i.hide).length + ' đang bán)'"></button>
-                  <div x-show="bot.dvList" style="margin-top:6px">
-                    <input type="text" x-model="bot.dvQ" placeholder="Tìm sản phẩm…" style="width:100%;max-width:320px;margin-bottom:6px">
-                    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Bán</th><th>Nhóm</th><th>Sản phẩm</th><th>Vốn</th><th>+ lẻ</th><th>Giá lẻ</th><th>+ CTV</th><th>Giá CTV</th><th>Tồn</th></tr></thead><tbody>
-                      <template x-for="it in dvItems()" :key="it.id"><tr :style="it.hide && 'opacity:.5'">
-                        <td><input type="checkbox" :checked="!it.hide" @change="it.hide = !$event.target.checked; dvHide()"></td>
-                        <td x-text="it.group"></td>
-                        <td style="white-space:normal;min-width:190px;max-width:320px"><span x-text="it.name"></span> <span class="mute" style="font-size:11px" x-text="it.type === 'account' ? '' : it.type === 'slot' ? '· slot (xin email)' : '· chính chủ (xin email)'"></span></td>
-                        <td x-text="vnd(it.cost)"></td>
-                        <td><input type="text" inputmode="numeric" x-model="it.m" :placeholder="dvNum(bot.dv.cfg.markup)" style="width:80px" @keydown.enter="dvCall('dv_set')"></td>
-                        <td><b x-text="vnd(it.cost + dvAdd(it, false))"></b></td>
-                        <td><input type="text" inputmode="numeric" x-model="it.c" :placeholder="dvNum(bot.dv.cfg.ctvMarkup)" style="width:80px" @keydown.enter="dvCall('dv_set')"></td>
-                        <td x-text="vnd(it.cost + dvAdd(it, true))"></td>
-                        <td x-text="it.stock == null ? '∞' : it.stock" :class="it.stock === 0 && 'bad'"></td>
-                      </tr></template>
-                    </tbody></table></div>
-                    <div class="mute" style="font-size:12px">Bỏ tick = không bán món đó (lưu ngay). Ô <b>+ lẻ / + CTV</b>: số cộng thêm riêng cho món đó — để trống thì dùng mức chung ở trên. Sửa xong bấm <b>Lưu</b>.</div>
-                    <button class="btn pri sm" style="margin-top:6px" @click="dvCall('dv_set')" :disabled="bot.dvBusy">Lưu giá</button> <span class="okc" style="font-size:13px" x-text="bot.dvMsg"></span>
-                  </div>
-                  <div x-show="bot.dv.orders.length" style="margin-top:10px">
-                    <b style="font-size:14px">Đơn ĐV gần đây</b> <span class="mute" style="font-size:13px" x-text="'· lời ' + vnd(bot.dv.orders.filter(o => o.cost && o.st === 'done').reduce((a, o) => a + o.price - o.cost, 0))"></span>
-                    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Đơn</th><th>Sản phẩm</th><th>Thu</th><th>Vốn</th><th>Lời</th><th>Trạng thái</th><th>Lúc</th></tr></thead><tbody>
-                      <template x-for="o in bot.dv.orders" :key="o.ma"><tr>
-                        <td class="mono" x-text="o.ma"></td><td style="white-space:normal;min-width:170px;max-width:260px" x-text="o.pack"></td>
-                        <td x-text="vnd(o.price) + (o.wal ? ' (ví)' : '')"></td><td x-text="o.cost ? vnd(o.cost) : ''"></td><td x-text="o.cost ? vnd(o.price - o.cost) : ''"></td>
-                        <td :class="o.err && o.st !== 'done' ? 'bad' : ''" x-text="({ wait: 'chờ trả tiền', check: 'chờ xác nhận', paid: o.err ? 'lỗi: ' + o.err : 'chờ ĐV kích hoạt', done: 'đã giao', cancel: 'huỷ / đã hoàn ví' })[o.st] || o.st"></td>
-                        <td class="mute" x-text="new Date(o.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })"></td>
-                      </tr></template>
-                    </tbody></table></div>
-                  </div>
-                </div>
-              </template>
+              <h3>⚡ Hàng Đức Vinh</h3>
+              <div class="note" style="font-size:13px">Bật/tắt, giá cộng thêm (lẻ + CTV), chọn bên bán khi trùng, xem ví và đơn ĐV: giờ ở <a href="https://godnc.com/gi/admin.html" target="_blank"><b>admin GI › Sản phẩm › Hàng Đức Vinh</b></a>. Ai là CTV vẫn tick ở cột <b>CTV</b> trong bảng Người dùng bot bên dưới.</div>
             </div>
 
             <div class="card bk" id="icons" x-show="bot.d && bot.d.menu && bot.d.menu.length">
