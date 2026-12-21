@@ -242,7 +242,7 @@ if (EMBED) {
 /* ===== Nguồn dữ liệu (dùng lại API các trang sẵn có, không thêm backend) ===== */
 const TF_API  = 'https://script.google.com/macros/s/AKfycby2lwu9UYCAsbYMZtXnGTLMWlRE2aaO_FaBG312jiBEEjZdf5NotZsJ06I39TgG3Zjg/exec'; // Thay Fam + GG1
 const MOD_API = 'https://script.google.com/macros/s/AKfycbySu9evgLmqMVKSc-Z1cKUIzcfqJH9_pEFDdzOERQ1yP8uLy1hvLqJgNRkOlwDJEOba/exec'; // Netflix / ChatGPT (admin)
-const FIN_SHEET = '1-EgeNWztGQsY2rmLYp00yKDjgHR5WYoqzzhAkSnvJjc'; // Tài chính Goshop (CapCut)
+const FIN_API = 'https://script.google.com/macros/s/AKfycbxoBHLdCgValY0h2LtV5jDo1hhidv0nW_QXZ9rDf0RM0bl2ktpHpL38Utk2NbHos4PF/exec'; // Tài chính Goshop (CapCut), khoá bằng mật khẩu Thay Fam
 const SB_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co', SB_KEY = 'sb_publishable_GPVgOD3U3O_9yytoRnXv6w_jiiBibnH', SB_LS = 'dnc_desk_auth'; // Desk
 const YT_PRICES = [['1 tháng', '30k'], ['3 tháng', '80k'], ['6 tháng', '150k'], ['12 tháng', '280k']];
 const ZL = '0398057191';
@@ -388,21 +388,20 @@ function app() {
       return { rows, wait, fams: (d.fams || []).filter(f => f.status === 'Hoạt động').length };
     },
     async loadCapcut() {
-      // Chỉ lấy dòng CapCut (gviz query), 2 tab DATA(GCC) + DATA(YTB)
-      const q = encodeURIComponent("select * where lower(E) contains 'capcut'");
-      const tabs = ['DATA(GCC)', 'DATA(YTB)'];
-      const texts = await Promise.all(tabs.map(t => fetch('https://docs.google.com/spreadsheets/d/' + FIN_SHEET + '/gviz/tq?tqx=out:csv&sheet=' + encodeURIComponent(t) + '&tq=' + q + '&t=' + Date.now()).then(r => { if (!r.ok) throw new Error('sheet ' + r.status); return r.text(); })));
+      // Chỉ lấy dòng CapCut của DATA(GCC) + DATA(YTB), đọc qua webapp Tài chính
+      const j = await getJSON(FIN_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'fin_read', what: 'capcut', pass: this.pass }) });
+      if (!j.ok) throw new Error(j.code === 'nokey' ? 'script Tài chính chưa cài FIN_KEY' : 'Tài chính: ' + (j.code === 'badkey' ? 'FIN_KEY chưa khớp' : j.error || 'lỗi đọc'));
       const best = {};
-      texts.forEach(txt => parseCSV(txt).forEach((r, i) => {
+      parseCSV(j.csv).forEach(r => {
         if (!r || r.length < 14) return;
-        if (i === 0 && /date/i.test(r[0])) return;
+        if (/date/i.test(r[0])) return;
         const line = r.join(' ');
         const hd = parseDate(r[13]); if (!hd || hd.getFullYear() < 2020) return;
         const m = (String(r[3]) + ' ' + String(r[1])).match(EMAIL);
         const key = 'cc:' + (m ? m[0].toLowerCase() : (String(r[1]) + '|' + String(r[3])).toLowerCase().trim());
         const row = { prod: 'cc', key, email: m ? m[0] : '', name: m ? '' : (String(r[1] || r[3]).trim()), ctv: normCtv(r[7]), hsd: dmy(hd), days: daysTo(hd), where: r[4], zalo: '', noRenew: /ko gh|không gh/i.test(line) };
         if (!best[key] || row.days > best[key].days) best[key] = row; // lấy đơn mới nhất (đã gia hạn thì HSD xa hơn)
-      }));
+      });
       this.cc = Object.values(best).filter(x => !x.noRenew);
     },
     async loadDesk() {

@@ -5186,7 +5186,6 @@
                 CONFIG: {
                     SHEET_ID: '1sdL8wF3pLDZ6V_mUqG2aVmI5f60foDzD0ZA0CmC6m3c',
                     FAM_RENEW_SHEET_ID: '1lNKH9cvPteYbG1qtBhq9zRAxFI4qfaDhFqtM3DlMHtc',
-                    TRANSACTION_SHEET_ID: '1-EgeNWztGQsY2rmLYp00yKDjgHR5WYoqzzhAkSnvJjc',
                     WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbxzXvVjASViAK--nYwzfJ_iTbK8e7Ilfd9xjbDdzS3SdXPTgdPRVSd9M4ORimanRWZN/exec', // PASTE YOUR GOOGLE APPS SCRIPT URL HERE
                     FINANCIAL_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbxoBHLdCgValY0h2LtV5jDo1hhidv0nW_QXZ9rDf0RM0bl2ktpHpL38Utk2NbHos4PF/exec',
                     CHATGPT_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbySu9evgLmqMVKSc-Z1cKUIzcfqJH9_pEFDdzOERQ1yP8uLy1hvLqJgNRkOlwDJEOba/exec',
@@ -9417,20 +9416,20 @@
 
                         tasks.push((async () => {
                             try {
-                                const [ytbRes, gccRes] = await Promise.all([
-                                    fetch(`https://docs.google.com/spreadsheets/d/${this.CONFIG.TRANSACTION_SHEET_ID}/gviz/tq?tqx=out:csv&sheet=DATA(YTB)`),
-                                    fetch(`https://docs.google.com/spreadsheets/d/${this.CONFIG.TRANSACTION_SHEET_ID}/gviz/tq?tqx=out:csv&sheet=DATA(GCC)`)
-                                ]);
-                                const ytbText = await ytbRes.text();
-                                const gccText = await gccRes.text();
-                                const ytbData = this.parseCSV(ytbText);
-                                const gccData = this.parseCSV(gccText);
+                                // Đọc qua webapp Tài chính, khoá bằng mật khẩu Thay Fam đã đăng nhập trên máy này
+                                const finPass = localStorage.getItem('thayfam_pass') || '';
+                                if (!finPass) throw new Error('Mở godnc.com/thayfam đăng nhập 1 lần trên máy này để xem số liệu Tài chính');
+                                const fin = await fetch(this.CONFIG.FINANCIAL_WEBAPP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'fin_read', what: 'all', pass: finPass }) }).then(r => r.json());
+                                if (!fin.ok) throw new Error(fin.code === 'nokey' ? 'Script Tài chính chưa cài FIN_KEY' : 'Không đọc được Tài chính: ' + (fin.error || 'lỗi'));
+                                const ytbData = this.parseCSV(fin.ytb);
+                                const gccData = this.parseCSV(fin.gcc);
                                 window._rawDb.DATA_YTB = [...ytbData, ...gccData];
                                 // Bump _dbVersion so Alpine re-evaluates filteredChatgptSharedList
                                 this._dbVersion++;
                                 this._chatgptListCache = null; this._chatgptListCacheKey = null;
                             } catch (e) {
                                 console.error('Error fetching Transaction Data:', e);
+                                if (this.currentUserRole === 'admin') this.showToast('⚠️ ' + e.message);
                                 window._rawDb.DATA_YTB = [];
                             }
                         })());
