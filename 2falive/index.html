@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2FA Live</title>
+<meta name="description" content="Nhập mã khách để lấy mật khẩu và mã 2FA.">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161816" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
+<script src="/appnav.js" defer></script>
+<style>
+  :root{--bg:#fff;--soft:#f5f6f5;--ink:#141614;--mute:#646b65;--line:#e2e5e2;--acc:#147a4b;--acc-ink:#fff;--warn:#b4530a;--bad:#c9302c;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  @media (prefers-color-scheme:dark){:root{--bg:#161816;--soft:#1f2220;--ink:#eceeec;--mute:#9aa29c;--line:#303431;--acc:#4cc38a;--acc-ink:#0d1a13;--warn:#f0963f;--bad:#ff7a75}}
+  *{box-sizing:border-box}[x-cloak]{display:none!important}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+  button,input{font:inherit;color:inherit}button{cursor:pointer}
+  :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  .btn{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:9px 14px;white-space:nowrap}
+  .btn.pri{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+  .btn:disabled{opacity:.5;cursor:default}
+  .in{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:12px 14px;font-size:17px}
+  .err,.gate p.err{color:var(--bad);margin:10px 0 0;font-size:15px}
+  .mute{color:var(--mute)}
+  /* đăng nhập */
+  .gate{max-width:380px;margin:0 auto;padding:max(14vh,56px) 20px 40px}
+  .gate h1{font-size:28px;line-height:1.2;letter-spacing:-.02em;margin:0 0 8px}
+  .gate p{margin:0 0 24px}
+  .gate label{display:block;font-weight:600;margin-bottom:6px}
+  .gate .btn{width:100%;padding:12px;margin-top:12px}
+  .gate .rem{font-weight:400;display:flex;gap:8px;align-items:center;margin:14px 0 0;font-size:15px}
+  .rem input{width:18px;height:18px;accent-color:var(--acc)}
+  /* danh sách */
+  .top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
+  .top .r{max-width:980px;margin:0 auto;padding:10px 20px;display:flex;align-items:center;gap:12px}
+  .top .g{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .clock{font-variant-numeric:tabular-nums;color:var(--mute);font-size:14px;white-space:nowrap}
+  .clock b{display:inline-block;min-width:2ch;text-align:right;color:var(--ink)}
+  .bar{height:3px;background:var(--acc);transform-origin:left;margin-bottom:-1px}
+  .low .bar{background:var(--warn)}.low .clock b{color:var(--warn)}
+  .list{max-width:980px;margin:0 auto;padding:16px 20px 80px}
+  .find{margin-bottom:8px}
+  .f{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 196px;gap:4px 20px;align-items:center;border-bottom:1px solid var(--line);padding:14px 0}
+  .f:last-child{border-bottom:0}
+  .c{display:block;width:calc(100% + 20px);border:0;background:none;text-align:left;padding:8px 10px;margin:0 -10px;border-radius:8px;min-width:0;font-family:var(--mono);font-size:15px;overflow-wrap:anywhere}
+  .c small{display:block;font:13px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--mute);margin-bottom:2px}
+  .c.ok small{color:var(--acc);font-weight:600}
+  @media (hover:hover){.c:hover:not(:disabled){background:var(--soft)}}
+  .c:disabled{cursor:default;opacity:1}
+  .otp{font-size:31px;font-weight:600;letter-spacing:.02em;line-height:1.15;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .none{font:15px/1.4 -apple-system,sans-serif;color:var(--mute)}
+  .empty{padding:48px 0;text-align:center;color:var(--mute)}
+  @media (max-width:760px){
+    .f{grid-template-columns:minmax(0,1fr);gap:2px;border:1px solid var(--line);border-radius:12px;padding:10px 18px;margin-bottom:12px}
+    .f:last-child{border-bottom:1px solid var(--line)}
+    .otp{font-size:40px}.list,.top .r{padding-left:16px;padding-right:16px}
+  }
+</style>
+</head>
+<body x-data="live()" x-init="init()" @visibilitychange.document="wake()">
+
+<main class="gate" x-show="!data" x-cloak>
+  <h1>Lấy mật khẩu và mã 2FA</h1>
+  <p class="mute">Nhập mã khách shop đã gửi để xem tài khoản của bạn.</p>
+  <form @submit.prevent="open()">
+    <label for="code">Mã khách</label>
+    <input class="in" id="code" x-model="code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="60" :aria-invalid="!!err">
+    <p class="err" role="alert" x-show="err" x-text="err"></p>
+    <button class="btn pri" :disabled="busy || !code.trim()" x-text="busy ? 'Đang mở…' : 'Mở tài khoản'"></button>
+    <label class="rem"><input type="checkbox" x-model="remember"> Nhớ mã trên máy này</label>
+  </form>
+</main>
+
+<template x-if="data">
+  <div>
+    <div class="top" :class="left <= 5 && 'low'">
+      <div class="r">
+        <span class="g"><b x-text="data.name || code"></b> <span class="mute" x-text="'· ' + data.fams.length + ' tài khoản'"></span></span>
+        <span class="clock">Mã đổi sau <b x-text="left"></b>s</span>
+        <button class="btn" @click="exit()">Thoát</button>
+      </div>
+      <div class="bar" :style="'transform:scaleX(' + left / 30 + ')'"></div>
+    </div>
+    <main class="list">
+      <input class="in find" type="search" x-show="data.fams.length > 5" x-model="q" placeholder="Tìm email hoặc tên fam" aria-label="Tìm email hoặc tên fam">
+      <p class="err" role="alert" x-show="err" x-text="err"></p>
+      <template x-for="f in shown()" :key="f.id">
+        <div class="f">
+          <button class="c" :class="ok === f.id + 'e' && 'ok'" @click="copy(f.email, f.id + 'e')"><small x-text="ok === f.id + 'e' ? 'Đã chép email' : (f.label ? f.label + ' · Email' : 'Email')"></small><span x-text="f.email"></span></button>
+          <button class="c" :class="ok === f.id + 'p' && 'ok'" @click="copy(f.pass, f.id + 'p')"><small x-text="ok === f.id + 'p' ? 'Đã chép mật khẩu' : 'Mật khẩu'"></small><span x-text="f.pass"></span></button>
+          <button class="c" :class="ok === f.id + 'o' && 'ok'" :disabled="!otp(f)" @click="copy(otp(f), f.id + 'o')"><small x-text="ok === f.id + 'o' ? 'Đã chép mã' : 'Mã 2FA'"></small>
+            <span class="otp" x-show="otp(f)" x-text="otp(f).slice(0,3) + ' ' + otp(f).slice(3)"></span>
+            <span class="none" x-show="!otp(f)" x-text="f.otp.length ? 'Đang lấy mã mới…' : 'Chưa cài 2FA'"></span></button>
+        </div>
+      </template>
+      <div class="empty" x-show="!data.fams.length">Mã này chưa có tài khoản nào. Nhắn shop để được cấp.</div>
+      <div class="empty" x-show="data.fams.length && !shown().length">Không thấy tài khoản nào khớp.</div>
+      <p class="mute" style="font-size:14px" x-show="data.fams.length">Chạm vào ô để chép. Mã còn dưới 5 giây thì đợi mã mới rồi hãy nhập.</p>
+    </main>
+  </div>
+</template>
+
+<script>
+const API = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/fam2fa';
+const ls = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} } };
+function device() {
+  const u = navigator.userAgent || '';
+  const os = /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Macintosh/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows' : 'Máy khác';
+  let id = ls.get('2falive_did'); if (!id) { id = Math.random().toString(36).slice(2, 6); ls.set('2falive_did', id); }
+  return os + ' #' + id;
+}
+function live() {
+  return {
+    code: '', remember: false, busy: false, err: '', data: null, q: '', ok: '', left: 30, step: 0, off: 0, retryAt: 0,
+    init() {
+      // link shop gửi: /2falive/#ma-khach → điền sẵn rồi xoá khỏi thanh địa chỉ
+      let h = ''; try { h = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
+      if (h) history.replaceState(null, '', location.pathname);
+      const saved = ls.get('2falive_code');
+      this.remember = !!saved; this.code = h || saved;
+      setInterval(() => this.tick(), 250);
+      if (this.code) this.open();
+    },
+    async load() {
+      let r;
+      try { r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'get', code: this.code, device: device() }) }).then(x => x.json()); }
+      catch (e) { throw Object.assign(new Error('Không kết nối được. Kiểm tra mạng rồi thử lại.'), { net: true }); }
+      if (!r.ok) throw new Error(r.error || 'Có lỗi, thử lại sau ít phút.');
+      this.off = r.now - Date.now(); this.data = r; this.tick();
+    },
+    async open() {
+      if (this.busy || !this.code.trim()) return;
+      this.busy = true; this.err = '';
+      try { await this.load(); ls.set('2falive_code', this.remember ? this.code.trim() : ''); }
+      catch (e) { this.err = e.message; }
+      this.busy = false;
+    },
+    // Làm mới khi sắp hết mã tính sẵn; lỗi mạng thì giữ danh sách, thử lại sau 10 giây
+    async refresh() {
+      if (this.busy || Date.now() < this.retryAt) return;
+      this.busy = true;
+      try { await this.load(); this.err = ''; }
+      catch (e) { this.err = e.message; this.retryAt = Date.now() + 10000; if (!e.net && this.data) this.data = null; }
+      this.busy = false;
+    },
+    tick() {
+      if (!this.data) return;
+      const t = Date.now() + this.off;
+      this.step = Math.floor(t / 30000); this.left = 30 - Math.floor(t / 1000) % 30;
+      if (!document.hidden && this.step - this.data.step >= 8) this.refresh();
+    },
+    wake() { if (!document.hidden) this.tick(); },
+    otp(f) { return f.otp[this.step - this.data.step] || ''; },
+    shown() { const q = this.q.trim().toLowerCase(); return q ? this.data.fams.filter(f => (f.email + ' ' + f.label).toLowerCase().includes(q)) : this.data.fams; },
+    async copy(t, k) {
+      try { await navigator.clipboard.writeText(t); }
+      catch (e) { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
+      this.ok = k; clearTimeout(this._t); this._t = setTimeout(() => this.ok = '', 1500);
+    },
+    exit() { this.data = null; this.code = ''; this.q = ''; this.err = ''; this.remember = false; ls.set('2falive_code', ''); },
+  };
+}
+</script>
+</body>
+</html>
