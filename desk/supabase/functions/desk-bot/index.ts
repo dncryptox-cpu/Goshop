@@ -1233,6 +1233,59 @@ async function dvRefund(x: string): Promise<{ ok: boolean; msg?: string; error?:
   return { ok: true, msg: "Đã hoàn " + money(amt) + " vào ví khách" };
 }
 
+/* ---------- GO INTELLIGENCE (godnc.com/gi, Supabase riêng): gói gắn mã ĐV → đơn trả tiền xong tự mua bên ĐV & giao ----------
+   DB GI có trigger gọi ?gi_dv=1 khi đơn chuyển "processing"; cron ?retry (10 phút) chạy lại để bắt đơn sót + đơn nâng cấp chờ kích hoạt.
+   Gọi RPC của GI bằng khoá công khai + khoá nối (desk_docs gi_link.secret; GI chỉ giữ bản băm). */
+const GI_URL = "https://zmhvuudpqwvnbwzcegap.supabase.co", GI_ANON = "sb_publishable_2rYunBCifMDQalBLzw3_Tg_uz-WCXVL";
+async function giRpc(fn: string, args: Record<string, unknown>): Promise<any> {
+  const sec = (await docGet<{ secret?: string }>("gi_link", {})).secret;
+  if (!sec) throw new Error("chưa nối GI (gi_link)");
+  const r = await fetch(`${GI_URL}/rest/v1/rpc/${fn}`, { method: "POST", headers: { apikey: GI_ANON, Authorization: `Bearer ${GI_ANON}`, "Content-Type": "application/json" }, body: JSON.stringify({ p_secret: sec, ...args }) });
+  const t = await r.text(); let j: any = null; try { j = t ? JSON.parse(t) : null; } catch { /* */ }
+  if (!r.ok) throw new Error(`GI ${fn}: ${j?.message || t.slice(0, 120) || r.status}`);
+  return j;
+}
+let giBusy = false;
+async function giRun(): Promise<{ n: number; err?: string }> {
+  if (!DV_KEY || giBusy) return { n: 0 };
+  giBusy = true;
+  try {
+    const list: any[] = await giRpc("dv_pending", {}); let n = 0;
+    for (const o of list || []) {
+      n++;
+      const who = `${esc(o.product_name)} · ${esc(o.variant_label)} · đơn GI <code>${esc(o.code)}</code> · ${money(+o.amount || 0)}`;
+      if (o.dv_status === "wait" && o.dv_code) {   // nâng cấp / slot: chờ ĐV kích hoạt
+        const r = await dvCall("/orders?orderCode=" + encodeURIComponent(o.dv_code)), s = String(r.j?.orders?.[0]?.status || "");
+        if (/complet|deliver|success|done|finish/i.test(s)) { await giRpc("dv_deliver", { p_order: o.id, p_login: null, p_password: null, p_code: o.dv_code }); await say(`✅ GI · ĐV đã kích hoạt ${who} cho <code>${esc(o.customer_email || "")}</code> — khách thấy ở mục Đơn.`); }
+        else if (/cancel|refund|fail|reject|h[uủ]y/i.test(s)) { await giRpc("dv_mark", { p_order: o.id, p_code: null, p_status: "fail", p_note: "ĐV báo: " + s }); await say(`⚠️ GI · ĐV báo <b>${esc(s)}</b> cho ${who}. Vào admin GI › Việc cần làm: giao tay hoặc huỷ & hoàn ví.`); }
+        continue;
+      }
+      const body: Record<string, unknown> = { key: DV_KEY, product_id: o.dv_product_id, quantity: 1 };
+      if (o.dv_type === "upgrade_account") body.customer_accounts = [o.customer_email];
+      if (o.dv_type === "slot") { body.customer_email = o.customer_email; delete body.quantity; }
+      const r = await dvCall("/purchase", body, `gi-${o.id}-${o.dv_try || 0}`);
+      const j = r.j || {}, accs: any[] = Array.isArray(j.delivery?.accounts) ? j.delivery.accounts : [], code = String(j.order?.orderCode || ""), cost = +j.payment?.amount || 0, bal = j.payment?.balance;
+      const lai = cost ? ` · vốn ${money(cost)} · lời <b>${money((+o.amount || 0) - cost)}</b>` : "", vi = bal == null ? "" : `\nVí ĐV còn ${money(bal)}${bal < (await dvCfg()).low ? " ⚠️ nạp thêm" : ""}`;
+      if (!j.success) {
+        const msg = String(j.message || "HTTP " + r.status).slice(0, 200);
+        await giRpc("dv_mark", { p_order: o.id, p_code: null, p_status: "fail", p_note: "ĐV lỗi: " + msg });
+        await say(`⚠️ <b>GI · chưa mua được bên ĐV</b>\n${who}\nLỗi: ${esc(msg)}${vi}\n\nNạp ví ĐV rồi bấm <b>Thử lại ĐV</b> ở admin GI › Việc cần làm (hoặc giao tay / huỷ & hoàn ví).`);
+        continue;
+      }
+      if (accs.length) {
+        const a = accs[0], extra = [a.verifyEmail && "Email xác minh: " + a.verifyEmail, a.expiryText && "Hạn: " + a.expiryText, a.otherInfo].filter(Boolean).join(" · ");
+        await giRpc("dv_deliver", { p_order: o.id, p_login: String(a.user || ""), p_password: String(a.password || "") + (extra ? "  (" + extra + ")" : ""), p_code: code });
+        await say(`🤖 <b>GI · đã giao qua ĐV</b>\n${who}${lai}${vi}`);
+      } else {
+        await giRpc("dv_mark", { p_order: o.id, p_code: code, p_status: "wait", p_note: "ĐV đang kích hoạt · " + code });
+        await say(`🤖 <b>GI · đã đặt bên ĐV</b>, chờ kích hoạt\n${who} → <code>${esc(o.customer_email || "")}</code>${lai}${vi}`);
+      }
+    }
+    return { n };
+  } catch (e) { console.error("gi run", (e as Error).message); return { n: 0, err: (e as Error).message }; }
+  finally { giBusy = false; }
+}
+
 /* ---------- Ví khách (nạp trước, mua trừ ví — giao ngay không chờ xác nhận) ----------
    Mỗi khách 1 bản ghi cuswal_<chat>; tổng hợp số dư ở cus_walsum để tab Bot khách hiện. */
 type Wal = { bal: number; log: { t: number; a: number; why: string }[] };
@@ -2496,6 +2549,10 @@ async function cusAdmin(b: any) {
       orders: Object.entries((await cusGet()).orders).filter(([, o]) => String(o.packId || "").startsWith("dv.")).map(([ma, o]) => ({ ma, pack: o.pack, price: o.got || o.price, cost: o.dv?.cost || 0, st: o.st, dvst: o.dv?.st || "", err: o.dv?.err || "", code: o.dv?.code || "", at: o.at, name: o.name, wal: !!o.wal })).sort((a, b) => b.at - a.at).slice(0, 30) };
   }
   let note = "";
+  if (op === "gi_link_set") {   // khoá nối GO INTELLIGENCE (GI chỉ giữ bản băm)
+    const sec = String(b.secret || "").trim(); if (sec.length < 32) return { ok: false, error: "khoá quá ngắn" };
+    await docPut("gi_link", { secret: sec }); return { ok: true, test: await giRun() };
+  }
   if (op === "icons_set") {   // icon menu sản phẩm: { id: emoji }, trống = icon tự chọn
     const ic: Record<string, string> = {};
     for (const [k, v] of Object.entries((b.icons || {}) as Record<string, unknown>).slice(0, 300)) { const e = String(v ?? "").trim().slice(0, 8); if (e) ic[String(k).slice(0, 40)] = e; }
@@ -3591,12 +3648,17 @@ Deno.serve(async (req) => {
       try { const r = await askTF(q, hist); return J({ ok: true, answer: r.text, used: r.used, queued: r.queued }); }
       catch (e) { return J({ ok: false, error: (e as Error).message }); }
     }
+    if (url.searchParams.has("gi_dv")) {   // DB GO INTELLIGENCE báo có đơn gói ĐV vừa trả tiền
+      const p = giRun();
+      if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) { EdgeRuntime.waitUntil(p); return ok({ started: true }); }
+      return ok(await p);
+    }
     if (url.searchParams.has("digest")) return ok(await digest());
     if (url.searchParams.has("coach_eve")) return ok(await coachEvening());
     if (url.searchParams.has("retry")) {
       // cron gọi: trả lời ngay, thử lại chạy nền (mỗi mục có thể mất tới ~60s khi Gemini bận)
       const p = retryPending().catch((e) => console.error("retry", e));
-      const p2 = dvPoll().catch((e) => console.error("dv poll", e));   // đơn ĐV chờ kích hoạt
+      const p2 = dvPoll().then(() => giRun()).catch((e) => console.error("dv poll", e));   // đơn ĐV chờ kích hoạt (bot + GI)
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) { EdgeRuntime.waitUntil(p); EdgeRuntime.waitUntil(p2); return ok({ started: true }); }
       await p2;
       return ok(await p);
