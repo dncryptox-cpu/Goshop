@@ -1265,7 +1265,7 @@ function dvDays(n: string) {
   return 30;
 }
 let giSyncAt = 0;
-async function giSync(force = false): Promise<{ ok: boolean; n?: number; error?: string; r?: unknown }> {
+async function giSync(force = false): Promise<{ ok: boolean; n?: number; error?: string; r?: unknown; own_off?: unknown }> {
   if (!DV_KEY) return { ok: false, error: "chưa có DV_BUYER_KEY" };
   if (!force && Date.now() - giSyncAt < 5 * 60e3) return { ok: true, n: 0 };
   try {
