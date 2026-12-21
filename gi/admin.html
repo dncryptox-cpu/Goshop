@@ -22,6 +22,11 @@ td .inp{padding:7px 9px;font-size:13px;max-width:130px}
 .rc{font-size:44px;font-weight:800}
 .subtabs{display:flex;gap:6px;margin:0 0 14px;flex-wrap:wrap}.subtabs button{background:none;border:1px solid var(--line,#2a2f37);color:var(--mute,#9aa0a8);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}.subtabs button.on{background:var(--ink,#f2f2f0);color:#0f1115;border-color:transparent}
 .dvnote{border:1px solid #2DD4BF55;background:#0f2a27;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.5;margin-bottom:12px}.dvnote .btn{margin-left:6px}
+.pbar{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap}.legend{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mute,#9aa0a8);max-width:760px}
+.pc{border:1px solid var(--line,#2a2f37);border-radius:14px;padding:12px;margin-bottom:12px}.pc.off{opacity:.6}.pch{display:flex;gap:10px;align-items:center;margin-bottom:8px}.pch small{color:var(--dim,#7b8089);flex:1}
+.impbox{border:1px dashed var(--line,#2a2f37);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}.addv{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:6px}
+.dvsec{border:1px solid #2DD4BF55;border-radius:14px;padding:10px 12px;margin-top:8px}.dvsec summary{cursor:pointer;font-weight:700}.dvsec summary small{font-weight:400;color:var(--mute,#9aa0a8);margin-left:6px}
+.dvrow{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line,#2a2f37);font-size:14px}.dvrow span{flex:1;color:var(--mute,#9aa0a8);font-size:13px}
 </style>
 <script src="/appnav.js" defer></script>
 </head>
@@ -81,7 +86,7 @@ function render() {
   const grp = { stock: 'products', new: 'products', topups: 'customers' }, cur = grp[A.tab] || A.tab;
   $('#atabs').innerHTML = tabs.map(([k, l, n]) => `<button class="chip ${cur === k ? 'on' : ''}" onclick="tab('${k}')">${l}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('');
   $('#abody').innerHTML = ({ todo: vTodo, products: vProducts, stock: vStock, new: vWizard, customers: vCustomers, orders: vOrders, topups: vTopups, report: vReport })[A.tab]();
-  const sub = { products: [['products', 'Danh sách & giá'], ['stock', 'Kho tài khoản'], ['new', '+ Thêm sản phẩm']], customers: [['customers', 'Khách'], ['topups', 'Lịch sử nạp']] }[cur];
+  const sub = ({ products: A.tab === 'new' ? [['products', '← Danh sách sản phẩm'], ['new', '+ Thêm sản phẩm']] : null, customers: [['customers', 'Khách'], ['topups', 'Lịch sử nạp']] })[cur];
   if (sub) $('#abody').insertAdjacentHTML('afterbegin', `<div class="subtabs">${sub.map(([k, l]) => `<button class="${A.tab === k ? 'on' : ''}" onclick="tab('${k}')">${l}</button>`).join('')}</div>`);
   if (A.tab === 'new') wzMarginAll();
 }
@@ -147,25 +152,75 @@ async function assignTx(txId, amount) {
   }
 }
 
-// ---------- 2. Sản phẩm ----------
+// ---------- 2. Sản phẩm: mỗi sản phẩm 1 thẻ — gói, giá, kho, thêm gói đều ở đây ----------
+const HOW = { auto: ['Kho · giao ngay', 'Bạn nhập sẵn tài khoản, khách trả tiền là tự nhận. HSD tính từ lúc bán.'], fixed: ['Kho · HSD cố định', 'Tài khoản có hạn sẵn (vd team, family). Gần hết hạn giá tự giảm.'], manual: ['Giao tay', 'Có đơn bạn tự xử lý rồi bấm giao (nâng chính chủ, mời family…).'] };
+const isDvP = p => (p.variants || []).length && p.variants.every(v => DVV[v.id]);
 function vProducts() {
-  const nDv = A.products.reduce((a, p) => a + (p.variants || []).filter(v => DVV[v.id]).length, 0);
-  return `${nDv ? `<div class="dvnote">⚡ <b>${nDv} gói Đức Vinh</b> tự đồng bộ 10 phút/lần: giá, tồn kho, ẩn/hiện. Khách trả tiền xong bot tự mua & giao. <b>Giá gói ĐV chỉnh ở Thay Fam › Bot khách › Hàng Đức Vinh</b> (chung cho bot và web). <button class="btn sm" onclick="dvSyncNow()">Đồng bộ ngay</button></div>` : ''}<p class="sub">Giá trả ví: khách trả bằng số dư ví thì tính giá này (bỏ trống = như giá bán). Luồng giao: <span class="tag auto">Giao ngay</span> <span class="tag fixed">HSD cố định</span> <span class="tag manual">Xử lý tay</span>. Sửa giá rồi bấm Lưu. Ẩn = khách không thấy.</p>
-  <div class="tw"><table><thead><tr><th>Sản phẩm / gói</th><th>Luồng</th><th>Giá nhập</th><th>Giá bán</th><th>Giá trả ví</th><th>Lãi</th><th>Kho sẵn</th><th>Lô gần nhất</th><th></th></tr></thead><tbody>
-  ${A.products.map(p => `<tr style="background:#15181D"><td colspan="8"><div style="display:flex;gap:10px;align-items:center">${logo(p, 'sm')}<b>${esc(p.name)}</b><small style="color:var(--dim)">${esc(p.category)}</small></div></td>
-    <td><button class="sw-btn ${p.is_active ? 'on' : ''}" onclick="toggleProduct('${p.id}',${!p.is_active})">${p.is_active ? 'Đang bán' : 'Đã ẩn'}</button></td></tr>
-    ${(p.variants || []).map(v => DVV[v.id] ? `<tr style="${v.is_active ? '' : 'opacity:.5'}"><td style="padding-left:48px">${esc(v.label)} <small style="color:var(--dim)">${v.days} ngày${v.require_email ? ' · cần email' : ''}</small></td>
-      <td><span class="tag auto">⚡ ĐV tự giao</span></td><td class="mono">${vnd(v.cost)}</td><td class="mono">${vnd(v.price)}</td><td class="mono">—</td><td class="mono" style="color:${v.margin > 0 ? 'var(--accent-text)' : '#FDBA8C'}">${vnd(v.margin)}</td>
-      <td class="mono">${DVV[v.id].stock == null ? '∞' : DVV[v.id].stock}</td><td>—</td><td><small style="color:var(--dim)">${v.is_active ? 'đang bán' : 'ẩn / hết'}</small></td></tr>` : `<tr style="${v.is_active ? '' : 'opacity:.5'}"><td style="padding-left:48px">${esc(v.label)} <small style="color:var(--dim)">${v.days} ngày${v.require_email ? ' · cần email' : ''}</small></td>
-      <td><span class="tag ${v.kind}">${KIND[v.kind].short}</span></td>
-      <td><input class="inp mono" type="number" step="1000" id="c-${v.id}" value="${v.cost}" aria-label="Giá nhập"></td>
-      <td><input class="inp mono" type="number" step="1000" id="p-${v.id}" value="${v.price}" aria-label="Giá bán"></td>
-      <td><input class="inp mono" type="number" step="1000" id="w-${v.id}" value="${v.wallet_price ?? ''}" placeholder="như giá bán" aria-label="Giá khi trả bằng ví"></td>
-      <td class="mono" style="color:${v.margin > 0 ? 'var(--accent-text)' : '#FDBA8C'}">${vnd(v.margin)}</td>
-      <td class="mono">${v.kind === 'manual' ? '—' : v.stock_avail}${v.stock_hold ? ` <small style="color:var(--gold)">(+${v.stock_hold} giữ)</small>` : ''}</td>
-      <td class="mono">${v.next_expiry ? fds(v.next_expiry) + ' · ' + daysLeft(v.next_expiry) + 'n' : '—'}</td>
-      <td><div class="row-act"><button class="btn sm" onclick="saveVariant('${v.id}')">Lưu</button><button class="sw-btn ${v.is_active ? 'on' : ''}" onclick="toggleVariant('${v.id}',${!v.is_active})">${v.is_active ? 'Bán' : 'Ẩn'}</button></div></td></tr>`).join('')}`).join('')}
+  const own = A.products.filter(p => !isDvP(p)), dvp = A.products.filter(isDvP), nDv = dvp.reduce((a, p) => a + p.variants.length, 0);
+  let h = `<div class="pbar"><div class="legend">${Object.values(HOW).map(([t, d]) => `<span title="${esc(d)}"><b>${t}</b>: ${esc(d)}</span>`).join('')}</div>
+    <button class="btn gold" onclick="tab('new')">+ Thêm sản phẩm</button></div>`;
+  h += own.map(pCard).join('') || '<p class="sub">Chưa có sản phẩm tự bán.</p>';
+  if (dvp.length) h += `<details class="dvsec"><summary>⚡ Hàng Đức Vinh · ${dvp.length} sản phẩm · ${nDv} gói <small>tự đồng bộ 10 phút/lần — giá & ẩn/hiện chỉnh ở Thay Fam › Bot khách</small></summary>
+    <div class="row-act" style="margin:8px 0"><button class="btn sm" onclick="dvSyncNow()">Đồng bộ ngay</button></div>
+    ${dvp.map(p => `<div class="dvrow">${logo(p, 'sm')}<b>${esc(p.name)}</b><span>${p.variants.filter(v => v.is_active).length}/${p.variants.length} gói đang bán · từ <b class="mono">${vnd(Math.min(...p.variants.map(v => v.price)))}</b></span>
+      <button class="sw-btn ${p.is_active ? 'on' : ''}" onclick="toggleProduct('${p.id}',${!p.is_active})">${p.is_active ? 'Đang bán' : 'Đã ẩn'}</button></div>`).join('')}</details>`;
+  return h;
+}
+function pCard(p) {
+  const vs = p.variants || [];
+  return `<div class="pc ${p.is_active ? '' : 'off'}"><div class="pch">${logo(p, 'sm')}<b>${esc(p.name)}</b><small>${esc(p.category || '')}${p.dv_off ? ' · ẩn vì đang bán hàng Đức Vinh' : ''}</small>
+    <button class="sw-btn ${p.is_active ? 'on' : ''}" onclick="toggleProduct('${p.id}',${!p.is_active})">${p.is_active ? 'Đang bán' : 'Đã ẩn'}</button></div>
+    <div class="tw"><table><thead><tr><th>Gói</th><th>Cách giao</th><th>Giá nhập</th><th>Giá bán</th><th>Giá trả ví</th><th>Lãi</th><th>Kho</th><th></th></tr></thead><tbody>
+    ${vs.map(v => vRow(p, v)).join('') || '<tr><td colspan="8" style="color:var(--dim)">Chưa có gói — bấm "+ Thêm gói" bên dưới</td></tr>'}
+    </tbody></table></div>
+    ${A.addv === p.id ? addForm(p) : `<button class="btn sm ghost" style="margin-top:8px" onclick="A.addv='${p.id}';render()">+ Thêm gói (vd 3 tháng, 6 tháng…)</button>`}</div>`;
+}
+function vRow(p, v) {
+  if (DVV[v.id]) return `<tr style="${v.is_active ? '' : 'opacity:.5'}"><td>${esc(v.label)} <small style="color:var(--dim)">${v.days} ngày</small></td><td><span class="tag auto">⚡ Đức Vinh</span></td><td class="mono">${vnd(v.cost)}</td><td class="mono">${vnd(v.price)}</td><td>—</td><td class="mono">${vnd(v.margin)}</td><td class="mono">${DVV[v.id].stock ?? '∞'}</td><td></td></tr>`;
+  const stockCell = v.kind === 'manual' ? '<small style="color:var(--dim)">giao tay</small>'
+    : `<b class="mono" style="${v.stock_avail ? '' : 'color:#FDBA8C'}">${v.stock_avail}</b> sẵn${v.stock_hold ? ` <small style="color:var(--gold)">+${v.stock_hold} giữ</small>` : ''}${v.next_expiry ? `<br><small style="color:var(--dim)">lô gần nhất còn ${daysLeft(v.next_expiry)}n</small>` : ''}
+       <br><button class="btn sm" style="margin-top:4px" onclick="A.imp=A.imp==='${v.id}'?null:'${v.id}';A.kstock=null;render()">${A.imp === v.id ? 'Đóng' : '+ Nhập kho'}</button>`;
+  let h = `<tr style="${v.is_active ? '' : 'opacity:.5'}"><td>${esc(v.label)} <small style="color:var(--dim)">${v.days} ngày${v.require_email ? ' · cần email' : ''}</small></td>
+    <td><span class="tag ${v.kind}" title="${esc(HOW[v.kind][1])}">${HOW[v.kind][0]}</span></td>
+    <td><input class="inp mono" type="number" step="1000" id="c-${v.id}" value="${v.cost}" aria-label="Giá nhập"></td>
+    <td><input class="inp mono" type="number" step="1000" id="p-${v.id}" value="${v.price}" aria-label="Giá bán"></td>
+    <td><input class="inp mono" type="number" step="1000" id="w-${v.id}" value="${v.wallet_price ?? ''}" placeholder="như giá bán" aria-label="Giá khi trả bằng ví"></td>
+    <td class="mono" style="color:${v.margin > 0 ? 'var(--accent-text)' : '#FDBA8C'}">${vnd(v.margin)}</td>
+    <td>${stockCell}</td>
+    <td><div class="row-act"><button class="btn sm" onclick="saveVariant('${v.id}')">Lưu giá</button><button class="sw-btn ${v.is_active ? 'on' : ''}" onclick="toggleVariant('${v.id}',${!v.is_active})">${v.is_active ? 'Bán' : 'Ẩn'}</button></div></td></tr>`;
+  if (A.imp === v.id) h += `<tr><td colspan="8"><div class="impbox">
+    <label class="fl">Dán tài khoản vào "${esc(v.label)}", mỗi dòng 1 cái<small>${v.kind === 'fixed' ? 'Định dạng: <span class="mono">tài_khoản|mật_khẩu|HSD dd/mm/yyyy</span>' : 'Định dạng: <span class="mono">tài_khoản|mật_khẩu</span>'}</small>
+    <textarea class="inp" id="imp-${v.id}" rows="4" placeholder="${v.kind === 'fixed' ? 'team01@mail.com|Pass123|08/11/2026' : 'acc01@mail.com|Pass123'}"></textarea></label>
+    <div class="row-act"><button class="btn" onclick="importStock('${v.id}')">Nhập kho</button><button class="btn sm ghost" onclick="loadKStock('${v.id}')">Xem tài khoản trong kho</button></div>
+    ${A.kstock ? kList(v) : ''}</div></td></tr>`;
+  return h;
+}
+function kList(v) {
+  const ST = { avail: 'Sẵn', hold: 'Đang giữ', sold: 'Đã bán', void: 'Huỷ' };
+  return `<div class="tw" style="margin-top:8px"><table><thead><tr><th>Tài khoản</th><th>HSD</th><th>Trạng thái</th><th>Đơn</th></tr></thead><tbody>
+    ${A.kstock.map(s => `<tr style="${s.status !== 'avail' ? 'opacity:.5' : ''}"><td class="mono">${esc(s.login)}</td><td class="mono">${s.expires_at ? fd(s.expires_at) : '<span style="color:var(--dim)">từ lúc bán</span>'}</td><td>${ST[s.status] || s.status}</td><td class="mono">${s.order_id || ''}</td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--dim)">Kho trống</td></tr>'}
   </tbody></table></div>`;
+}
+async function loadKStock(vid) { const { data, error } = await sb.from('stock').select('*').eq('variant_id', vid).order('status').order('expires_at', { ascending: true }).limit(300); if (error) return toast(errText(error)); A.kstock = data || []; render(); }
+function addForm(p) {
+  return `<div class="impbox" style="margin-top:8px"><b>Thêm gói cho ${esc(p.name)}</b>
+    <div class="addv">
+      <label class="fl">Tên gói<input class="inp" id="av-l" placeholder="vd 3 tháng"></label>
+      <label class="fl">Số ngày<input class="inp mono" id="av-d" type="number" placeholder="90"></label>
+      <label class="fl">Cách giao<select class="inp" id="av-k" onchange="document.getElementById('av-em').style.display=this.value==='manual'?'':'none'">${Object.entries(HOW).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+      <label class="fl">Giá nhập<input class="inp mono" id="av-c" type="number" step="1000" placeholder="0"></label>
+      <label class="fl">Giá bán<input class="inp mono" id="av-p" type="number" step="1000"></label>
+    </div>
+    <label id="av-em" style="display:none;font-size:13px;margin-top:6px"><input type="checkbox" id="av-e"> Cần email khách (nâng chính chủ / mời vào)</label>
+    <div class="row-act" style="margin-top:8px"><button class="btn" onclick="addVariant('${p.id}')">Thêm gói</button><button class="btn sm ghost" onclick="A.addv=null;render()">Huỷ</button></div></div>`;
+}
+async function addVariant(pid) {
+  const label = $('#av-l').value.trim(), days = Number($('#av-d').value), kind = $('#av-k').value, cost = Number($('#av-c').value) || 0, price = Number($('#av-p').value);
+  if (!label) return toast('Nhập tên gói'); if (!(days > 0)) return toast('Số ngày phải > 0'); if (!(price > 0)) return toast('Nhập giá bán');
+  const p = A.products.find(x => x.id === pid), sort = Math.max(0, ...(p.variants || []).map(v => v.sort || 0)) + 1;
+  const { error } = await sb.from('variants').insert({ id: crypto.randomUUID(), product_id: pid, label, days, cost, price, wallet_price: null, kind, require_email: kind === 'manual' && $('#av-e').checked, sort, is_active: true });
+  if (error) return toast(errText(error));
+  toast('Đã thêm gói ' + label + (kind === 'manual' ? '' : ' · nhớ bấm "+ Nhập kho"')); A.addv = null; await loadProducts(); render();
 }
 async function toggleProduct(id, on) { const { error } = await sb.from('products').update({ is_active: on }).eq('id', id); if (error) return toast(errText(error)); await loadProducts(); render(); }
 async function toggleVariant(id, on) { const { error } = await sb.from('variants').update({ is_active: on }).eq('id', id); if (error) return toast(errText(error)); await loadProducts(); render(); }
@@ -208,10 +263,10 @@ function vStock() {
    </tbody></table></div>`;
 }
 async function importStock(vid) {
-  const r = await call('admin_import_stock', { p_variant: vid, p_lines: $('#imp').value });
+  const r = await call('admin_import_stock', { p_variant: vid, p_lines: ($('#imp-' + vid) || $('#imp')).value });
   toast(`Đã nhập ${r.imported}${r.rejected.length ? ` · loại ${r.rejected.length} dòng sai/hết hạn` : ''}`);
   if (r.rejected.length) setTimeout(() => alert('Các dòng bị loại:\n' + r.rejected.join('\n')), 300);
-  await Promise.all([loadProducts(), loadStock()]); render();
+  await loadProducts(); if (A.kstock) await loadKStock(vid); render();
 }
 
 // ---------- 4. Thêm sản phẩm (wizard) ----------

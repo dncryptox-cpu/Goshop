@@ -1278,8 +1278,17 @@ async function giSync(force = false): Promise<{ ok: boolean; n?: number; error?:
         active: dv.on && !dv.hide.includes(p.productId), slug: b[0], color: b[1], cat: b[2], mono: GI_MONO[g] || g, desc: dvDesc(p.description).slice(0, 600) };
     });
     const r = await giRpc("dv_sync", { p_items: items });
+    // Thay Fam chọn "Đức Vinh" cho nhóm trùng (SP tự bán bị tắt trong bot) → web cũng ẩn SP tự bán đó
+    const kwOf = (t: string) => noAcc(t).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !["pro", "plus", "premium", "thang", "nam", "full", "dung", "chung", "bao", "hanh", "khong", "google"].includes(w));
+    const groups = [...new Set(items.map((i) => i.group))], off: string[] = [];
+    for (const pr of (await cusCfg(undefined, false)).sell.catalog || []) {
+      if (pr.on !== false) continue;
+      const pw = kwOf(pr.name);
+      for (const g of groups) for (const w of kwOf(g)) if (pw.includes(w) && !off.includes(w)) off.push(w);
+    }
+    const r2 = await giRpc("dv_own_off", { p_kw: off }).catch((e) => ({ error: (e as Error).message }));
     giSyncAt = Date.now();
-    return { ok: true, n: items.length, r };
+    return { ok: true, n: items.length, r, own_off: { kw: off, r: r2 } };
   } catch (e) { console.error("gi sync", (e as Error).message); return { ok: false, error: (e as Error).message }; }
 }
 
