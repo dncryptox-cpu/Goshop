@@ -1245,6 +1245,44 @@ async function giRpc(fn: string, args: Record<string, unknown>): Promise<any> {
   if (!r.ok) throw new Error(`GI ${fn}: ${j?.message || t.slice(0, 120) || r.status}`);
   return j;
 }
+/* Đồng bộ toàn bộ hàng ĐV sang cửa hàng GI (giá lẻ = giá ĐV + cộng thêm ở Thay Fam, ẩn theo danh sách ẩn, tồn kho theo ĐV).
+   Chạy mỗi 10 phút (cron ?retry) + ngay khi lưu giá ở Thay Fam. GI chỉ cần hiển thị, không phải nhập tay. */
+const GI_BRAND: Record<string, [string, string, string]> = {   // nhóm → [simple-icons slug, màu, danh mục GI]
+  "ChatGPT": ["openai", "#10A37F", "Chat AI"], "Grok": ["x", "#1A1A1A", "Chat AI"], "Google / Gemini": ["googlegemini", "#8E75B2", "Chat AI"], "Claude": ["claude", "#D97757", "Chat AI"],
+  "Perplexity": ["perplexity", "#1FB8CD", "Chat AI"], "ElevenLabs": ["elevenlabs", "#1A1A1A", "Chat AI"], "Muse AI": ["", "#7C3AED", "Chat AI"],
+  "Canva": ["canva", "#00C4CC", "Thiết kế"], "Autodesk": ["autodesk", "#0696D7", "Thiết kế"], "Adobe": ["adobe", "#E1251B", "Thiết kế"], "CapCut": ["", "#111111", "Video"],
+  "Zoom": ["zoom", "#0B5CFF", "Học tập"], "Duolingo": ["duolingo", "#58CC02", "Học tập"], "Scribd": ["scribd", "#1E7B85", "Học tập"], "Notion": ["notion", "#2F2F2F", "Học tập"], "Quizlet": ["quizlet", "#4255FF", "Học tập"], "Grammarly": ["grammarly", "#15C39A", "Học tập"],
+  "Netflix": ["netflix", "#E50914", "Giải trí"], "YouTube": ["youtube", "#FF0000", "Giải trí"], "Spotify": ["spotify", "#1ED760", "Giải trí"], "Discord": ["discord", "#5865F2", "Giải trí"], "FPT Play": ["", "#F26F21", "Giải trí"],
+  "Microsoft": ["", "#0078D4", "Phần mềm"], "Kaspersky": ["kaspersky", "#006D5C", "Phần mềm"], "VPN": ["", "#1EBFBF", "Phần mềm"], "Mail OTP": ["", "#64748B", "Phần mềm"], "Apple": ["apple", "#1A1A1A", "Phần mềm"],
+};
+const GI_MONO: Record<string, string> = { "CapCut": "CUT", "Microsoft": "MS", "FPT Play": "FPT", "VPN": "VPN", "Mail OTP": "OTP", "Muse AI": "MUSE", "Google / Gemini": "GEM" };
+function dvDays(n: string) {
+  const s = n.toUpperCase(); let m: RegExpMatchArray | null;
+  if ((m = s.match(/(\d+)\s*NĂM/))) return +m[1] * 365;
+  if ((m = s.match(/(\d+)\s*(?:>\s*\d+\s*)?TH[ÁA]NG/))) return +m[1] * 30;
+  if (/\d+\s*H\b/.test(s)) return 1;
+  if ((m = s.match(/(\d+)\s*(?:[-–]\s*\d+\s*)?(?:NGÀY|D\b)/))) return +m[1];
+  return 30;
+}
+let giSyncAt = 0;
+async function giSync(force = false): Promise<{ ok: boolean; n?: number; error?: string; r?: unknown }> {
+  if (!DV_KEY) return { ok: false, error: "chưa có DV_BUYER_KEY" };
+  if (!force && Date.now() - giSyncAt < 5 * 60e3) return { ok: true, n: 0 };
+  try {
+    const dv = await dvCfg(), list = await dvProducts();
+    if (!list.length) return { ok: false, error: "không lấy được hàng ĐV" };
+    const items = list.map((p) => {
+      const g = dvGroup(p.name), b = GI_BRAND[g] || ["", "", "Khác"];
+      return { pid: p.productId, name: p.name, label: dvLabel(p.name), group: g, type: p.productType, cost: Math.round(p.price.amount),
+        price: Math.round(p.price.amount + dvAddOf(dv, p.productId, false)), days: dvDays(p.name), stock: p.availability?.available ?? null,
+        active: dv.on && !dv.hide.includes(p.productId), slug: b[0], color: b[1], cat: b[2], mono: GI_MONO[g] || g, desc: dvDesc(p.description).slice(0, 600) };
+    });
+    const r = await giRpc("dv_sync", { p_items: items });
+    giSyncAt = Date.now();
+    return { ok: true, n: items.length, r };
+  } catch (e) { console.error("gi sync", (e as Error).message); return { ok: false, error: (e as Error).message }; }
+}
+
 let giBusy = false;
 async function giRun(): Promise<{ n: number; err?: string }> {
   if (!DV_KEY || giBusy) return { n: 0 };
@@ -2542,6 +2580,7 @@ async function cusAdmin(b: any) {
         next.over = ov;
       }
       await docPut("dv_cfg", next);
+      await giSync(true).catch(() => {});   // giá / ẩn hiện mới → cửa hàng GI
     }
     const dv = await dvCfg(), [list, bal] = await Promise.all([dvProducts(), dvCall("/balance")]);
     return { ok: true, key: !!DV_KEY, cfg: dv, bal: bal.j?.success ? bal.j.balance : null, balErr: bal.j?.success ? "" : String(bal.j?.message || ""), note: op === "dv_set" ? "Đã lưu ✓" : "",
@@ -2549,9 +2588,10 @@ async function cusAdmin(b: any) {
       orders: Object.entries((await cusGet()).orders).filter(([, o]) => String(o.packId || "").startsWith("dv.")).map(([ma, o]) => ({ ma, pack: o.pack, price: o.got || o.price, cost: o.dv?.cost || 0, st: o.st, dvst: o.dv?.st || "", err: o.dv?.err || "", code: o.dv?.code || "", at: o.at, name: o.name, wal: !!o.wal })).sort((a, b) => b.at - a.at).slice(0, 30) };
   }
   let note = "";
+  if (op === "gi_sync") return await giSync(true);
   if (op === "gi_link_set") {   // khoá nối GO INTELLIGENCE (GI chỉ giữ bản băm)
     const sec = String(b.secret || "").trim(); if (sec.length < 32) return { ok: false, error: "khoá quá ngắn" };
-    await docPut("gi_link", { secret: sec }); return { ok: true, test: await giRun() };
+    await docPut("gi_link", { secret: sec }); return { ok: true, test: await giRun(), sync: await giSync(true) };
   }
   if (op === "icons_set") {   // icon menu sản phẩm: { id: emoji }, trống = icon tự chọn
     const ic: Record<string, string> = {};
@@ -3658,7 +3698,7 @@ Deno.serve(async (req) => {
     if (url.searchParams.has("retry")) {
       // cron gọi: trả lời ngay, thử lại chạy nền (mỗi mục có thể mất tới ~60s khi Gemini bận)
       const p = retryPending().catch((e) => console.error("retry", e));
-      const p2 = dvPoll().then(() => giRun()).catch((e) => console.error("dv poll", e));   // đơn ĐV chờ kích hoạt (bot + GI)
+      const p2 = dvPoll().then(() => giRun()).then(() => giSync()).catch((e) => console.error("dv poll", e));   // đơn ĐV chờ kích hoạt (bot + GI)
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) { EdgeRuntime.waitUntil(p); EdgeRuntime.waitUntil(p2); return ok({ started: true }); }
       await p2;
       return ok(await p);

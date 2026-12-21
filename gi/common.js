@@ -2,6 +2,7 @@
 const GI_ERR = {
   LOGIN_REQUIRED: 'Vui lòng đăng nhập',
   EMAIL_REQUIRED: 'Nhập email cần nâng cấp / mời vào',
+  OUT_OF_STOCK: 'Gói này vừa hết hàng, bạn chọn gói khác nhé',
   INSUFFICIENT_BALANCE: 'Số dư ví không đủ',
   VARIANT_NOT_AVAILABLE: 'Gói này tạm ngừng bán',
   BAD_PAY_METHOD: 'Cách thanh toán không hợp lệ',
@@ -85,14 +86,26 @@ const kindOf = p => CAT_KIND[p.category] || 'spark';
 const glyphSvg = (k, size, stroke = '#fff') => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:${stroke}" aria-hidden="true">${GLYPH[k] || GLYPH.spark}</svg>`;
 const hsl = (h, s, l) => `hsl(${h} ${s}% ${l}%)`;
 let ART_N = 0;
+// Logo hãng (simple-icons, chữ trắng trên màu hãng) — sản phẩm có icon_key 'si:<slug>'
+const siUrl = p => /^si:[a-z0-9]+$/.test((p && p.icon_key) || '') ? 'https://cdn.jsdelivr.net/npm/simple-icons@13/icons/' + p.icon_key.slice(3) + '.svg' : '';
+const brandBg = p => { const c = /^#[0-9a-f]{6}$/i.test(p.logo_color || '') ? p.logo_color : hsl(hueOf(p), 55, 40); return `linear-gradient(140deg,${c},color-mix(in srgb,${c} 45%,#05070a))`; };
 // Ô nhỏ (danh sách, đơn hàng): nền màu + biểu tượng loại sản phẩm
 function logo(p, cls = '') {
+  const si = siUrl(p);
+  if (si) return `<div class="logo ${cls}" style="background:${brandBg(p)}"><img src="${si}" alt="" loading="lazy" style="width:58%;height:58%;object-fit:contain;filter:brightness(0) invert(1)"></div>`;
   const h = hueOf(p), k = kindOf(p);
   const sz = cls === 'sm' ? 16 : 24;
   return `<div class="logo ${cls}" style="background:linear-gradient(140deg,${hsl(h, 62, 46)},${hsl((h + 28) % 360, 58, 24)})">${glyphSvg(k, sz)}</div>`;
 }
 // Ảnh bìa (thẻ sản phẩm, trang chi tiết)
 function cover(p, wide) {
+  const si = siUrl(p);
+  if (si) {   // logo hãng to giữa ảnh, nền màu hãng, tên sản phẩm góc dưới
+    return `<div class="cover${wide ? ' wide' : ''}" style="background:${brandBg(p)};position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center">
+      <div style="position:absolute;inset:auto -30% -60% auto;width:90%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.22),transparent 65%)"></div>
+      <img src="${si}" alt="${esc(p.name)}" loading="lazy" style="position:relative;width:${wide ? 22 : 38}%;max-height:58%;object-fit:contain;filter:brightness(0) invert(1) drop-shadow(0 6px 18px rgba(0,0,0,.25))">
+      <span style="position:absolute;left:12px;bottom:9px;font:800 ${wide ? 15 : 13}px/1.1 'Be Vietnam Pro',system-ui,sans-serif;color:#fff;opacity:.92;letter-spacing:-.2px;max-width:80%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.name)}</span></div>`;
+  }
   const id = 'a' + (++ART_N), h = hueOf(p), k = kindOf(p), seed = hashS(p.id || p.name);
   const W = 320, H = wide ? 150 : 200;
   const hi = hsl(h, 78, 64), lo = hsl((h + 24) % 360, 55, 14), mid = hsl(h, 55, 28);

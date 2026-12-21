@@ -270,7 +270,8 @@ function renderShared() {
 
 // ======================= HOME =======================
 const wpay = v => (v.wallet_pay != null && v.wallet_pay < v.pay) ? v.wallet_pay : v.pay; // giá khi trả bằng ví
-const vInstant = v => v.kind !== 'manual' && v.stock > 0;
+const vInstant = v => (v.kind !== 'manual' && v.stock > 0) || (v.dv_auto && v.stock !== 0);   // gói ĐV tài khoản: bot tự giao
+const vOut = v => v.dv && v.stock === 0;
 function deals() { const out = []; S.cat.products.forEach(p => (p.variants || []).forEach(v => { if (v.kind === 'fixed' && v.stock > 0 && v.age_off > 0) out.push({ p, v }); })); return out; }
 function renderHome() {
   const live = S.cat.products || [];
@@ -283,7 +284,7 @@ function renderHome() {
   if (S.loaded) $('#grid').innerHTML = list.map(p => {
     const vs = p.variants || []; const min = Math.min(...vs.map(v => v.pay)); const wmin = Math.min(...vs.map(wpay)); const instant = vs.some(vInstant); const sale = vs.some(v => v.kind === 'fixed' && v.stock > 0 && v.age_off > 0);
     return `<button class="pcard" onclick="openP('${p.id}')">${sale ? '<span class="badge">DEAL</span>' : ''}
-    ${cover(p)}<div><div class="name">${esc(p.name)}</div><div style="margin-top:6px"><span class="tag ${instant ? 'auto' : 'manual'}">${instant ? 'Có hàng · giao ngay' : 'Shop xử lý ~30p'}</span></div></div>
+    ${cover(p)}<div><div class="name">${esc(p.name)}</div><div style="margin-top:6px"><span class="tag ${instant ? 'auto' : 'manual'}">${instant ? (vs.some(v => v.dv_auto) ? 'Giao tự động' : 'Có hàng · giao ngay') : vs.some(v => v.dv) ? 'Kích hoạt tự động' : 'Shop xử lý ~30p'}</span></div></div>
     <div class="price"><small>Giá ${esc(t.name)} · từ</small><b class="mono">${vnd(min)}</b>${wmin < min ? `<span class="wtag">Trả bằng ví từ <b class="mono">${vnd(wmin)}</b></span>` : vs.some(v => wpay(v) < v.pay) ? '<span class="wtag">Rẻ hơn khi trả bằng ví</span>' : ''}</div></button>`;
   }).join('') || '<div class="empty" style="grid-column:1/-1">Không tìm thấy sản phẩm</div>';
   const d = deals(); $('#dealbox').style.display = d.length ? '' : 'none';
@@ -320,7 +321,9 @@ function renderProduct() {
   const p = S.cur; if (!p) { $('#pbody').innerHTML = ''; return; }
   const v = curV(), t = curTier(), back = r1k(v.pay * t.back / 100), instant = vInstant(v);
   const exp = v.kind === 'fixed' ? v.lot_expires_at : addDays(v.days);
-  const info = v.kind === 'manual'
+  const info = vOut(v) ? 'Gói này đang tạm hết hàng. Bạn chọn gói khác hoặc quay lại sau nhé.'
+    : v.dv ? (v.require_email ? `Thanh toán xong, hệ thống tự kích hoạt cho email của bạn (thường vài phút đến vài giờ). HSD ${v.days} ngày.` : `Thanh toán xong, hệ thống tự giao tài khoản trong khoảng 1 phút. HSD ${v.days} ngày.`)
+    : v.kind === 'manual'
     ? `Shop xử lý trong khoảng 30 phút sau khi nhận tiền. HSD ${v.days} ngày tính từ lúc giao.`
     : v.kind === 'fixed'
       ? (instant ? `Lô đang bán: <b>HSD đến ${fd(exp)} · còn ${daysLeft(exp)}/${v.days} ngày</b>. ${v.age_off ? `Giá đã giảm ${v.age_off}% vì gần hết hạn.` : 'Giá đủ.'} Còn ${v.stock} trong kho.` : 'Tạm hết hàng sẵn. Vẫn đặt được, shop nhập và giao trong ~30 phút, HSD theo lô nhập.')
@@ -330,7 +333,7 @@ function renderProduct() {
     ${cover(p, true)}<div class="phead"><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><h1>${esc(p.name)}</h1><button class="sw-btn" onclick="shareProduct()" aria-label="Chia sẻ link sản phẩm" style="flex:none;margin-top:6px">Chia sẻ link</button></div><div style="font-size:14px;color:var(--mute);margin-top:4px">${esc(p.description)}</div></div></div>
     <div class="plans">${p.variants.map(x => `<button class="plan ${x.id === v.id ? 'on' : ''}" onclick="S.vid='${x.id}';syncUrl('product',true);renderProduct()">
       <b>${esc(x.label)}</b><span class="mono">${vnd(x.base)}</span>${wpay(x) < x.pay ? `<em style="color:var(--accent-text)">ví ${vnd(wpay(x))}</em>` : ''}
-      ${x.kind === 'fixed' && x.stock > 0 ? `<em>còn ${daysLeft(x.lot_expires_at)} ngày${x.age_off ? ' · −' + x.age_off + '%' : ''}</em>` : x.kind === 'manual' ? '<em style="color:#BFD0FF">shop xử lý</em>' : x.stock > 0 ? '<em style="color:#99F6E4">giao ngay</em>' : '<em style="color:#BFD0FF">đặt trước</em>'}</button>`).join('')}</div>
+      ${x.kind === 'fixed' && x.stock > 0 ? `<em>còn ${daysLeft(x.lot_expires_at)} ngày${x.age_off ? ' · −' + x.age_off + '%' : ''}</em>` : vOut(x) ? '<em style="color:#FDBA8C">hết hàng</em>' : x.dv ? (x.require_email ? '<em style="color:#BFD0FF">kích hoạt tự động</em>' : '<em style="color:#99F6E4">giao tự động</em>') : x.kind === 'manual' ? '<em style="color:#BFD0FF">shop xử lý</em>' : x.stock > 0 ? '<em style="color:#99F6E4">giao ngay</em>' : '<em style="color:#BFD0FF">đặt trước</em>'}</button>`).join('')}</div>
     <div class="info ${icls}">${CHECK('currentColor')}<div>${info}</div></div>
     ${v.require_email ? `<div class="pad" style="margin-top:14px"><label class="fl" for="em">Email cần nâng cấp / mời vào<input id="em" class="inp" type="email" autocomplete="email" placeholder="ban@gmail.com" value="${esc(S.email)}" oninput="S.email=this.value"></label></div>` : ''}
     <ul class="perks">${[instant ? 'Nhận thông tin đăng nhập ngay trên màn hình' : 'Nhận thông báo ở mục Đơn khi shop giao xong', 'Lỗi trong HSD: đổi mới, không mất phí', 'Thanh toán bằng ví hoặc quét QR'].map(x => `<li>${CHECK()}${x}</li>`).join('')}</ul>
@@ -343,7 +346,7 @@ function renderProduct() {
       <hr><div class="r" style="font-weight:800;font-size:16px"><span>${wpay(v) < v.pay ? 'Trả QR' : 'Thanh toán'}</span><span class="mono">${vnd(v.pay)}</span></div>
       ${wpay(v) < v.pay ? `<div class="r wbest"><span>Trả bằng số dư ví</span><span class="mono">${vnd(wpay(v))}</span></div><div class="r" style="font-size:12px;color:var(--accent-text)"><span>Rẻ hơn ${vnd(v.pay - wpay(v))} khi trả bằng ví. <a href="#" onclick="go('wallet');return false" style="color:var(--accent-text)">Nạp ví</a></span></div>` : ''}
     </div>
-    <div class="cta-bar"><button class="btn" onclick="checkout()">${S.user ? 'Mua ngay · <span class="mono">' + vnd(wpay(v) < v.pay ? wpay(v) : v.pay) + (wpay(v) < v.pay ? ' (ví)' : '') + '</span>' : 'Đăng nhập để mua'}</button></div>
+    <div class="cta-bar"><button class="btn" onclick="checkout()" ${vOut(v) ? 'disabled' : ''}>${vOut(v) ? 'Tạm hết hàng' : S.user ? 'Mua ngay · <span class="mono">' + vnd(wpay(v) < v.pay ? wpay(v) : v.pay) + (wpay(v) < v.pay ? ' (ví)' : '') + '</span>' : 'Đăng nhập để mua'}</button></div>
     </aside></div>`;
 }
 
@@ -351,6 +354,7 @@ function renderProduct() {
 function checkout() {
   if (needLogin()) return;
   const p = S.cur, v = curV();
+  if (vOut(v)) { toast(GI_ERR.OUT_OF_STOCK); return; }
   if (v.require_email && !/^\S+@\S+\.\S+$/.test(S.email.trim())) { toast(GI_ERR.EMAIL_REQUIRED); $('#em') && $('#em').focus(); return; }
   const wp = wpay(v), bal = S.me ? Number(S.me.balance) : 0, enough = bal >= wp;
   if (!enough && S.pay === 'wallet') S.pay = 'qr';
