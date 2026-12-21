@@ -35,7 +35,7 @@
   .drop.over{outline:2px dashed var(--acc)}
   .drop img{max-height:110px;max-width:100%;border-radius:6px;display:block;margin-bottom:10px}
   .g{display:grid;gap:8px;align-items:center}
-  .imp{grid-template-columns:22px minmax(0,1.3fr) minmax(0,.9fr) minmax(0,1.5fr) minmax(0,1fr);padding:4px 0}
+  .imp{grid-template-columns:22px minmax(0,1.2fr) minmax(0,.8fr) minmax(0,1.9fr) minmax(0,.8fr);padding:4px 0}
   .fam{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 96px minmax(0,1.3fr) auto;padding:9px 0;border-top:1px solid var(--line)}
   .cod{grid-template-columns:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1.2fr) auto;padding:10px 0;border-top:1px solid var(--line)}
   .lg{grid-template-columns:120px minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);padding:7px 0;border-top:1px solid var(--line);font-size:14px}
@@ -199,6 +199,7 @@
 const FN = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/';
 const ls = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} } };
 const clean2 = t => String(t || '').replace(/[\s-]/g, '').replace(/=+$/, '').toLowerCase();
+const show2 = t => (clean2(t).match(/.{1,4}/g) || []).join(' '); // hiện từng nhóm 4 ký tự như Google; lưu và tính mã thì bỏ dấu cách
 const EM = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 async function totp(sec, step) {
   const A = 'abcdefghijklmnopqrstuvwxyz234567'; let v = 0, n = 0; const o = [];
@@ -244,7 +245,7 @@ function adm() {
 
     // ── Nhập kho
     resetIm() { this.im = blank(); },
-    setRows(list) { this.im.rows = list.map(x => ({ email: String(x.email || '').trim().toLowerCase(), pass: String(x.pass || '').trim(), twofa: clean2(x.twofa), mkp: String(x.mkp || '').trim(), on: true, err: '' })); this.im.rows.forEach(r => { if (/đã có|Trùng/.test(this.bad(r))) r.on = false; }); },
+    setRows(list) { this.im.rows = list.map(x => ({ email: String(x.email || '').trim().toLowerCase(), pass: String(x.pass || '').trim(), twofa: show2(x.twofa), mkp: String(x.mkp || '').trim(), on: true, err: '' })); this.im.rows.forEach(r => { if (/đã có|Trùng/.test(this.bad(r))) r.on = false; }); },
     parse() {
       const I = this.im; I.err = ''; I.note = '';
       const lines = I.text.split(/\r?\n/).filter(x => x.trim()), rows = [];
@@ -255,7 +256,7 @@ function adm() {
       }
       this.setRows(rows);
       // Dòng nào không đúng mẫu "email pass 2FA" → để AI đọc
-      const odd = lines.length !== rows.length || this.im.rows.some(r => !r.pass || (r.twofa && !/^[a-z2-7]{16,}$/.test(r.twofa)));
+      const odd = lines.length !== rows.length || this.im.rows.some(r => !r.pass || (r.twofa && !/^[a-z2-7]{16,}$/.test(clean2(r.twofa))));
       if (I.text.trim() && odd && /@/.test(I.text)) this.ai();
     },
     async ai() {
@@ -320,7 +321,7 @@ function adm() {
 
     // ── Kho
     shown() { const q = this.q.trim().toLowerCase(); return this.fams.filter(f => (!this.noCode || !f.codes.length) && (!q || [f.email, f.label, f.note, ...f.codes].join(' ').toLowerCase().includes(q))); },
-    editFam(f) { this.ef = this.ef && this.ef.id === f.id ? null : { ...f, codes: [...f.codes], err: '', busy: false }; },
+    editFam(f) { this.ef = this.ef && this.ef.id === f.id ? null : { ...f, twofa: show2(f.twofa), codes: [...f.codes], err: '', busy: false }; },
     async saveFam() {
       const e = this.ef; e.busy = true; e.err = '';
       try { const { err, busy, ...fam } = e, d = await this.api({ op: 'fam_set', fam }), i = this.fams.findIndex(f => f.id === d.fam.id); this.fams[i] = d.fam; this.ef = null; this._step = 0; this.say('Đã lưu ' + d.fam.email); }
