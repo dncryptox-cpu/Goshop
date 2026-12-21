@@ -1092,7 +1092,7 @@ async function giCatalog(): Promise<CusProd[] | null> {
   if (giCatMem && Date.now() - giCatMem.at < 60e3) return giCatMem.cat;
   try {
     const list: any[] = await giRpc("bot_catalog", {});
-    const sh = (u: string) => String(u).replace(/-/g, "").slice(0, 7);
+    const sh = (u: string) => String(u).replace(/-/g, "").slice(-8);   // đuôi uuid (đầu có thể trùng)
     const cat: CusProd[] = (list || []).map((p) => ({ id: "g" + sh(p.id), name: String(p.name || ""), desc: String(p.description || ""), ytb: !!p.ytb, on: !!p.is_active,
       vars: (p.variants || []).map((v: any) => ({ id: sh(v.id), label: String(v.label || ""), months: Math.max(0, Math.round((+v.days || 0) / 30)), type: (v.kind === "manual" ? "cc" : "cap") as "cap" | "cc",
         price: v.is_active ? Math.round(+v.price || 0) : 0, ...(+v.ctv_price > 0 ? { ctv: Math.round(+v.ctv_price) } : {}), stock: v.kind === "manual" ? null : +v.stock || 0, gv: String(v.id) })) }));
