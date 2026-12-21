@@ -397,12 +397,27 @@ function modRows(list: any[], prod: string): Cus[] {
   });
   return Object.values(m);
 }
+/* Đọc sheet Tài chính qua webapp của sheet (action fin_read, khoá bằng mật khẩu Thay Fam) — sheet không cần để công khai.
+   Script chưa cài FIN_KEY thì tạm đọc link công khai như cũ. */
+async function finRead(what: "price" | "capcut" | "find", code = ""): Promise<string[][]> {
+  const j = await getJ(FIN_WEBAPP, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ action: "fin_read", what, code, pass: Deno.env.get("TF_PASS") || "" }) }, 40000);
+  if (j?.ok) return csvRows(j.csv);
+  if (j?.ok === false && j.code !== "nokey") throw new Error("sheet Tài chính: " + (j.error || "lỗi đọc"));
+  const src: [string, string][] = what === "price" ? [["PRICE", ""]] : what === "find" ? [["DATA(YTB)", `select C,J,L where P contains '${code}'`]]
+    : ["DATA(GCC)", "DATA(YTB)"].map((t) => [t, "select * where lower(E) contains 'capcut'"] as [string, string]);
+  const out: string[][] = [];
+  for (const [t, q] of src) {
+    const r = await fetch(`https://docs.google.com/spreadsheets/d/${FIN_SHEET}/gviz/tq?tqx=out:csv&headers=1&sheet=${encodeURIComponent(t)}${q ? "&tq=" + encodeURIComponent(q) : ""}`, { signal: AbortSignal.timeout(30000) }), txt = await r.text();
+    if (!r.ok || /^\s*<(!doctype|html)/i.test(txt)) throw new Error("không đọc được sheet Tài chính (" + r.status + ")");
+    out.push(...csvRows(txt));
+  }
+  return out;
+}
 async function capcutRows(): Promise<Cus[]> {
-  const q = encodeURIComponent("select * where lower(E) contains 'capcut'"), best: Record<string, Cus & { nr?: boolean }> = {};
-  for (const t of ["DATA(GCC)", "DATA(YTB)"]) {
-    const txt = await fetch(`https://docs.google.com/spreadsheets/d/${FIN_SHEET}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(t)}&tq=${q}`, { signal: AbortSignal.timeout(30000) }).then((r) => r.text());
-    csvRows(txt).forEach((r, i) => {
-      if (!r || r.length < 14 || (i === 0 && /date/i.test(r[0]))) return;
+  const best: Record<string, Cus & { nr?: boolean }> = {};
+  {
+    (await finRead("capcut")).forEach((r) => {
+      if (!r || r.length < 14 || /date/i.test(r[0])) return;
       const h = pDate(r[13]); if (h == null || new Date(h).getUTCFullYear() < 2020) return;
       const em = (r[3] + " " + r[1]).match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
       const key = "cc:" + (em ? em[0].toLowerCase() : (r[1] + "|" + r[3]).toLowerCase().trim());
@@ -2791,7 +2806,7 @@ async function finPrice(key: string): Promise<{ price: number; cost: number } | 
   try {
     if (!PRICE_ROWS || Date.now() - PRICE_ROWS.at > 5 * 60e3) {
       const m = new Map<string, { price: number; cost: number }>();
-      for (const r of await gvizRows(FIN_SHEET, "PRICE")) { const k = String(r?.[4] || "").trim().toLowerCase(); if (k && !m.has(k)) m.set(k, { price: spNum(r[2]), cost: spNum(r[3]) }); }
+      for (const r of await finRead("price")) { const k = String(r?.[4] || "").trim().toLowerCase(); if (k && !m.has(k)) m.set(k, { price: spNum(r[2]), cost: spNum(r[3]) }); }
       PRICE_ROWS = { at: Date.now(), m };
     }
     return PRICE_ROWS.m.get(key.toLowerCase()) || null;
@@ -2898,10 +2913,8 @@ async function finFind(code: string, tries = 1): Promise<{ type: string; cost: n
   for (let i = 0; i < tries; i++) {
     if (i) await new Promise((r) => setTimeout(r, 2500));
     try {
-      const q = `select C,J,L where P contains '${code}'`;
-      const r = await fetch(`https://docs.google.com/spreadsheets/d/${FIN_SHEET}/gviz/tq?tqx=out:csv&headers=1&sheet=${encodeURIComponent("DATA(YTB)")}&tq=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(15000) });
-      const rows = r.ok ? csvRows(await r.text()) : [];
-      if (rows[0]?.length !== 3) throw new Error("không đọc được sheet " + r.status);
+      const rows = await finRead("find", code);
+      if (rows[0]?.length !== 3) throw new Error("không đọc được sheet");
       const row = rows[1]; out = null;
       if (row?.length === 3) return { type: row[0].trim(), cost: spNum(row[1]), price: spNum(row[2]) };
     } catch (e) { console.error("finFind", (e as Error).message); }
