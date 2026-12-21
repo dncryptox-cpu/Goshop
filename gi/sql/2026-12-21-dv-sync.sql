@@ -17,7 +17,7 @@ begin
       select id into pid from public.products where dv_group = it->>'group' limit 1;
       if pid is null then
         insert into public.products(name, category, description, logo_text, logo_color, icon_key, sort, is_active, dv_group)
-        values (it->>'group', it->>'cat', '', coalesce(it->>'mono', it->>'group'), nullif(it->>'color', ''), case when coalesce(it->>'slug', '') <> '' then 'si:' || (it->>'slug') end, 60, true, it->>'group')
+        values (it->>'group', it->>'cat', '', coalesce(it->>'mono', it->>'group'), coalesce(nullif(it->>'color', ''), '#334155'), case when coalesce(it->>'slug', '') <> '' then 'si:' || (it->>'slug') end, 60, true, it->>'group')
         returning id into pid;
       end if;
       insert into public.variants(id, product_id, label, days, cost, price, wallet_price, kind, require_email, sort, is_active, dv_product_id, dv_type, dv_stock)
