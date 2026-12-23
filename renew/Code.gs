@@ -3753,6 +3753,7 @@ function assignWarrantyAccount(customerEmail, ctvName) {
   }
 
   const cleanEmail = customerEmail.trim().toLowerCase();
+  let wLock = null;
 
   try {
     // Mở Spreadsheet ĐÚNG 1 LẦN
@@ -3781,7 +3782,11 @@ function assignWarrantyAccount(customerEmail, ctvName) {
       return { success: false, message: 'Hết tài khoản bảo hành tạm, vui lòng báo admin bổ sung.' };
     }
 
+    wLock = LockService.getScriptLock();
+    if (!wLock.tryLock(15000)) { wLock = null; return { success: false, message: 'Hệ thống đang bận, thử lại sau vài giây.' }; }
     const data = warrantySheet.getDataRange().getValues();
+    const wTz = ss.getSpreadsheetTimeZone();
+    let hadExpired = false; // khách từng nhận TK nay đã hết hạn
     const tData = Date.now();
     Logger.log('[PERF] Step 2 (Read WARRANTY Data): ' + (tData - tCache) + ' ms');
 
@@ -3813,6 +3818,8 @@ function assignWarrantyAccount(customerEmail, ctvName) {
       for (let k = 0; k < bhCusCols.length; k++) {
         const cellVal = String(data[r][bhCusCols[k].colIndex] || '').trim().toLowerCase();
         if (cellVal === cleanEmail) {
+          // Hết ngày renew: không trả TK cũ nữa, giữ nguyên email ở dòng cũ làm lịch sử
+          if (_tkCapDaysLeft(data[r][5], wTz) < 0) { hadExpired = true; continue; }
           const rowData = data[r];
           const stt = rowData[0] || '';
           const accEmail = String(rowData[1] || '').trim();
@@ -3863,6 +3870,7 @@ function assignWarrantyAccount(customerEmail, ctvName) {
     let slotUsed = 0;
 
     for (let r = 1; r < data.length; r++) {
+      if (!String(data[r][1] || '').trim() || _tkCapDaysLeft(data[r][5], wTz) < 1) continue; // chỉ cấp mới TK còn hạn
       if (bhCusCols.some(function (b) { return _isTfCode(data[r][b.colIndex]); })) continue; // TK đã cấp riêng cho mã đơn
       for (let k = 0; k < bhCusCols.length; k++) {
         const val = String(data[r][bhCusCols[k].colIndex] || '').trim();
@@ -3882,6 +3890,7 @@ function assignWarrantyAccount(customerEmail, ctvName) {
 
     // Ghi kết quả ĐÚNG 1 LẦN duy nhất
     warrantySheet.getRange(foundRowIndex, foundTargetColIndex).setValue(cleanEmail);
+    SpreadsheetApp.flush();
 
     const rowData = data[foundRowIndex - 1];
     const stt = rowData[0] || '';
@@ -3921,12 +3930,15 @@ function assignWarrantyAccount(customerEmail, ctvName) {
       slotUsed: slotUsed,
       totalSlots: bhCusCols.length,
       customerEmail: cleanEmail,
-      message: 'Cấp tài khoản bảo hành tạm thành công!'
+      replacedExpired: hadExpired,
+      message: hadExpired ? 'Tài khoản cũ đã hết hạn, đã đổi sang tài khoản mới!' : 'Cấp tài khoản bảo hành tạm thành công!'
     };
 
   } catch (err) {
     Logger.log('Lỗi assignWarrantyAccount: ' + err.toString());
     return { success: false, message: 'Lỗi xử lý máy chủ: ' + err.toString() };
+  } finally {
+    if (wLock) wLock.releaseLock();
   }
 }
 
@@ -4864,6 +4876,24 @@ function testSubmitReportLogs() {
  */
 function _isTfCode(v) { return /^TF\d{4}$/i.test(String(v || '').trim()); }
 
+/**
+ * Số ngày còn lại tới Ngày Renew (theo giờ VN). 0 = hôm nay, âm = đã hết.
+ * Trống / sai ngày = coi như đã hết. TK còn >= 0 thì khách cũ xem được, còn >= 1 mới cấp cho khách mới.
+ */
+function _tkCapDaysLeft(v, tz) {
+  let ymd = '';
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    if (!isNaN(v.getTime())) ymd = Utilities.formatDate(v, tz || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+  } else {
+    const m = String(v || '').trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+    if (m) ymd = m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+  }
+  if (!ymd) return -9999;
+  const today = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+  const n = Math.round((Date.parse(ymd + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+  return isNaN(n) ? -9999 : n;
+}
+
 function assignTkCapByOrder(orderCodeRaw) {
   const code = String(orderCodeRaw || '').trim().toUpperCase().replace(/\s+/g, '');
   if (!/^TF\d{4}$/.test(code)) {
@@ -4896,20 +4926,29 @@ function assignTkCapByOrder(orderCodeRaw) {
           ngayRenew: fmt(row[5]), totpCode: '------', secondsRemaining: 30
         };
       };
-      // 1. Mã đơn đã được cấp → trả lại TK cũ
+      const tz = ss.getSpreadsheetTimeZone();
+      let oldAcc = '';
+      // 1. Mã đơn đã được cấp → trả lại TK cũ nếu còn hạn (hết hạn thì giữ mã ở dòng cũ làm lịch sử)
       for (let r = 1; r < data.length && !result; r++) {
         for (let k = 0; k < bh.length; k++) {
-          if (String(data[r][bh[k]] || '').trim().toUpperCase() === code) { result = pack(data[r], true); break; }
+          if (String(data[r][bh[k]] || '').trim().toUpperCase() === code) {
+            if (_tkCapDaysLeft(data[r][5], tz) < 0) { oldAcc = String(data[r][1] || ''); break; }
+            result = pack(data[r], true); break;
+          }
         }
       }
-      // 2. TK chưa ai dùng (có email, mọi BHCus trống)
+      // 2. TK còn hạn, chưa ai dùng (ô "1" = slot bị khoá, không phải khách)
       for (let r = 1; r < data.length && !result; r++) {
         if (!String(data[r][1] || '').trim()) continue;
-        const free = bh.every(function (c) { return !String(data[r][c] || '').trim(); });
-        if (free) {
-          sh.getRange(r + 1, bh[0] + 1).setValue(code);
+        if (_tkCapDaysLeft(data[r][5], tz) < 1) continue;
+        const cells = bh.map(function (c) { return String(data[r][c] || '').trim(); });
+        const slot = cells.indexOf('');
+        if (slot !== -1 && cells.every(function (x) { return !x || x === '1'; })) {
+          sh.getRange(r + 1, bh[slot] + 1).setValue(code);
+          SpreadsheetApp.flush();
           result = pack(data[r], false);
-          notify = '🎫 TK cấp: ' + code + ' → ' + data[r][1];
+          result.replacedExpired = !!oldAcc;
+          notify = '🎫 TK cấp: ' + code + ' → ' + data[r][1] + (oldAcc ? ' (đổi từ ' + oldAcc + ' đã hết hạn)' : '');
         }
       }
       if (!result) result = { success: false, message: 'Hết tài khoản, vui lòng báo admin bổ sung.' };
