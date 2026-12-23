@@ -1,4 +1,5 @@
 // Khối "Lấy TK cấp" trên trang /gi/ (dùng chung API với /renewtuanphim/).
+// Chỉ nhận email: máy chủ chưa kiểm được mã đơn TF có thật hay không, nên mã TF chỉ dùng ở /renewtuanphim/.
 // Để riêng file này: store.js/base.js không bị đụng tới.
 (() => {
   const css = document.createElement('style');
@@ -7,8 +8,8 @@
 #tkc .kv button{background:var(--card);border-color:var(--edge);color:var(--ink);min-height:36px}#tkc .kv b{margin-left:auto}#tkc .cam{color:var(--bad);font-weight:600}#tkc .otp{font-size:26px;letter-spacing:3px;white-space:nowrap}#tkc ol{margin:0;padding-left:20px}`;
   document.head.append(css);
   const box = document.createElement('section'); box.id = 'tkc';
-  box.innerHTML = `<h2>Lấy TK cấp</h2><p class="sm mut">YouTube Premium bị lỗi? Nhập mã đơn (TF + 4 số) hoặc email đã đăng ký để lấy tài khoản dùng ngay. Nhập lại sẽ ra đúng tài khoản đã nhận.</p>
-  <form><input class="in" name="v" required maxlength="120" placeholder="TF1234 hoặc email" aria-label="Mã đơn hoặc email" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn">Lấy TK cấp</button></form><p class="err" role="alert" hidden></p><div class="out2" hidden></div>`;
+  box.innerHTML = `<h2>Lấy TK cấp</h2><p class="sm mut">YouTube Premium bị lỗi? Nhập email đã đăng ký để lấy tài khoản dùng ngay. Nhập lại sẽ ra đúng tài khoản đã nhận.</p>
+  <form novalidate><input class="in" name="v" required maxlength="120" type="email" inputmode="email" placeholder="Email đã đăng ký" aria-label="Email đã đăng ký" autocomplete="email" autocapitalize="off" spellcheck="false"><button class="btn">Lấy TK cấp</button></form><p class="err" role="alert" hidden></p><div class="out2" hidden></div>`;
   const q = s => box.querySelector(s), out = q('.out2'), err = q('.err'), btn = q('form .btn'); let tick = 0;
 
   async function totp(secret) {
@@ -40,11 +41,11 @@
   }
   q('form').onsubmit = async e => {
     e.preventDefault(); if (btn.disabled) return;
-    const v = q('.in').value.trim(), tf = /^tf\s*\d{4}$/i.test(v); err.hidden = true; out.hidden = true; clearInterval(tick);
+    const v = q('.in').value.trim(); err.hidden = true; out.hidden = true; clearInterval(tick);
     const fail = t => { err.textContent = t; err.hidden = false; };
-    if (!tf && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return fail('Nhập đúng mã đơn (TF + 4 số) hoặc email.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return fail('Nhập đúng email đã đăng ký. Nếu chỉ có mã đơn, nhắn shop để được hỗ trợ.');
     btn.disabled = true; btn.textContent = 'Đang lấy…';
-    const r = await (tf ? call('assignTkCapByOrder', { orderCode: v.replace(/\s+/g, '').toUpperCase() }) : call('assignWarrantyAccount', { customerEmail: v, ctvName: 'Khách (godnc.com/gi)' }));
+    const r = await call('assignWarrantyAccount', { customerEmail: v, ctvName: 'Khách (godnc.com/gi)' });
     btn.disabled = false; btn.textContent = 'Lấy TK cấp';
     r && r.success ? show(r) : fail((r && r.message) || 'Chưa lấy được tài khoản, thử lại.');
   };
