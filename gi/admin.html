@@ -96,11 +96,11 @@ function render() {
 function tab(k) { if (k === 'topups') A.tpAll = null; if (k === 'orders' || k === 'report') A.ordAll = null; if (k === 'report') A.rep = null; if (k === 'customers' && !A.custLoaded) loadCustList(); A.tab = k; if (k === 'new' && !A.wz) wzReset(); if (k === 'stock') loadStock().then(render); else render(); }
 
 // ---------- 1. Việc cần làm ----------
-const todoN = () => A.orders.filter(o => o.status === 'processing' || o.status === 'unpaid').length + (A.topups || []).length + A.txs.length + ((A.sf && A.sf.waiting) || []).length + ((A.sf && A.sf.issues) || []).length;
+const todoN = () => A.orders.filter(o => o.status === 'processing' || o.status === 'unpaid').length + (A.topups || []).length + A.txs.length + ((A.sf && A.sf.waiting) || []).length + ((A.sf && A.sf.issues) || []).length + ((A.sf && A.sf.topups) || []).filter(t => t.status === 'claimed').length;
 const who = id => { const u = (A.users || {})[id]; return u ? esc(u.email) + (u.zalo ? ' · Zalo ' + esc(u.zalo) : '') : ''; };
 function vTodo() {
   const pr = A.orders.filter(o => o.status === 'processing'), un = A.orders.filter(o => o.status === 'unpaid' || o.status === 'expired');
-  let h = vWeb();
+  let h = vNap() + vWeb();
   h += `<div class="h2" style="margin-top:4px">Đơn cũ chờ xác nhận tiền <small>${un.length} · mở app ngân hàng, thấy tiền có nội dung = mã đơn thì bấm</small></div>`;
   h += un.map(o => `<div class="acard"><div class="hd"><div><b class="mono" style="font-size:17px">${esc(o.code)}</b> · <b class="mono">${vnd(o.amount)}</b>${o.status === 'expired' ? ' <span class="tag fixed">quá giờ giữ hàng</span>' : ''}<br><small>${esc(o.product_name)} · ${esc(o.variant_label)} · tạo ${ftime(o.created_at)} · ${who(o.user_id)}</small></div>
     <div class="row-act"><button class="btn sm gold" onclick="markPaid(${o.id})">Đã nhận tiền</button><button class="btn sm ghost" onclick="cancelOrder(${o.id})">Huỷ</button></div></div></div>`).join('') || '<p class="sub">Không có.</p>';
@@ -125,9 +125,16 @@ function vTodo() {
   return h;
 }
 // ---------- đơn web mới + CTV ----------
-const SFE = { OUT_OF_STOCK: 'Hết hàng', ALREADY_DONE: 'Đơn đã xử lý', NOT_FOUND: 'Không tìm thấy', BAD_AMOUNT: 'Số tiền không hợp lệ', NOTE_REQUIRED: 'Cần ghi chú', BAD_PASSWORD: 'Mật khẩu cần ít nhất 8 ký tự', NOT_AVAILABLE: 'Gói đã ngừng bán' };
+const SFE = { OUT_OF_STOCK: 'Hết hàng', ALREADY_DONE: 'Đơn đã xử lý', NOT_FOUND: 'Không tìm thấy', BAD_AMOUNT: 'Số tiền không hợp lệ', NO_FUNDS: 'Tiền chưa đủ giá sàn', LOCKED: 'Shop đang bị khoá', NOTE_REQUIRED: 'Cần ghi chú', BAD_PASSWORD: 'Mật khẩu cần ít nhất 8 ký tự', NOT_AVAILABLE: 'Gói đã ngừng bán' };
 async function sf(a, x, okMsg) { const r = await call('sf_admin', { p_action: a, p_args: x || {} }); if (r && r.error) { toast(SFE[r.error] || r.error); return null; } if (okMsg) toast(okMsg); await refresh(); return r; }
 const sfFrom = o => { const f = ((A.sf && A.sf.from) || {})[o.id]; return f ? ` · <b>${esc(f.shop)}</b> ${esc(f.code)}${f.contact ? ' · ' + esc(f.contact) : ''}` : ''; };
+function vNap() {
+  const l = (A.sf && A.sf.topups) || [], n = l.filter(t => t.status === 'claimed').length; if (!l.length) return '';
+  return `<div class="h2" style="margin-top:4px">CTV nạp cọc và trả đơn <small>${n} chờ duyệt · nội dung chuyển khoản = mã</small></div>` + l.map(t => `<div class="acard"><div class="hd"><div><b class="mono" style="font-size:17px">${esc(t.code)}</b> · <b class="mono">${vnd(t.amount)}</b> <span class="tag ${t.status === 'claimed' ? 'fixed' : ''}">${t.status === 'claimed' ? 'Đã báo chuyển' : 'Chưa báo chuyển'}</span><br><small><b>${esc(t.shop)}</b> · ${t.order ? 'trả riêng đơn ' + esc(t.order) + ' · ' + esc(t.what || '') : 'nạp cọc'} · ${ftime(t.at)}</small></div></div>
+    <div class="act"><label style="font-size:13px;color:var(--mute)">Thực nhận</label><input class="inp mono" id="sn-${t.id}" type="number" step="1000" value="${t.amount}"><button class="btn sm gold" onclick="sfNap(${t.id})">${t.order ? 'Duyệt và đẩy đơn' : 'Duyệt, cộng cọc'}</button><button class="btn sm ghost" onclick="sfNapNo(${t.id})">Không thấy tiền</button></div></div>`).join('');
+}
+async function sfNap(id) { const v = Math.round(+$('#sn-' + id).value); if (!(v > 0)) return toast('Số tiền không hợp lệ'); if (!confirm('Đã thấy ' + vnd(v) + ' trong ngân hàng?')) return; const r = await sf('nap_ok', { id, amount: v }); if (r) toast(r.sent === false ? 'Đã cộng cọc nhưng đơn chưa đẩy được: ' + (SFE[r.why] || r.why) : r.sent ? 'Đã duyệt và đẩy đơn' : 'Đã cộng cọc'); }
+function sfNapNo(id) { const n = prompt('Lý do (CTV sẽ thấy):', 'Chưa thấy tiền vào, kiểm lại nội dung chuyển khoản'); if (n) sf('nap_no', { id, note: n }, 'Đã báo CTV'); }
 function vWeb() {
   const w = (A.sf && A.sf.waiting) || [], is = (A.sf && A.sf.issues) || [];
   return (is.length ? `<div class="h2" style="margin-top:4px">Khách báo lỗi <small>${is.length}</small></div>` + is.map(i => `<div class="acard"><div class="hd"><div><b>${esc(i.product)} · ${esc(i.label)}</b><br><small>${esc(i.shop)} · ${esc(i.code)} · ${esc(i.gi || '')} · ${ftime(i.at)}${i.login ? ' · ' + esc(i.login) : ''}${i.email ? ' · ' + esc(i.email) : ''}</small><p>${esc(i.body)}</p></div></div><div class="act"><button class="btn sm" onclick="sfIssue(${i.id})">Đã xử lý, trả lời</button></div></div>`).join('') : '') + `<div class="h2" style="margin-top:4px">Đơn web chờ tiền <small>${w.length} · thấy tiền có nội dung = mã đơn thì bấm</small></div>` + (w.map(o => `<div class="acard"><div class="hd"><div><b class="mono" style="font-size:17px">${esc(o.code)}</b> · <b class="mono">${vnd(o.price)}</b><br><small>${esc(o.product)} · ${esc(o.label)} · ${ftime(o.created_at)} · khách ${esc(o.contact)}${o.email ? ' · ' + esc(o.email) : ''}</small></div>
