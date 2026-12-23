@@ -1744,39 +1744,139 @@ async function cusRenewCard(o: CusOrder, line: string) {
    Tiền về → bot hỏi "mời vào fam nào?" (nút các fam còn slot) → bấm fam → hỏi lại cho chắc → ✅ Ghi:
    newOrder (ghi khách vào slot fam đó + ghi Tài chính, CTV Dnc) → nhắn khách. Gõ /fam YT12345 để hỏi lại. */
 const NF_CTV = "Dnc";
-async function nfOpts(months: number) {
-  const d = await tf({ action: "slots" }), out: { row: number; rn: string; days: number; reuse: boolean }[] = [];
+type NfFam = { row: number; rn: string; days: number; reuse: boolean; old: string; free: number; owner: string; pass: string; twofa: string; renew: string; used: any; rep: boolean };
+const NF_OKST = ["", "FULL", "Còn slot", "Còn slot(đang check)"];
+/* fam mời được THẬT: còn slot + đang chạy. Bỏ (kèm lý do) fam lỗi / đã xoá nhóm / Banned / bị Google chặn mời / thiếu pass, 2FA / sắp renew */
+async function nfFams(fresh = false): Promise<{ list: NfFam[]; hid: { rn: string; why: string }[] }> {
+  const fr = fresh ? { fresh: true } : {};
+  const d = await tf({ action: "slots", ...fr }), by: Record<string, any> = {};
+  try { for (const f of (await tf({ action: "all", ...fr })).items || []) by[String(f.rn)] = f; } catch (e) { console.error("nf all", (e as Error).message); }
+  const list: NfFam[] = [], hid: { rn: string; why: string }[] = [];
   for (const f of d.items || []) {
-    if (f.blockedUntil || f.days == null || f.days < 7) continue;
-    const r = (f.rows || []).find((x: any) => x.state === "free") || (f.rows || []).find((x: any) => x.state === "reuse");
-    if (r) out.push({ row: r.row, rn: f.rn, days: f.days, reuse: r.state === "reuse" });
+    const g = by[String(f.rn)] || {}, rows = f.rows || [], fr1 = rows.filter((x: any) => x.state === "free"), r = fr1[0] || rows.find((x: any) => x.state === "reuse");
+    if (!r) continue;
+    const st = g.famState || f.famState, status = String(g.status ?? f.status ?? "").trim();
+    const why = st ? (st.state === "deleted" ? "đã xoá nhóm" : "fam lỗi") : !NF_OKST.includes(status) ? status
+      : f.days == null ? "không có ngày renew" : f.days < 0 ? "quá ngày renew" : f.days < 7 ? `còn ${f.days} ngày là renew`
+      : f.blockedUntil ? `Google chặn mời đến ${f.blockedUntil}` : !f.email || !f.pass ? "thiếu mail/pass chủ" : !f.twofa ? "chưa cài 2FA" : "";
+    if (why) { hid.push({ rn: String(f.rn), why }); continue; }
+    list.push({ row: r.row, rn: String(f.rn), days: f.days, reuse: r.state === "reuse", old: r.state === "reuse" ? String(r.email || "") : "", free: fr1.length, owner: String(f.email), pass: String(f.pass), twofa: String(f.twofa), renew: f.renew || "", used: f.used, rep: !!g.report });
   }
-  const need = months * 30;   // ưu tiên fam còn đủ ngày cho gói
-  return out.sort((a, b) => (Number(b.days >= need) - Number(a.days >= need)) || (a.reuse ? 1 : 0) - (b.reuse ? 1 : 0) || b.days - a.days).slice(0, 10);
+  list.sort((a, b) => Number(a.reuse) - Number(b.reuse) || Number(a.rep) - Number(b.rep) || b.days - a.days);
+  return { list, hid };
 }
-/* đơn cho bước chọn fam: khách lẻ (YT…) nằm trong cus_bot, CTV có nhóm (T… Tuấn, V… Vương) nằm trong <ctv>_debt */
+/* mã 2FA đang chạy (TOTP 30s) từ secret của fam */
+async function totpNow(secret: string, at = Date.now()): Promise<{ code: string; left: number } | null> {
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", c = secret.toUpperCase().replace(/[\s\-=]/g, "");
+  if (c.length < 16 || /[^A-Z2-7]/.test(c)) return null;
+  let bits = ""; for (const ch of c) bits += A.indexOf(ch).toString(2).padStart(5, "0");
+  const key = new Uint8Array(Math.floor(bits.length / 8)); for (let i = 0; i < key.length; i++) key[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+  const buf = new ArrayBuffer(8); new DataView(buf).setUint32(4, Math.floor(at / 30000));
+  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const h = new Uint8Array(await crypto.subtle.sign("HMAC", k, buf)), o = h[19] & 15;
+  const n = ((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
+  return { code: String(n % 1e6).padStart(6, "0"), left: 30 - Math.floor(at / 1000) % 30 };
+}
+/* đơn cho bước chọn fam: khách lẻ (YT…) nằm trong cus_bot, CTV có nhóm (T… Tuấn, V… Vương) nằm trong <ctv>_debt,
+   M… = khách đã gia hạn nhưng chưa mời / fam lỗi (chỉ mời, không ghi tiền) nằm trong inv_cards */
+async function invGet() { return await docGet<Record<string, any>>("inv_cards", {}); }
+async function invPut(d: Record<string, any>) { for (const k of Object.keys(d)) if (Date.now() - (d[k].at || 0) > 30 * 864e5) delete d[k]; await docPut("inv_cards", d); }
 async function nfLoad(ma: string): Promise<{ o: any; save: () => Promise<void>; tuan: boolean; cv: Ctv } | null> {
+  if (/^M\d/.test(ma)) { const d = await invGet(), o = d[ma]; return o ? { o, save: () => invPut(d), tuan: false, cv: TU } : null; }
   const cv = Object.values(CTVS).find((c) => new RegExp("^" + c.prefix + "\\d").test(ma));
   if (cv) { const d = await tdGet(cv), o = d.orders[ma]; return o ? { o, save: () => tdPut(d, cv), tuan: true, cv } : null; }
   const d = await cusGet(), o = d.orders[ma]; return o ? { o, save: () => cusPut(d), tuan: false, cv: TU } : null;
 }
-async function nfAsk(ma: string, note = "", mid?: number) {
+function nfHead(ma: string, L: { o: any; tuan: boolean; cv: Ctv }, note = "") {
+  const o = L.o;
+  if (o.inv) return `📨 <b>CẦN MỜI NGAY</b> · đã gia hạn${o.hsd ? ` → HSD <b>${esc(o.hsd)}</b>` : ""}\nKhách: <code>${esc(o.email)}</code> · CTV ${esc(o.ctv || "")}\nLý do: ${esc(o.why || "")}`;
+  return `${L.tuan ? "👥" : "💰"} <b>${o.back ? "Gia hạn khách vùng lưu" : "Đơn mới"} ${esc(ma)}</b>${note ? " — " + note : ""}
+Khách: <code>${esc(o.email)}</code>
+${esc(o.pack)} · <b>${money(o.got || o.price)}</b> · ${L.tuan ? `CTV ${L.cv.name} (cộng công nợ)` : whoOf(o)}${o.back ? `\nHSD ${shortD(o.hsd0) || "—"} → <b>${newHsdOf(o.hsd0 || "", o.months || 1, o.base || "today")}</b> ${o.base === "old" ? "(nối HSD cũ)" : "(tính từ hôm nay)"}` : ""}`;
+}
+/* fam khách đang nằm sẵn mà vẫn chạy tốt (chưa mời) → mời vào chính fam đó */
+async function nfOwn(o: any): Promise<NfFam | null> {
+  if (!o.inv) return null;
+  const r = await tfFind(String(o.email).toLowerCase()).catch(() => null);
+  if (!r?.c || r.arch || r.phuOf || famBadOf(r.f) || (o.skip || []).includes(String(r.f.rn)) || !r.f.email || !r.f.pass) return null;
+  return { row: r.c.row, rn: String(r.f.rn), days: r.f.daysToRenew ?? 0, reuse: false, old: "", free: 0, owner: String(r.f.email), pass: String(r.f.pass), twofa: String(r.f.twofa || ""), renew: r.f.renew || "", used: "", rep: false };
+}
+/* Thẻ mời: chọn sẵn 1 fam + đủ mail/pass/2FA để mời ngay. row = fam muốn dùng; view "list" = danh sách fam; code = kèm mã 2FA */
+async function nfAsk(ma: string, note = "", mid?: number, x: { row?: number; view?: "list" | "dead"; code?: boolean; fresh?: boolean; msg?: string } = {}) {
   const L = await nfLoad(ma);
   if (!L) return say("Không thấy đơn " + esc(ma));
-  const o = L.o;
-  const head = `${L.tuan ? "👥" : "💰"} <b>${o.back ? "Gia hạn khách vùng lưu" : "Đơn mới"} ${esc(ma)}</b>${note ? " — " + note : ""}
-<code>${esc(o.email)}</code> · ${esc(o.pack)} · <b>${money(o.got || o.price)}</b>
-${o.back ? `HSD ${shortD(o.hsd0) || "—"} → <b>${newHsdOf(o.hsd0 || "", o.months || 1, o.base || "today")}</b> ${o.base === "old" ? "(nối HSD cũ)" : "(tính từ hôm nay)"}\n` : ""}${L.tuan ? `CTV ${L.cv.name} (cộng công nợ)` : "Khách: " + whoOf(o)}`;
-  let rows: any[] = [];
-  try {
-    const opts = await nfOpts(o.months || 1);
-    rows = opts.map((f) => [{ text: `${f.rn} · còn ${f.days} ngày${f.reuse ? " (thế slot hết hạn)" : ""}${f.days < (o.months || 1) * 30 ? " ⚠️" : ""}`, callback_data: `nf:p:${ma}:${f.row}` }]);
-  } catch (e) { rows = []; note = (e as Error).message; }
-  const text = head + (rows.length ? `\n\n👉 Mời khách vào fam rồi bấm <b>fam đã mời</b> — bot ghi khách vào fam đó + ghi Tài chính + ${L.tuan ? "báo nhóm " + L.cv.name : "nhắn khách"}.`
-    : `\n\n⚠️ Không lấy được fam còn slot${note ? ": " + esc(note) : ""} → làm ở Thay Fam.`);
-  const kb = { inline_keyboard: [...rows, [{ text: "↻ Tải lại fam", callback_data: `nf:r:${ma}` }, { text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }], ...(L.tuan ? [[{ text: "✖️ Bỏ đơn này", callback_data: `nf:x:${ma}` }]] : [])] };
-  if (mid) return tg("editMessageText", { chat_id: CHAT, message_id: mid, text, parse_mode: "HTML", reply_markup: kb });
-  return say(text, { reply_markup: kb });
+  const o = L.o, cb = (a: string, row?: number) => `nf:${a}:${ma}${row ? ":" + row : ""}`;
+  let list: NfFam[] = [], hid: { rn: string; why: string }[] = [], err = "";
+  try { ({ list, hid } = await nfFams(x.fresh ?? !mid)); const own = await nfOwn(o); if (own) list = [own, ...list.filter((f) => f.rn !== own.rn)]; } catch (e) { err = (e as Error).message; }
+  const f = list.find((k) => k.row === x.row) || list[0], gone = x.row && f && f.row !== x.row ? "⚠️ Fam vừa chọn không còn mời được → đổi fam khác.\n" : "";
+  const T = [nfHead(ma, L, note), ""], K: any[] = [];
+  if (x.msg) T.push(x.msg, "");
+  const label = (k: NfFam) => `${k.rn} · còn ${k.days} ngày${k.free > 1 ? ` · ${k.free} slot` : ""}${k.reuse ? " · thế khách hết hạn" : ""}${k.rep ? " · có báo lỗi" : ""}${k.days < 10 ? " ⚠️" : ""}`;
+  const hs = hid.filter((h) => !/ngày renew$/.test(h.why)), hidT = hs.length ? `<i>Không gợi ý: ${hs.slice(0, 8).map((h) => `${esc(h.rn)} (${esc(h.why)})`).join(", ")}${hs.length > 8 ? ` +${hs.length - 8}` : ""}</i>` : "";
+  if (!f) {
+    T.push(err ? `⚠️ Không lấy được fam: ${esc(err)}` : "⚠️ Hết fam mời được → cần thay fam / thêm FR.", hidT);
+    K.push([{ text: "↻ Tải lại", callback_data: cb("r") }, { text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }]);
+  } else if (x.view === "list") {
+    T.push("Chọn fam để lấy thông tin mời, hoặc trả lời (reply) tin này bằng tên fam, vd <code>RN106</code>.", hidT);
+    for (const k of list.slice(0, 10)) K.push([{ text: label(k), callback_data: cb("s", k.row) }]);
+    K.push([{ text: "↻ Tải lại", callback_data: cb("l") }, { text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }]);
+  } else if (x.view === "dead") {
+    T.push(`🚫 Đánh dấu <b>${esc(f.rn)}</b> (${esc(f.owner)}) là <b>Lỗi</b> trên Thay Fam?`, "Fam này sẽ không được gợi ý nữa. Gỡ lại: Thay Fam › Bỏ đánh dấu.");
+    K.push([{ text: `🚫 Đúng, ${f.rn} hỏng`, callback_data: cb("dd", f.row) }, { text: "↩ Thôi", callback_data: cb("s", f.row) }]);
+    if (gone) return nfAsk(ma, note, mid, { msg: gone.trim() });
+  } else {
+    T.push(`${gone}Mời vào: <b>${esc(label(f))}</b>`, `Mail chủ: <code>${esc(f.owner)}</code>`);
+    if (f.reuse && f.old) T.push(`⚠️ Kick khách hết hạn <code>${esc(f.old)}</code> trước.`);
+    if (f.rep) T.push("⚠️ Fam này đang có khách báo lỗi.");
+    const code = x.code ? await totpNow(f.twofa) : null;
+    if (x.code) T.push(code ? `2FA: <code>${code.code}</code> · còn ${code.left} giây` : "⚠️ 2FA lưu trên sheet không đúng định dạng.");
+    const row1: any[] = [{ text: "📋 Mail chủ", copy_text: { text: f.owner.slice(0, 256) } }, { text: "📋 Pass", copy_text: { text: f.pass.slice(0, 256) } }];
+    if (f.twofa) row1.push({ text: code ? "🔑 Mã mới" : "🔑 Mã 2FA", callback_data: cb("2", f.row) });
+    K.push(row1, [{ text: "🔗 Mở trang mời", url: "https://myaccount.google.com/family/details" }, { text: "📋 Mail khách", copy_text: { text: String(o.email).slice(0, 256) } }]);
+    K.push([{ text: `✅ Đã mời – ghi vào ${f.rn}`, callback_data: cb("ok", f.row) }]);
+    K.push([{ text: "Fam khác", callback_data: cb("l") }, { text: "⛔ Hết lượt mời", callback_data: cb("b", f.row) }, { text: "🚫 Fam hỏng", callback_data: cb("d", f.row) }]);
+    T.push("", `Mời xong bấm ✅ → ${o.inv ? "ghi đã mời" : (o.back ? "xếp fam + gia hạn" : "ghi khách vào fam") + " + ghi Tài chính"}${L.tuan ? ` + công nợ + báo nhóm ${L.cv.name}` : o.inv ? "" : " + nhắn khách"}.`);
+  }
+  if (L.tuan || o.inv) K.push([{ text: o.inv ? "✖️ Bỏ nhắc này" : "✖️ Bỏ đơn này", callback_data: cb("x") }]);
+  const body = { text: T.filter((t, i) => t || i).join("\n").replace(/\n{3,}/g, "\n\n").trim(), reply_markup: { inline_keyboard: K } };
+  if (mid) return tg("editMessageText", { chat_id: CHAT, message_id: mid, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...body });
+  const sr = await say(body.text, { reply_markup: body.reply_markup });
+  if (sr?.result?.message_id) { const L2 = await nfLoad(ma); if (L2) { L2.o.dmid = sr.result.message_id; await L2.save(); } }
+  return sr;
+}
+/* reply thẻ mời bằng tên fam (RN106 / 106) → đổi sang fam đó */
+async function nfReply(m: any, text: string): Promise<boolean> {
+  const t = text.trim().toUpperCase().replace(/\s+/g, ""); if (!/^(RN|PL|CC)?\d{1,4}$/.test(t)) return false;
+  const mid = m.reply_to_message.message_id; let ma = "";
+  const hit = (os: Record<string, any>) => { for (const [k, o] of Object.entries(os || {})) if (o.dmid === mid) ma = k; };
+  hit(await invGet()); if (!ma) hit((await cusGet()).orders); for (const cv of Object.values(CTVS)) if (!ma) hit((await tdGet(cv)).orders);
+  if (!ma) return false;
+  const L = await nfLoad(ma); if (!L || L.o.nf || L.o.st !== "paid") { await say("Đơn này đã xong hoặc đã bỏ."); return true; }
+  const { list, hid } = await nfFams(true), same = (rn: string) => rn.toUpperCase() === t || rn.replace(/\D/g, "") === t;
+  const f = list.find((k) => same(k.rn)), h = hid.find((k) => same(k.rn));
+  if (!f) { await say(`${esc(t)}: ${h ? "không mời được — " + esc(h.why) : "không còn slot trống"}.`); return true; }
+  await nfAsk(ma, "", mid, { row: f.row }); return true;
+}
+/* hoàn tác đơn vừa ghi trên bot: trả sheet theo nhật ký, bỏ công nợ, báo nhóm, mở lại đơn */
+async function nfUndo(ma: string, mid: number) {
+  const L = await nfLoad(ma); if (!L) return;
+  const o = L.o, aids: string[] = [...(o.aids || [])], tc = o.tc;
+  const edit = (text: string, kb: any[] = []) => tg("editMessageText", { chat_id: CHAT, message_id: mid, text, parse_mode: "HTML", reply_markup: { inline_keyboard: kb } });
+  if (o.st !== "done" || !aids.length) return edit("Đơn này không còn hoàn tác được trên bot → tab Lịch sử trên Thay Fam.");
+  o.st = "undoing"; await L.save();
+  await edit(`⏳ Đang hoàn tác ${esc(ma)} · ${esc(o.email)}…`);
+  let left = [...aids];
+  try { for (const id of [...aids].reverse()) { await tf({ action: "undo", id, force: false }); left = left.filter((i) => i !== id); } }
+  catch (e) {
+    const L2 = await nfLoad(ma); if (L2) { L2.o.st = "done"; L2.o.aids = left; await L2.save(); }
+    return edit(`⚠️ Chưa hoàn tác ${left.length < aids.length ? "hết " : ""}được <code>${esc(o.email)}</code>: ${esc((e as Error).message)}\n→ kiểm tra tab Lịch sử trên Thay Fam. Công nợ chưa đổi.`, [[{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }]]);
+  }
+  if (L.tuan) {
+    const d = await tdGet(L.cv); d.items = d.items.filter((i) => i.ma !== ma); await tdPut(d, L.cv);
+    await ctvSay(L.cv, `↩️ <b>${esc(o.email)}</b>: DNC ghi nhầm, đang làm lại · công nợ: <b>${money(tdBal(d))}</b>`, { reply_parameters: { message_id: o.tmid, allow_sending_without_reply: true } }).catch(() => {});
+  }
+  const L3 = await nfLoad(ma); if (L3) { L3.o.st = "paid"; delete L3.o.nf; delete L3.o.aids; delete L3.o.tc; await L3.save(); }
+  return nfAsk(ma, "", mid, { fresh: true, msg: `↩️ <b>Đã hoàn tác.</b>${tc ? ` Nhớ xoá dòng Tài chính <b>${tc}</b>.` : ""} Khách vẫn còn lời mời ở fam cũ → huỷ lời mời đó nếu đổi fam.` });
 }
 async function nfCallback(q: any, a: string, ma: string, row: number) {
   const mid = q.message.message_id, ans = (t: string) => tg("answerCallbackQuery", { callback_query_id: q.id, text: t });
@@ -1784,29 +1884,44 @@ async function nfCallback(q: any, a: string, ma: string, row: number) {
   const L = await nfLoad(ma);
   if (!L) return ans("Không thấy đơn " + ma);
   const o = L.o, ctv = L.tuan ? L.cv.code : NF_CTV, tuanSay = (t: string, x: Record<string, unknown> = {}) => ctvSay(L.cv, t, x);
+  if (a === "u" && o.st === "done") { await ans(""); return tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: mid, reply_markup: { inline_keyboard: [[{ text: "↩️ Chắc chắn hoàn tác", callback_data: `nf:uy:${ma}` }, { text: "Thôi", callback_data: `nf:un:${ma}` }]] } }); }
+  if (a === "un" && o.st === "done") { await ans(""); return tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: mid, reply_markup: { inline_keyboard: [[{ text: "↩️ Hoàn tác", callback_data: `nf:u:${ma}` }]] } }); }
+  if (a === "uy") { await ans("Đang hoàn tác…"); return nfUndo(ma, mid); }
+  if (o.st === "undoing") return ans("Đang hoàn tác, đợi chút");
+  if (o.st === "skip") return ans("Đơn đã đóng trên web");
   if (o.st === "done" || o.st === "cancel") return ans(o.st === "done" ? "Đơn đã xong rồi" : "Đơn đã huỷ");
+  if (a === "x" && o.inv) { o.st = "cancel"; await L.save(); await ans("Đã bỏ"); return edit(`✖️ Đã bỏ nhắc mời ${esc(o.email)} (việc vẫn còn trong Desk)`); }
   if (a === "x" && L.tuan) { o.st = "cancel"; await L.save(); if (o.qid) await tf({ action: "queue", op: "set", id: o.qid, line: 0, status: "bỏ", note: "Bỏ trên bot" }).catch(() => {}); await ans("Đã bỏ"); if (o.tchat) await tuanSay(`✖️ <b>${esc(o.email)}</b>: DNC chưa nhận đơn này, liên hệ DNC.`, { reply_parameters: { message_id: o.tmid, allow_sending_without_reply: true } }).catch(() => {}); return edit(`✖️ Đã bỏ đơn ${esc(ma)} · ${esc(o.email)}`); }
-  if (a === "r") { await ans("Đang tải fam…"); return nfAsk(ma, "", mid); }
-  if (a === "p") {   // hỏi lại cho chắc
-    await ans("Kiểm tra lại rồi bấm Ghi");
-    const opts = await nfOpts(o.months || 1).catch(() => []), f = opts.find((x) => x.row === row);
-    return edit(`❓ Đã mời <code>${esc(o.email)}</code> vào <b>${esc(f ? f.rn : "dòng " + row)}</b>${f ? ` (còn ${f.days} ngày${f.reuse ? ", thế slot hết hạn" : ""})` : ""}?
-Đơn ${esc(ma)} · ${esc(o.pack)} · ${money(o.got || o.price)}
-
-Bấm Ghi → ${o.back ? "chuyển khách từ vùng lưu vào fam + gia hạn" : "ghi khách vào fam"} + ghi Tài chính (CTV ${ctv}) + ${L.tuan ? `cộng công nợ ${L.cv.name} + báo nhóm` : "nhắn khách"}.`,
-      { inline_keyboard: [[{ text: "✅ Ghi", callback_data: `nf:ok:${ma}:${row}` }, { text: "↩ Chọn fam khác", callback_data: `nf:r:${ma}` }]] });
+  if (o.nf && a !== "ok") return ans("Đang ghi / đã ghi rồi");
+  if (a === "r") { await ans("Đang tải fam…"); return nfAsk(ma, "", mid, { fresh: true }); }
+  if (a === "l") { await ans("Đang tải fam…"); return nfAsk(ma, "", mid, { view: "list", fresh: true }); }
+  if (a === "s" || a === "p") { await ans("Đang lấy thông tin fam…"); return nfAsk(ma, "", mid, { row }); }   // p: thẻ kiểu cũ
+  if (a === "2") { await ans("Đang lấy mã…"); return nfAsk(ma, "", mid, { row, code: true }); }
+  if (a === "d") { await ans(""); return nfAsk(ma, "", mid, { row, view: "dead" }); }
+  if (a === "b" || a === "dd") {
+    await ans("Đang ghi…");
+    try {
+      const own = await nfOwn(o), f = own?.row === row ? own : (await nfFams()).list.find((k) => k.row === row);
+      if (!f) return nfAsk(ma, "", mid, { fresh: true, msg: "⚠️ Fam vừa chọn không còn trong danh sách." });
+      const w = a === "b" ? await tf({ action: "inviteBlocked", rn: f.rn, email: o.email }) : await tf({ action: "famState", rn: f.rn, state: "scanned" });
+      if (o.inv && a === "b") { o.skip = [...(o.skip || []), f.rn]; await L.save(); }
+      return nfAsk(ma, "", mid, { fresh: true, msg: a === "b" ? `⛔ ${esc(f.rn)}: đã ghi chặn mời${w.until ? " đến " + esc(w.until) : ""}.` : `🚫 ${esc(f.rn)}: đã đánh dấu Lỗi.` });
+    } catch (e) { return nfAsk(ma, "", mid, { row, msg: `⚠️ Chưa ghi được: ${esc((e as Error).message)}` }); }
   }
   if (a !== "ok") return ans("");
   if (o.nf) return ans("Đang ghi / đã ghi rồi");
+  if (o.inv) return invDone(ma, L, row, mid, ans, edit);
   o.nf = Date.now(); await L.save();
   await ans("Đang ghi…");
   await edit(`⏳ <b>Đang ${o.back ? "xếp fam + gia hạn" : "ghi đơn mới"}</b> ${esc(o.email)} → dòng ${row}… (thường 5–30 giây)`).catch(() => {});
+  const aids: string[] = [];
   try {
-    const x = o.back ? await (async () => {   // khách vùng lưu: chuyển vào slot (nếu chưa) rồi gia hạn
+    const x: any = o.back ? await (async () => {   // khách vùng lưu: chuyển vào slot (nếu chưa) rồi gia hạn
       const em = String(o.email).toLowerCase();
-      let r1 = await tfFind(em), rn = "";
-      if (r1?.arch) { const mv = await tf({ action: "move", email: em, toRow: row, invited: true }); rn = mv.to || ""; tfCache.clear(); r1 = await tfFind(em); }
+      let r1 = await tfFind(em), rn = "", mvId = "";
+      if (r1?.arch) { const mv = await tf({ action: "move", email: em, toRow: row, invited: true }); rn = mv.to || ""; mvId = mv.actionId || ""; tfCache.clear(); r1 = await tfFind(em); }
       if (!r1?.c || r1.arch) throw new Error("chưa chuyển được khách vào fam");
+      if (mvId) aids.push(mvId);
       const y = await tf({ action: "renewCus", row: r1.c.row, email: r1.c.email, months: o.months, bonusDays: 0, base: o.base || "today", product: o.product || "Youtube" });
       return { ...y, email: em, rn: rn || r1.f?.rn, hsd: y.hsd || y.newHsd };
     })() : await tf({ action: "newOrder", email: o.email, toRow: row, buy: today(), months: o.months, product: o.product || "Youtube", ctv, mailPhu: "", note: L.tuan ? `${L.cv.name} ${ma}` : `bot ${ma}${o.zalo ? " · zalo " + o.zalo : ""}`, finance: true, invited: true, replace: false, price: o.got || o.price }).catch(async (e) => {
@@ -1816,7 +1931,7 @@ Bấm Ghi → ${o.back ? "chuyển khách từ vùng lưu vào fam + gia hạn" 
       if (!r2?.c || r2.arch) throw e;
       return { email: o.email, rn: r2.f.rn, hsd: r2.c.hsd, slow: true };
     });
-    { const L2 = await nfLoad(ma); if (L2) { L2.o.nf = o.nf; L2.o.st = "done"; await L2.save(); } }
+    { const L2 = await nfLoad(ma); if (L2) { L2.o.nf = o.nf; L2.o.st = "done"; if (x.actionId) { L2.o.aids = [...aids, x.actionId]; L2.o.tc = x.tcRow; } await L2.save(); } }
     let sent = 0, bal: number | null = null;
     if (L.tuan) {
       bal = await tdAdd({ at: Date.now(), ma, email: o.email, kind: o.back ? "renew" : "new", months: o.months, price: o.price, hsd: x.hsd, rn: x.rn, via: "bot", product: o.product, ...(o.back ? { old: o.hsd0 } : {}) }, L.cv);
@@ -1833,10 +1948,31 @@ Bấm Ghi → ${o.back ? "chuyển khách từ vùng lưu vào fam + gia hạn" 
     if (x.sync) out.push(x.sync.ok ? "Đã ghi data gốc." : `⚠️ CHƯA ghi data gốc${x.sync.error ? ": " + esc(x.sync.error) : ""} → tab Đồng bộ đẩy lại.`);
     if (L.tuan) out.push(`Công nợ ${L.cv.name}: <b>${money(bal || 0)}</b>${sent ? " · đã báo nhóm" : " · ⚠️ chưa báo được nhóm"}`);
     else out.push(sent ? "Đã nhắn khách qua bot." : "⚠️ Chưa nhắn được khách.");
-    return edit(out.join("\n"));
+    return edit(out.join("\n"), x.actionId ? { inline_keyboard: [[{ text: "↩️ Hoàn tác", callback_data: `nf:u:${ma}` }]] } : undefined);
   } catch (e) {
     const L2 = await nfLoad(ma); if (L2) { delete L2.o.nf; await L2.save(); }
     return edit(`⚠️ Ghi đơn ${esc(ma)} lỗi: ${esc((e as Error).message)}\nChưa chắc đã ghi — xem tab Lịch sử trên Thay Fam trước khi làm lại.`, { inline_keyboard: [[{ text: "↻ Chọn fam lại", callback_data: `nf:r:${ma}` }, { text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }]] });
+  }
+}
+
+/* khách đã gia hạn, vừa mời xong: đang nằm đúng fam đó → đánh dấu đã mời; không thì chuyển sang fam mới */
+async function invDone(ma: string, L: any, row: number, mid: number, ans: (t: string) => any, edit: (t: string, kb?: any) => any) {
+  const o = L.o; o.nf = Date.now(); await L.save(); await ans("Đang ghi…");
+  await edit(`⏳ Đang ghi đã mời ${esc(o.email)}…`).catch(() => {});
+  try {
+    const em = String(o.email).toLowerCase(); tfCache.clear();
+    const r = await tfFind(em); if (!r?.c && !r?.arch) throw new Error("không thấy khách trong Kho");
+    let rn = r.f?.rn || "";
+    if (!r.arch && r.c.row === row) await tf({ action: "markInvited", row, email: r.c.email, force: true });
+    else { const mv = await tf({ action: "move", email: r.c?.email || em, toRow: row, invited: true }); rn = mv.to || ""; }
+    { const L2 = await nfLoad(ma); if (L2) { L2.o.nf = o.nf; L2.o.st = "done"; await L2.save(); } }
+    await db.from("desk_inbox").update({ status: "done", updated_at: new Date().toISOString() }).eq("user_id", await owner()).in("status", ["inbox", "todo", "waiting"]).ilike("title", `Mời ${o.email}%`);
+    const cv = cvByName(o.ctv);
+    const g = cv ? await ctvSay(cv, `✅ <b>${esc(o.email)}</b>: DNC đã mời lại. Báo khách mở Gmail bấm <b>Chấp nhận lời mời</b>.`).catch(() => ({ ok: false })) : null;
+    return edit(`✅ <b>Đã mời</b> <code>${esc(o.email)}</code> → <b>${esc(rn)}</b>${g ? (g.ok ? ` · đã báo nhóm ${cv!.name}` : " · ⚠️ chưa báo được nhóm") : " · nhớ báo khách bấm Chấp nhận lời mời"}`);
+  } catch (e) {
+    const L2 = await nfLoad(ma); if (L2) { delete L2.o.nf; await L2.save(); }
+    return edit(`⚠️ Ghi đã mời ${esc(o.email)} lỗi: ${esc((e as Error).message)}\nXem tab Lịch sử trên Thay Fam trước khi làm lại.`, { inline_keyboard: [[{ text: "↻ Làm lại", callback_data: `nf:r:${ma}` }, { text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }]] });
   }
 }
 
@@ -2037,14 +2173,8 @@ async function tuanAct(b: any, who: "dnc" | "tuan" = "tuan") {
     return { ok: true, st: "mine", rn: r.f.rn, hsd: r.c.hsd, daysLeft: r.c.daysLeft, famDead: r.f.famState?.state === "deleted" };
   }
   if (op === "slots") {
-    const d = await tf({ action: "slots" }), out: any[] = [];
-    for (const f of d.items || []) {
-      if (f.blockedUntil || f.days == null || f.days < 7) continue;
-      const row = (f.rows || []).find((x: any) => x.state === "free");
-      if (row) out.push({ rn: f.rn, owner: f.email, pass: f.pass, twofa: f.twofa, days: f.days, renew: f.renew, row: row.row, used: f.used });
-    }
-    out.sort((a, b2) => b2.days - a.days);
-    return { ok: true, items: out.slice(0, 15) };
+    const { list } = await nfFams(true);
+    return { ok: true, items: list.filter((f) => !f.reuse).slice(0, 15).map((f) => ({ rn: f.rn, owner: f.owner, pass: f.pass, twofa: f.twofa, days: f.days, renew: f.renew, row: f.row, used: f.used })) };
   }
   const product = plus ? "YoutubePlus" : "Youtube";
   if (op === "new") {
@@ -3039,11 +3169,13 @@ const needInvite = (r: any) => !!(r && !r.phuOf && r.c && (r.c.invited === false
 async function pushInvite(email: string, r: any, hsd = "") {
   if (!needInvite(r)) return false;
   const f = r.f || {}, why = r.c.invited === false ? "đang <b>CHƯA MỜI</b>" : `fam ${esc(f.rn)} đang lỗi/Banned`;
-  const txt = `📨 <b>CẦN MỜI NGAY</b> · <code>${esc(email)}</code>
-Đã gia hạn${hsd ? ` → HSD <b>${esc(hsd)}</b>` : ""} nhưng khách ${why}.
-Fam: <b>${esc(f.rn || "—")}</b> · CTV ${esc(normCtv(r.c.ctv))}${f.status ? ` · ${esc(f.status)}` : ""}
-→ Mời trên Thay Fam (Cần mời) rồi bấm <i>Đã mời</i>.`;
-  await say(txt, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam · Cần mời", url: "https://godnc.com/thayfam/" }]] } }).catch(() => {});
+  try {   // thẻ mời ngay trên bot (đã có thẻ đang chờ cho mail này thì thay bằng thẻ mới)
+    const d = await invGet(), em = String(email).toLowerCase();
+    for (const k of Object.keys(d)) if (d[k].email === em && d[k].st === "paid") d[k].st = "cancel";
+    let ma = ""; do { ma = "M" + Math.floor(10000 + Math.random() * 90000); } while (d[ma]);
+    d[ma] = { inv: true, email: em, hsd, ctv: normCtv(r.c.ctv), why: why.replace(/<[^>]+>/g, ""), at: Date.now(), st: "paid" };
+    await invPut(d); await nfAsk(ma);
+  } catch (e) { console.error("invite card", (e as Error).message); await say(`📨 <b>CẦN MỜI NGAY</b> · <code>${esc(email)}</code> — ${why}.`, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam · Cần mời", url: "https://godnc.com/thayfam/" }]] } }).catch(() => {}); }
   try {   // việc trong Desk (shop, hạn hôm nay) — đã có việc mở cho mail này thì thôi
     const uid = await owner(), title = `Mời ${email} (${f.rn || "fam?"}) — gia hạn rồi, chưa mời`;
     const { data: ex } = await db.from("desk_inbox").select("id").eq("user_id", uid).in("status", ["inbox", "todo", "waiting"]).ilike("title", `Mời ${email}%`).limit(1);
@@ -3733,6 +3865,7 @@ async function handle(u: any) {
     return tgAsk(m, q, false);
   }
   if (m.reply_to_message && text && !text.startsWith("/")) {
+    if (await nfReply(m, text)) return;   // thẻ mời: gõ tên fam
     if (await spReply(m, text)) return;   // sửa thẻ đơn
     const c = await tfChatGet().catch(() => null);
     if (c?.ids?.includes(m.reply_to_message.message_id)) return tgAsk(m, text, true);
