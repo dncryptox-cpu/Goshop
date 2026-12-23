@@ -439,6 +439,7 @@
   .td-sec::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--dc, var(--line)); }
   .td-sec .mute { font-weight:400; } .dc-bad { --dc:var(--bad); } .dc-warn { --dc:var(--warn); } .dc-ok { --dc:var(--ok); }
   .td-r { display:grid; grid-template-columns:58px 290px minmax(0,1fr) 66px 84px 112px; gap:12px; align-items:center; min-height:38px; padding:3px 10px; border-top:1px solid var(--line); cursor:pointer; }
+  .td-k { grid-template-columns:58px 290px minmax(0,1fr) 110px 112px; cursor:default; }
   .td-r:hover { background:var(--soft); }
   .td-r b { font-weight:600; font-variant-numeric:tabular-nums; }
   .td-own { display:flex; align-items:center; gap:6px; min-width:0; }
@@ -459,6 +460,7 @@
   @media (max-width:900px){
     .td-top { padding:0 4px 8px; } .td-top input { width:auto; flex:1; min-width:0; font-size:16px; }
     .td-r { grid-template-columns:52px minmax(0,1fr) auto; gap:3px 10px; padding:8px 4px; } .td-x { grid-column:2 / -1; grid-row:3; } .td-x:empty { display:none; }
+    .td-k .td-rw { grid-column:2 / -1; text-align:left; }
     .td-dots { grid-column:2; grid-row:2; } .td-rw { grid-column:3; grid-row:2; text-align:right; } .td-go { grid-column:3; grid-row:1; }
     .td-fi { grid-template-columns:1fr 1fr; margin:2px 0 12px; } .td-fi input { font-size:16px; } .td-fi label:first-child { grid-column:1 / -1; } .td-key { flex-wrap:wrap; padding:10px 4px 0; }
   }
@@ -2529,14 +2531,27 @@
           <div class="td-top"><h2>Hôm nay làm gì</h2><span class="mute" style="font-size:12px" x-show="_allLoading || allStale">đang cập nhật…</span><input type="search" x-model="tdQ" placeholder="Tìm RN, mail…"></div>
           <div class="td-tabs">
             <button class="td-tab" :class="!tdF && 'on'" @click="tdF=''">Tất cả<i x-text="tdL.length"></i></button>
+            <button class="td-tab" x-show="todoXem().length || tdF==='xem'" :class="tdF==='xem' && 'on'" @click="tdF='xem'">Khách xem lại<i x-text="todoXem().length"></i></button>
             <template x-for="k in TD_KINDS" :key="k.id">
               <button class="td-tab" x-show="todoN(k.id)" :class="tdF===k.id && 'on'" @click="tdF=k.id"><span x-text="k.chip"></span><i x-text="todoN(k.id)"></i></button>
             </template>
           </div>
         </div>
         <div class="td-key" x-show="tdL.length"><span class="td-dots"><i></i> còn hạn</span><span class="td-dots"><i class="old"></i> hết hạn</span><span class="td-dots"><i class="no"></i> slot trống</span></div>
-        <div class="empty" x-show="!todoShow().length" x-text="!tdL.length ? 'Đang tải danh sách fam…' : 'Không có fam nào khớp.'"></div>
-        <template x-for="g in todoGroups()" :key="g.id">
+        <div x-show="(!tdF || tdF==='xem') && todoXem().length">
+          <button class="td-sec dc-warn" @click="tdHide = { ...tdHide, xem: !tdHide.xem }" :aria-expanded="todoXemOpen()"><span>Khách còn hạn đã đưa xuống cuối sheet, cần xem lại</span><span class="mute" x-text="todoXem().length + (todoXemOpen() ? '' : '  ▸')"></span></button>
+          <template x-for="k in (todoXemOpen() ? todoXem() : [])" :key="k.id">
+            <div class="td-r td-k">
+              <b x-text="k.rn" title="Fam cũ (chưa có chủ)"></b>
+              <div class="td-own"><span class="ellip cpy" @click="copy(k.email, 'Đã copy email')" title="Bấm để copy" x-text="k.email"></span></div>
+              <div class="td-x" x-text="'CTV ' + (k.ctv || '—') + (k.phu ? ' · ' + k.phu : '') + (k.at ? ' · đang ở ' + k.at : '')"></div>
+              <span class="td-rw" x-text="'HSD ' + k.hsd"></span>
+              <span class="td-go"><button class="td-ed" @click="todoRn(k.email)" title="Tìm khách này ở màn hình chính">↗</button><button class="td-do" :disabled="noteBusy" @click="noteOp('done', k.id)">Xong</button></span>
+            </div>
+          </template>
+        </div>
+        <div class="empty" x-show="tdF==='xem' ? !todoXem().length : !todoShow().length" x-text="!tdL.length ? 'Đang tải danh sách fam…' : 'Không có fam nào khớp.'"></div>
+        <template x-for="g in (tdF==='xem' ? [] : todoGroups())" :key="g.id">
           <div>
             <button class="td-sec" :class="'dc-' + g.c" @click="tdHide = { ...tdHide, [g.id]: !tdHide[g.id] }" :aria-expanded="!todoHid(g)"><span x-text="g.t"></span><span class="mute" x-text="g.rows.length + (todoHid(g) ? '  ▸' : '')"></span></button>
             <template x-for="x in (todoHid(g) ? [] : g.rows)" :key="x.f.stockRow + '|' + x.f.rn">
@@ -3320,7 +3335,7 @@ function app() {
     cmdText: '', cmdF: '', cmdQ: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
-    _allLoading: false, tdL: [], tdQ: '', tdF: '', tdFi: {}, tdHide: { empty: true }, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, gh: { st: {}, busy: false, msg: '', at: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
+    _allLoading: false, tdL: [], tdQ: '', tdF: '', tdFi: {}, tdHide: { empty: true, xem: true }, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, gh: { st: {}, busy: false, msg: '', at: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
     mob: lsGet('tf_mob') === 'cmd' ? 'cmd' : 'rn', mMenu: false, _mY: {},
     view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', dueCtv: '', syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
     slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, wq: [], wqFail: [], wqOpen: false, wqRun: false, wPending: 0, wRetry: null, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
@@ -5765,12 +5780,23 @@ function app() {
     todoNotes() {
       const m = {}, auto = /CHƯA CÀI 2FA|^Mời \d+\/\d+|^Gom mời|🐭|^Chủ fam Cậu/;
       (this.notes || []).forEach(n => {
-        if (n.status !== 'Mở' || n.rn === 'MEMO' || n.type === 'Dư slot') return;
+        if (n.status !== 'Mở' || n.rn === 'MEMO' || n.rn === 'XEMLAI' || n.type === 'Dư slot') return;
         if (n.type === 'Chờ mời' ? !n.dueReached : auto.test(n.text || '')) return;
         const k = String(n.rn || '').toUpperCase().replace(/^RN/, ''); (m[k] = m[k] || []).push(n);
       });
       return m;
     },
+    // khách còn hạn bị dồn xuống cuối sheet vì fam chưa có chủ: ghi chú rn = XEMLAI, "email | hsd | ctv | fam cũ | mail phụ"
+    todoXem() {
+      const q = this.tdQ.trim().toLowerCase(), L = (this.notes || []).filter(n => n.rn === 'XEMLAI' && n.status === 'Mở');
+      if (!L.length) return [];
+      const at = {}; (this.allFams || []).forEach(f => { if (f.email) (f.customers || []).forEach(c => { if (c.email) at[c.email.toLowerCase()] = f.rn; }); });
+      const key = h => String(h || '').split('/').reverse().join('');
+      return L.map(n => { const [email, hsd, ctv, rn, phu] = String(n.text || '').split('|').map(x => x.trim()); return { id: n.id, email, hsd, ctv, rn, phu, at: at[String(email).toLowerCase()] || '' }; })
+        .filter(k => !q || [k.email, k.rn, k.phu, k.ctv].some(v => String(v || '').toLowerCase().includes(q)))
+        .sort((a, b) => String(a.ctv || '').localeCompare(String(b.ctv || '')) || (key(a.hsd) < key(b.hsd) ? 1 : -1));
+    },
+    todoXemOpen() { return this.tdF === 'xem' || !this.tdHide.xem || !!this.tdQ.trim(); },
     todoBuild() {
       const src = this.allFams || this.due || [], nt = this.todoNotes(), out = [];
       src.forEach(f => {
