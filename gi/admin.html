@@ -96,7 +96,7 @@ function render() {
 function tab(k) { if (k === 'topups') A.tpAll = null; if (k === 'orders' || k === 'report') A.ordAll = null; if (k === 'report') A.rep = null; if (k === 'customers' && !A.custLoaded) loadCustList(); A.tab = k; if (k === 'new' && !A.wz) wzReset(); if (k === 'stock') loadStock().then(render); else render(); }
 
 // ---------- 1. Việc cần làm ----------
-const todoN = () => A.orders.filter(o => o.status === 'processing' || o.status === 'unpaid').length + (A.topups || []).length + A.txs.length + ((A.sf && A.sf.waiting) || []).length;
+const todoN = () => A.orders.filter(o => o.status === 'processing' || o.status === 'unpaid').length + (A.topups || []).length + A.txs.length + ((A.sf && A.sf.waiting) || []).length + ((A.sf && A.sf.issues) || []).length;
 const who = id => { const u = (A.users || {})[id]; return u ? esc(u.email) + (u.zalo ? ' · Zalo ' + esc(u.zalo) : '') : ''; };
 function vTodo() {
   const pr = A.orders.filter(o => o.status === 'processing'), un = A.orders.filter(o => o.status === 'unpaid' || o.status === 'expired');
@@ -129,8 +129,8 @@ const SFE = { OUT_OF_STOCK: 'Hết hàng', ALREADY_DONE: 'Đơn đã xử lý', 
 async function sf(a, x, okMsg) { const r = await call('sf_admin', { p_action: a, p_args: x || {} }); if (r && r.error) { toast(SFE[r.error] || r.error); return null; } if (okMsg) toast(okMsg); await refresh(); return r; }
 const sfFrom = o => { const f = ((A.sf && A.sf.from) || {})[o.id]; return f ? ` · <b>${esc(f.shop)}</b> ${esc(f.code)}${f.contact ? ' · ' + esc(f.contact) : ''}` : ''; };
 function vWeb() {
-  const w = (A.sf && A.sf.waiting) || [];
-  return `<div class="h2" style="margin-top:4px">Đơn web chờ tiền <small>${w.length} · thấy tiền có nội dung = mã đơn thì bấm</small></div>` + (w.map(o => `<div class="acard"><div class="hd"><div><b class="mono" style="font-size:17px">${esc(o.code)}</b> · <b class="mono">${vnd(o.price)}</b><br><small>${esc(o.product)} · ${esc(o.label)} · ${ftime(o.created_at)} · khách ${esc(o.contact)}${o.email ? ' · ' + esc(o.email) : ''}</small></div>
+  const w = (A.sf && A.sf.waiting) || [], is = (A.sf && A.sf.issues) || [];
+  return (is.length ? `<div class="h2" style="margin-top:4px">Khách báo lỗi <small>${is.length}</small></div>` + is.map(i => `<div class="acard"><div class="hd"><div><b>${esc(i.product)} · ${esc(i.label)}</b><br><small>${esc(i.shop)} · ${esc(i.code)} · ${esc(i.gi || '')} · ${ftime(i.at)}${i.login ? ' · ' + esc(i.login) : ''}${i.email ? ' · ' + esc(i.email) : ''}</small><p>${esc(i.body)}</p></div></div><div class="act"><button class="btn sm" onclick="sfIssue(${i.id})">Đã xử lý, trả lời</button></div></div>`).join('') : '') + `<div class="h2" style="margin-top:4px">Đơn web chờ tiền <small>${w.length} · thấy tiền có nội dung = mã đơn thì bấm</small></div>` + (w.map(o => `<div class="acard"><div class="hd"><div><b class="mono" style="font-size:17px">${esc(o.code)}</b> · <b class="mono">${vnd(o.price)}</b><br><small>${esc(o.product)} · ${esc(o.label)} · ${ftime(o.created_at)} · khách ${esc(o.contact)}${o.email ? ' · ' + esc(o.email) : ''}</small></div>
     <div class="row-act"><button class="btn sm gold" onclick="if(confirm('Đã nhận đủ ${vnd(o.price)}?'))sf('paid',{code:'${o.code}'},'Đã xác nhận')">Đã nhận tiền</button><button class="btn sm ghost" onclick="if(confirm('Bỏ đơn này?'))sf('drop',{code:'${o.code}'},'Đã bỏ')">Bỏ</button></div></div></div>`).join('') || '<p class="sub">Không có.</p>');
 }
 function vCtv() {
@@ -146,6 +146,7 @@ async function sfKey(has) {
   const h = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(k))); if (!await sf('key', { hash: h })) return;
   const box = $('#sfk'); box.innerHTML = '<div class="act"><button class="btn sm gold">Chép khoá</button><small>Chỉ chép được lúc này. Tải lại trang là mất.</small></div>'; box.querySelector('button').onclick = () => navigator.clipboard.writeText([GI_CONFIG.SUPABASE_URL, GI_CONFIG.SUPABASE_ANON_KEY, k].join('|')).then(() => toast('Đã chép khoá'));
 }
+function sfIssue(id) { const n = prompt('Trả lời (CTV hoặc khách web nhà sẽ đọc):', 'Đã xử lý, đăng nhập lại giúp mình'); if (n) sf('issue', { id, note: n }, 'Đã trả lời'); }
 function sfMoney(id, sign) { const n = prompt(sign > 0 ? 'Nạp bao nhiêu (đ)?' : 'Trừ bao nhiêu (đ)?', ''); if (n === null) return; const v = Math.round(+n); if (!(v > 0)) return toast('Số tiền không hợp lệ'); const note = prompt('Ghi chú (CTV sẽ thấy):', sign > 0 ? 'Nạp cọc' : ''); if (note) sf('money', { shop: id, amount: sign * v, note }, 'Đã cập nhật ví cọc'); }
 async function deliver(id, isEmail) {
   const args = { p_order: id };
