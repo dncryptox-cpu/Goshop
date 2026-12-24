@@ -1,0 +1,29 @@
+# Nối thêm nguồn hàng (API nhà cung cấp)
+
+Thêm ở `godnc.com/gi/admin-moi.html` › Nguồn hàng › + Thêm nguồn hàng. Không cần sửa code, không cần deploy.
+
+- **Giống Đức Vinh (canboso)**: chỉ cần tên + khoá API.
+- **API khác**: địa chỉ API (https) + khoá + đoạn cấu hình JSON (Claude viết từ tài liệu API của nguồn).
+
+Khoá lưu ở `desk_docs` key `sup_keys`, không bao giờ trả về trang. Cấu hình ở `dv_cfg.sups`. Mã món = `<nguồn>_<mã>`; Đức Vinh giữ mã gốc.
+Hàng của nguồn mới **tắt sẵn**, tick món nào bán món đó.
+
+## Mẫu cấu hình JSON
+
+```json
+{
+  "headers": { "Authorization": "Bearer {key}" },
+  "products": { "path": "/items", "ok": "code", "okIs": 0, "list": "data.items", "id": "sku", "name": "title", "price": "cost", "stock": "left", "desc": "note", "emailWhen": { "path": "need", "in": ["email"] } },
+  "buy": { "path": "/buy", "method": "POST", "body": { "sku": "{id}", "qty": "{qty}", "email": "{email}", "ref": "{idem}" }, "ok": "code", "okIs": 0, "msg": "message", "accs": "data.accs", "code": "data.id", "cost": "data.total", "bal": "data.money" },
+  "order": { "path": "/order/{code}", "status": "data.st", "accs": "data.accs" },
+  "balance": { "path": "/me", "ok": "code", "okIs": 0, "value": "data.money" }
+}
+```
+
+- Đường dẫn dữ liệu viết kiểu `a.b.0.c`; `"."` = cả phản hồi. `rate`: nhân giá (vd nguồn tính USD).
+- Biến: `{key}` `{id}` `{qty}` `{email}` `{idem}` `{code}`. Ô trống thì tự bỏ khỏi body.
+- `ok` + `okIs`: trường báo thành công. Không ghi thì chỉ xét mã HTTP 2xx. Nguồn trả 200 cả khi lỗi thì **bắt buộc** ghi.
+- `accs`: danh sách chuỗi `user|pass|ghi chú` (đổi dấu bằng `sep`), hoặc object thì thêm `"acc": { "user": "...", "password": "...", "expiry": "...", "note": "..." }`.
+- `emailWhen`: món nào cần email khách (nâng chính chủ).
+- `order`: cần khi nguồn giao trễ. `status` khớp complete/deliver/success/done/finish = xong; cancel/refund/fail/reject = lỗi.
+- Chưa hỗ trợ: API phải ký (HMAC), đăng nhập lấy token tạm, gửi form thay vì JSON → cần thêm code trong desk-bot (`supProducts/supBuy/supStatus/supBalance`).

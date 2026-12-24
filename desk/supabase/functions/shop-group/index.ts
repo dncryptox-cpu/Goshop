@@ -53,11 +53,13 @@ async function items(): Promise<Item[]> {
     if (p.on === false) continue;
     for (const v of p.vars || []) if (v.price > 0) out.push({ id: `${p.id}.${v.id}`, name: `${p.name} · ${v.label}`, price: v.price, cost: null, stock: v.type === "cap" ? v.stock ?? 0 : null });
   }
-  if (dv.on) for (const p of cache.list || []) {
-    if ((dv.hide || []).includes(p.productId)) continue;
+  // nhiều nguồn hàng: mã "s1_…" thuộc nguồn s1 (dv_cfg.sups), còn lại là Đức Vinh
+  for (const p of cache.list || []) {
+    const sid = /^(s\d+)_/.exec(p.productId)?.[1], sup = sid ? (dv.sups || []).find((x: any) => x.id === sid) : dv;
+    if (!sup?.on || (sid ? !(dv.show || []).includes(p.productId) : (dv.hide || []).includes(p.productId))) continue;
     if (/đức vinh|duc vinh|canboso/i.test(p.name)) continue;
     const cost = +p.price.amount;
-    out.push({ id: "dv." + p.productId, name: String(p.name).replace(/\s+/g, " ").trim(), price: Math.round(cost + (dv.over?.[p.productId]?.m ?? dv.markup ?? 0)), cost, stock: p.availability?.available ?? null });
+    out.push({ id: "dv." + p.productId, name: String(p.name).replace(/\s+/g, " ").trim(), price: Math.round(cost + (dv.over?.[p.productId]?.m ?? sup.markup ?? 0)), cost, stock: p.availability?.available ?? null });
   }
   return out;
 }
