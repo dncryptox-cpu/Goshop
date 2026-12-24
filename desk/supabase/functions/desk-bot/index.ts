@@ -2301,7 +2301,7 @@ async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof li
     if (sr?.result?.message_id) { const d2 = await tdGet(cv); if (d2.orders[ma]) { d2.orders[ma].dmid = sr.result.message_id; await tdPut(d2, cv); } }
     return `✅ <b>${esc(e)}</b>: đã nhận thông tin gia hạn ${pl} ${k.months}th${price ? ` · ${money(price)}` : ""}. DNC gia hạn + mời lại, xong bot báo.${phuT}`;
   }
-  const p: RenewP = { qid: "", li: 0, email: e, months: k.months, base: "old", product: k.product, at: Date.now(), tuan: { mid: m.message_id, price, c: cv.key }, hsd0: r0.c.hsd };
+  const p: RenewP = { ...(phu ? { phu } : {}), qid: "", li: 0, email: e, months: k.months, base: "old", product: k.product, at: Date.now(), tuan: { mid: m.message_id, price, c: cv.key }, hsd0: r0.c.hsd };
   if (renewCard(p, r0).kb) p.qid = await ctvQ(ln, cv);   // hiện cả ở tab Lệnh, không chỉ thẻ Telegram
   // mặc định nối HSD cũ; khách nghỉ >7 ngày rồi mua lại = như đơn mới → tính từ hôm nay (vẫn đổi được trên thẻ)
   const lapsed = r0.c.daysLeft != null && r0.c.daysLeft < -7;
@@ -2363,6 +2363,10 @@ async function tuanEdit(m: any) {
     const k = lineKind(ln), l1 = ln.replace(MAIL, " ");
     if (k && TUAN_ORDER.test(l1) && !TUAN_FIX.test(l1) && !/(?:không|khong|ko|k)\s*gia\s*h[aạ]n/i.test(l1)) want.set(k.email, { k, ln });
   }
+  // đơn ghi theo mail chính nhưng CTV gõ mail phụ → khớp lại, không coi là mail khác
+  const phuBy = new Map<string, string>();   // mail phụ → mail chính
+  for (const r of recs) if (r.x.phu) phuBy.set(String(r.x.phu).toLowerCase(), String(r.x.email).toLowerCase());
+  for (const [ph, em] of phuBy) { const w = want.get(ph); if (w) { want.delete(ph); if (!want.has(em)) want.set(em, w); } }
   if (!recs.length) {   // tin gốc không tạo đơn → xử lý như tin mới
     if (want.size) await say(`✏️ <b>${cv.name} sửa tin</b>:\n${esc(text.slice(0, 500))}`).catch(() => {});
     return tuanHandle(m);
@@ -2414,6 +2418,7 @@ async function tuanEdit(m: any) {
   if (out.length) await ctvSay(cv, out.join("\n\n"), { reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
   // mail mới thêm vào tin, hoặc mail cũ đổi nội dung ("không gia hạn", báo lỗi…) → xử lý như tin mới
   const known = new Set(recs.map((r) => String(r.x.email).toLowerCase()));
+  for (const [ph, em] of phuBy) { known.add(ph); if (redo.has(em)) redo.add(ph); }
   const rest = lines.filter((ln) => { const es = (ln.match(MAIL) || []).map((x) => x.toLowerCase()); return es.some((x) => redo.has(x)) || (!!es.length && !es.some((x) => known.has(x)) && [...want.values()].some((w) => w.ln === ln)); });
   if (rest.length) await tuanHandle({ ...m, text: rest.join("\n"), caption: undefined });
 }
@@ -3264,7 +3269,7 @@ async function spCallback(q: any, a: string, id: string) {
 /* ---------- Gia hạn duyệt ngay trên bot ----------
    Gõ "abc@gmail.com gia hạn 12 tháng" → vào hàng chờ Lệnh như cũ + bot gửi thẻ xem trước HSD mới có nút ✅ Duyệt.
    Bấm Duyệt = đúng như Duyệt trên web (renewCus): HSD bản sao + data gốc + dòng Tài chính, rồi đánh Xong dòng lệnh. */
-type RenewP = { qid: string; li: number; email: string; months: number; base: "old" | "today"; product: string; at: number; done?: string; isNew?: boolean; tuan?: { mid: number; price: number; c?: string }; hsd0?: string; dmid?: number; busy?: number };
+type RenewP = { phu?: string; qid: string; li: number; email: string; months: number; base: "old" | "today"; product: string; at: number; done?: string; isNew?: boolean; tuan?: { mid: number; price: number; c?: string }; hsd0?: string; dmid?: number; busy?: number };
 // khách dính giới hạn đổi gia đình 12 tháng (giống K12_RE trên web Thay Fam)
 const K12_RE = /dính\s*(?:12|1\s*năm)|(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b.{0,40}(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join)|(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join).{0,40}(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b|(?:giới hạn|limit)\s*12|12\s*month/i;
 // "hủy" phải đứng riêng, không tính chữ nằm trong email (vd vothuytien@… có "huy" trong "thuy")
