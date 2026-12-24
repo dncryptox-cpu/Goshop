@@ -2198,7 +2198,7 @@
         </template>
       </section>
       <section x-show="tab==='slots' && !searchOn()">
-        <div class="mute" style="font-size:13px;margin-bottom:10px">Slot = chỗ mời trong 1 mail chủ gia đình; fam không có chủ thì không tính slot. Fam còn ngày dùng xếp trước, fam quá hạn / chưa rõ ngày renew xếp sau.</div>
+        <div class="mute" style="font-size:13px;margin-bottom:10px">Slot = chỗ mời trong 1 mail chủ gia đình; fam không có chủ, quá hạn hoặc không có ngày renew thì không tính slot. Nhiều slot xếp trước.</div>
         <div class="chips">
           <button class="chip" :class="slotFilter==='' && 'on'" @click="slotFilter=''; slotRn=''">Tất cả</button>
           <button class="chip" :class="slotFilter==='free' && 'on'" @click="slotRn=''; slotFilter='free'">Còn slot trống</button>
@@ -2217,7 +2217,7 @@
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:4px;max-height:132px;overflow:auto;margin-top:6px">
               <template x-for="f in slotBase()" :key="'c' + f.rn">
-                <button class="chip" :class="[slotRn===f.rn && 'on', f.free ? 'chip-free' : (f.need ? 'chip-need' : 'chip-full')]" style="font-size:12px" @click="slotRn = slotRn===f.rn ? '' : f.rn" x-text="f.rn + ' · ' + (f.free ? f.free + ' slot trống' : (f.noOwn ? 'chưa có chủ fam' : f.need ? 'cần mời' : 'hết slot')) + ' · ' + slotDaysText(f)"></button>
+                <button class="chip" :class="[slotRn===f.rn && 'on', f.free ? 'chip-free' : (f.need ? 'chip-need' : 'chip-full')]" style="font-size:12px" @click="slotRn = slotRn===f.rn ? '' : f.rn" x-text="f.rn + ' · ' + (f.free ? f.free + ' slot trống' : (f.need ? 'cần mời' : 'hết slot')) + ' · ' + slotDaysText(f)"></button>
               </template>
             </div>
           </div>
@@ -2292,7 +2292,7 @@
               <div class="rn" x-text="f.rn"></div>
               <div class="grow">
                 <div class="mono ellip" x-text="f.email"></div>
-                <div class="mute" style="font-size:13px" x-text="(f.renew ? 'Renew ' + f.renew + ' · ' : '') + slotDaysText(f) + ' · ' + (f.noOwn ? 'chưa có chủ fam' : f.free ? f.free + ' slot trống' : 'hết slot')"></div>
+                <div class="mute" style="font-size:13px" x-text="(f.renew ? 'Renew ' + f.renew + ' · ' : '') + slotDaysText(f) + ' · ' + (f.noSlot ? f.noSlot : f.free ? f.free + ' slot trống' : 'hết slot')"></div>
                 <div class="mute" style="font-size:13px">Pass <span class="mono cp" title="Bấm để copy" @click="copy(f.pass, 'Đã copy pass')" x-text="f.pass || '—'"></span><span x-show="f.twofa"> · 2FA <b class="mono cp" title="Bấm để copy mã" @click="copy(slotOtp[f.rn], 'Đã copy mã 2FA')" x-text="slotOtp[f.rn] || '······'"></b></span> · <a href="https://myaccount.google.com/family/details" target="_blank" rel="noopener">Trang Gia đình ↗</a></div>
               </div>
               <span class="badge" :title="'Lời mời đã gửi trong 7 ngày (tham khảo)'" x-text="'Đã mời ' + f.used + ' lời/7 ngày'"></span>
@@ -4457,7 +4457,7 @@ function app() {
       if (this._slotOptsFor === this.slots) return this._slotOpts;
       const out = [];
       (this.slots || []).forEach(x => {
-        if (x.noOwn || x.blockedUntil || x.days == null || x.days < 7) return;
+        if (x.noSlot || x.blockedUntil || x.days == null || x.days < 7) return;
         const chk = (x.rows || []).some(r => ['joined', 'nojoin', 'ok'].includes(r.state));
         (x.rows || []).forEach(r => { if (['free', 'reuse'].includes(r.state)) out.push({ row: r.row, chk: chk, days: x.days, label: (chk ? '✓ ' : '') + x.rn + ' · còn ' + x.days + ' ngày · ' + (r.state === 'free' ? 'trống' : 'thế ' + r.email + ' (hết hạn)') }); });
       });
@@ -4689,15 +4689,18 @@ function app() {
       catch (e) { this.error = e.message; }
     },
     // Slot = chỗ mời trong 1 mail chủ gia đình. Fam không có mail chủ thì không có slot nào:
-    // không chủ + không khách → bỏ hẳn khỏi danh sách; không chủ mà còn khách → giữ lại để thấy khách, tính 0 slot.
+    // Fam quá ngày renew / không có ngày renew cũng không mời được → 0 slot.
+    // 0 slot mà không còn khách cần mời / chờ kiểm tra → ẩn hẳn; còn thì giữ để không sót khách.
     hasOwner(f) { return String((f || {}).email || '').includes('@'); },
     slotNorm(items) {
       const L = (items || []).map(f => Object.assign(f, { check: false, mark: {}, saving: false }));
       if (!L.some(f => this.hasOwner(f))) return L;   // tài khoản không được xem mail chủ → không đủ căn cứ để lọc
       return L.filter(f => {
-        if (this.hasOwner(f)) return true;
-        f.noOwn = true; f.free = 0; f.rows = (f.rows || []).filter(r => r.email);
-        return f.rows.length > 0;
+        const own = this.hasOwner(f);
+        if (own && f.days != null && f.days >= 0) return true;
+        f.noSlot = own ? 'fam quá hạn / không có ngày renew' : 'chưa có chủ fam';
+        f.free = 0; f.rows = (f.rows || []).filter(r => r.email);
+        return !!(f.need || f.pend || f.late);
       });
     },
     slotDaysText(f) {
@@ -4782,7 +4785,7 @@ function app() {
       const list = [], hidden = [];
       this.slots.forEach(x => {
         if (x.rn === f.rn) return;
-        if (x.noOwn) { hidden.push(x.rn + ' chưa có chủ fam'); return; }
+        if (x.noSlot) { hidden.push(x.rn + ' ' + x.noSlot); return; }
         if (x.blockedUntil) { hidden.push(x.rn + ' chặn mời tới ' + x.blockedUntil); return; }
         const n0 = list.length;
         // Fam đã log vào kiểm tra ít nhất 1 lần (có khách đánh dấu Đã vào / Chưa vào) → chắc chắn hơn, xếp trước
@@ -5090,7 +5093,7 @@ function app() {
       // ưu tiên: fam còn slot trống (nhiều slot trước) → fam có khách cần mời → còn lại; cùng nhóm thì fam còn nhiều ngày dùng trước
       const rank = f => (f.free ? 0 : f.need ? 1 : 2);
       return this.slots.filter(f => (!k || (k === 'free' ? f.free : k === 'need' ? f.need : f.late)) && (!m || (f.days != null && f.days >= m)))
-        .slice().sort((a, b) => rank(a) - rank(b) || !(a.days >= 0 && a.days != null) - !(b.days >= 0 && b.days != null) || (b.free || 0) - (a.free || 0) || (b.days || 0) - (a.days || 0));
+        .slice().sort((a, b) => rank(a) - rank(b) || (b.free || 0) - (a.free || 0) || (b.days || 0) - (a.days || 0));
     },
     stLabel(r) {
       return ({ free: 'Trống', reuse: 'Hết hạn, chưa mời · dùng lại được', need: 'Còn hạn, chưa mời', pending: 'Đã mời ' + (r.hours >= 48 ? Math.floor(r.hours / 24) + ' ngày' : r.hours + 'h') + ', chưa kiểm tra',
@@ -5122,7 +5125,7 @@ function app() {
         });
         this.toast = f.rn + ': ' + inn.length + ' đã vào, ' + out.length + ' chưa vào'; setTimeout(() => this.toast = '', 2000);
         f.mark = {}; f.pend = f.rows.filter(r => r.state === 'pending').length; f.late = f.rows.filter(r => r.state === 'pending' && r.late).length;
-        f.free = f.noOwn ? 0 : f.rows.filter(r => ['free', 'reuse', 'nojoin'].includes(r.state)).length;
+        f.free = f.noSlot ? 0 : f.rows.filter(r => ['free', 'reuse', 'nojoin'].includes(r.state)).length;
         f.check = false;
       } catch (e) { this.error = e.message; }
       f.saving = false;
@@ -5425,7 +5428,7 @@ function app() {
       const lab = { free: 'trống', reuse: 'hết hạn', nojoin: 'chưa vào', pending: 'chờ check' }, me = this.swap && this.swap.f ? this.swap.f.rn : '';
       const out = [];
       (this.slots || []).forEach(x => {
-        if (x.rn === me || x.noOwn || x.blockedUntil || x.days == null || x.days < 7) return;
+        if (x.rn === me || x.noSlot || x.blockedUntil || x.days == null || x.days < 7) return;
         const rs = x.rows.filter(r => lab[r.state] && !(r.state === 'pending' && !(r.hours >= 48)));
         if (!rs.length) return;
         const cnt = {}; rs.forEach(r => { cnt[lab[r.state]] = (cnt[lab[r.state]] || 0) + 1; });
