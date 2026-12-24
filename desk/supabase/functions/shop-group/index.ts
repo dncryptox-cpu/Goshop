@@ -1,4 +1,4 @@
-// Edge Function "shop-group": tự đăng sản phẩm vào kênh Telegram @gostore9 / nhóm Go Shop khi có hàng thêm.
+// Edge Function "shop-group": tự đăng sản phẩm vào kênh Telegram @gostore9 / nhóm Go Shop khi có hàng thêm hoặc DNC hạ giá (giá phải cao hơn giá ĐV).
 // Tách khỏi desk-bot. KHÔNG gọi nhà cung cấp: chỉ đọc danh mục desk-bot đã cập nhật mỗi 10 phút (desk_docs dv_cache, dv_cfg, gi_cat).
 // Tắt "Verify JWT". Dùng chung secrets của project: CUS_BOT_TOKEN, TG_BOT_TOKEN, TF_PASS.
 // Gọi: cron {op:"tick"} kèm header x-key (desk_docs grp_key) · trang godnc.com/gi/admin.html {pass, op}
@@ -11,9 +11,10 @@ const CORS = { "Access-Control-Allow-Origin": "https://godnc.com", "Access-Contr
 const CUS = Deno.env.get("CUS_BOT_TOKEN") || "", DESK = Deno.env.get("TG_BOT_TOKEN") || "";
 
 type Cfg = { on: boolean; chat: string; gap: number; from: number; to: number };
-type State = { snap: Record<string, number>; pend: Record<string, number>; last: Record<string, number>; log: { t: number; n: string; add: number }[]; err?: string; at?: number };
+type State = { snap: Record<string, number>; pend: Record<string, number>; last: Record<string, number>; log: { t: number; n: string; add: number }[]; pr: Record<string, { p: number; a: number; np: boolean }>; promo: Record<string, number>; err?: string; at?: number };
 type Item = { id: string; name: string; price: number; cost: number | null; stock: number | null };
 const CFG: Cfg = { on: false, chat: "@gostore9", gap: 120, from: 7, to: 23 };   // gap: phút tối thiểu giữa 2 lần đăng cùng 1 món; from–to: giờ VN được đăng
+// pr: giá lần trước (p = giá bán, a = phần DNC tự đặt: tiền cộng thêm với hàng ĐV, giá bán với hàng tự bán). promo: chờ đăng giảm giá, giá trị = giá cũ (0 = vừa đặt giá có lời, không gạch giá)
 const MAX_TICK = 3;   // tối đa số bài mỗi lượt 10 phút
 
 let OWNER = "";
@@ -64,11 +65,11 @@ const noProfit = (i: Item) => i.cost != null && i.price <= i.cost;
 
 const ICON: [RegExp, string][] = [[/youtube/i, "▶️"], [/gemini|google/i, "✨"], [/canva/i, "🎨"], [/netflix/i, "🎬"], [/chat\s*gpt|openai/i, "🤖"], [/grok/i, "⚡"], [/claude/i, "🧠"], [/capcut/i, "✂️"], [/autodesk/i, "📐"], [/discord/i, "💬"],
   [/duolingo/i, "🦉"], [/fpt|youku/i, "📺"], [/vpn|kaspersky|\bhma\b/i, "🛡️"], [/microsoft|office|copilot|window/i, "🪟"], [/notion/i, "📝"], [/scribd/i, "📚"], [/zoom/i, "📹"], [/mail|otp/i, "📧"]];
-function post(i: Item, add: number) {
-  const l = [`${(ICON.find(([re]) => re.test(i.name)) || [, "📦"])[1]} <b>${esc(i.name)}</b>`];
+function post(i: Item, add: number, old = 0) {
+  const l = [...(old > i.price ? ["🔥 <b>GIẢM GIÁ</b>"] : []), `${(ICON.find(([re]) => re.test(i.name)) || [, "📦"])[1]} <b>${esc(i.name)}</b>`];
   if (add > 0) l.push(`➕ Thêm: ${add}`);
   if (i.stock != null) l.push(`📦 Tồn kho hiện tại: ${i.stock}`);
-  l.push(`💵 Giá: <b>${money(i.price)}</b>`);
+  l.push(`💵 Giá: ${old > i.price ? `<s>${money(old)}</s> → ` : ""}<b>${money(i.price)}</b>`);
   return l.join("\n");
 }
 /* tìm chỗ đăng được: kênh trước (bot phải là admin có quyền đăng; bài tự hiện ở nhóm liên kết), không được thì nhóm liên kết với kênh.
@@ -95,17 +96,25 @@ async function bots(chat: string) {
   }
   return { token: "", name: "", shop, seen, to: chat as string | number, where: "" };
 }
-async function send(b: { token: string; shop: string; to: string | number }, i: Item, add: number) {
+async function send(b: { token: string; shop: string; to: string | number }, i: Item, add: number, old = 0) {
   const url = `https://t.me/${b.shop}?start=p_${i.id.replace(".", "_")}`;
-  return await tg(b.token, "sendMessage", { chat_id: b.to, text: post(i, add), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", url }]] } });
+  return await tg(b.token, "sendMessage", { chat_id: b.to, text: post(i, add, old), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", url }]] } });
 }
-const stateOf = async (): Promise<State> => ({ snap: {}, pend: {}, last: {}, log: [], ...(await get<Partial<State>>("grp_state", {})) });
-const noted = (s: State, i: Item, add: number) => { s.last[i.id] = Date.now(); delete s.pend[i.id]; s.log = [{ t: Date.now(), n: i.name, add }, ...s.log].slice(0, 20); };
+const stateOf = async (): Promise<State> => ({ snap: {}, pend: {}, last: {}, log: [], pr: {}, promo: {}, ...(await get<Partial<State>>("grp_state", {})) });
+const noted = (s: State, i: Item, add: number) => { s.last[i.id] = Date.now(); delete s.pend[i.id]; delete s.promo[i.id]; s.log = [{ t: Date.now(), n: i.name, add }, ...s.log].slice(0, 20); };
 
 /* cron: so tồn kho với lần trước → phần tăng cộng dồn vào pend → tới lượt thì đăng */
 async function tick() {
   const cfg = { ...CFG, ...(await get<Partial<Cfg>>("grp_cfg", {})) }, s = await stateOf(), list = await items();
   for (const i of list) {
+    // giá: chỉ tính khi DNC tự đổi (giá ĐV tự lên xuống thì không đăng)
+    const w = s.pr[i.id], a = i.cost != null ? i.price - i.cost : i.price, np = noProfit(i);
+    if (cfg.on && w && a !== w.a) {
+      if (w.np && !np) s.promo[i.id] = 0;
+      else if (a < w.a && i.price < w.p && !(i.id in s.promo)) s.promo[i.id] = w.p;
+    }
+    if (np || (s.promo[i.id] > 0 && i.price >= s.promo[i.id])) delete s.promo[i.id];
+    s.pr[i.id] = { p: i.price, a, np };
     if (i.stock == null) continue;
     const old = s.snap[i.id];
     if (cfg.on && old != null && i.stock > old) s.pend[i.id] = (s.pend[i.id] || 0) + i.stock - old;   // món mới thấy lần đầu chỉ ghi mốc
@@ -113,22 +122,24 @@ async function tick() {
     s.snap[i.id] = i.stock;
   }
   for (const id of Object.keys(s.pend)) if (!list.some((i) => i.id === id)) delete s.pend[id];
-  if (!cfg.on) s.pend = {};
+  for (const id of Object.keys(s.promo)) if (!list.some((i) => i.id === id)) delete s.promo[id];
+  if (!cfg.on) { s.pend = {}; s.promo = {}; }
   s.at = Date.now();
   const h = new Date(Date.now() + 7 * 36e5).getUTCHours();
-  const due = cfg.on && h >= cfg.from && h < cfg.to ? list.filter((i) => s.pend[i.id] > 0 && Date.now() - (s.last[i.id] || 0) >= cfg.gap * 60e3).sort((a, b) => (s.last[a.id] || 0) - (s.last[b.id] || 0)).slice(0, MAX_TICK) : [];
+  const due = cfg.on && h >= cfg.from && h < cfg.to ? list.filter((i) => i.stock !== 0 && (i.id in s.promo || (s.pend[i.id] > 0 && Date.now() - (s.last[i.id] || 0) >= cfg.gap * 60e3)))
+    .sort((a, b) => +(b.id in s.promo) - +(a.id in s.promo) || (s.last[a.id] || 0) - (s.last[b.id] || 0)).slice(0, MAX_TICK) : [];
   let n = 0;
   if (due.length) {
     const b = await bots(cfg.chat);
     if (!b.token) s.err = "Chưa có bot nào đăng được vào kênh / nhóm";
     else for (const i of due) {
-      const r = await send(b, i, Math.min(s.pend[i.id], i.stock!));
+      const r = await send(b, i, Math.min(s.pend[i.id] || 0, i.stock ?? 0), s.promo[i.id] || 0);
       if (!r.ok) { s.err = String(r.description); break; }
-      s.err = ""; noted(s, i, s.pend[i.id]); n++;
+      s.err = ""; noted(s, i, s.pend[i.id] || 0); n++;
     }
   }
   await put("grp_state", s);
-  return { ok: true, posted: n, waiting: Object.keys(s.pend).length, err: s.err || "" };
+  return { ok: true, posted: n, waiting: new Set([...Object.keys(s.pend), ...Object.keys(s.promo)]).size, err: s.err || "" };
 }
 async function view(check = true) {
   const cfg = { ...CFG, ...(await get<Partial<Cfg>>("grp_cfg", {})) }, s = await stateOf(), list = await items();
@@ -162,9 +173,9 @@ Deno.serve(async (req) => {
       if (i.stock === 0) return J({ ok: false, error: "món này đang hết hàng" });
       const bt = await bots(cfg.chat);
       if (!bt.token) return J({ ok: false, error: "chưa có bot nào đăng được vào kênh / nhóm" });
-      const r = await send(bt, i, 0);
+      const s = await stateOf(), r = await send(bt, i, 0, s.promo[i.id] || 0);
       if (!r.ok) return J({ ok: false, error: r.description });
-      const s = await stateOf(); noted(s, i, 0); await put("grp_state", s);
+      noted(s, i, 0); await put("grp_state", s);
       return J(await view());
     }
     return J({ ok: false, error: "op?" });
