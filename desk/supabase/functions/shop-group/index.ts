@@ -1,0 +1,164 @@
+// Edge Function "shop-group": tự đăng sản phẩm vào nhóm Telegram Go Shop (@gostore9) khi có hàng thêm.
+// Tách khỏi desk-bot. KHÔNG gọi nhà cung cấp: chỉ đọc danh mục desk-bot đã cập nhật mỗi 10 phút (desk_docs dv_cache, dv_cfg, gi_cat).
+// Tắt "Verify JWT". Dùng chung secrets của project: CUS_BOT_TOKEN, TG_BOT_TOKEN, TF_PASS.
+// Gọi: cron {op:"tick"} kèm header x-key (desk_docs grp_key) · trang godnc.com/gi/admin.html {pass, op}
+// desk_docs settings: grp_cfg = cài đặt, grp_state = tồn kho lần trước + nhật ký đăng.
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default);
+const OWNER_EMAIL = (Deno.env.get("DESK_OWNER_EMAIL") || "dncryptox@gmail.com").toLowerCase();
+const CORS = { "Access-Control-Allow-Origin": "https://godnc.com", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "content-type" };
+const CUS = Deno.env.get("CUS_BOT_TOKEN") || "", DESK = Deno.env.get("TG_BOT_TOKEN") || "";
+
+type Cfg = { on: boolean; chat: string; gap: number; from: number; to: number };
+type State = { snap: Record<string, number>; pend: Record<string, number>; last: Record<string, number>; log: { t: number; n: string; add: number }[]; err?: string; at?: number };
+type Item = { id: string; name: string; price: number; cost: number | null; stock: number | null };
+const CFG: Cfg = { on: false, chat: "@gostore9", gap: 120, from: 7, to: 23 };   // gap: phút tối thiểu giữa 2 lần đăng cùng 1 món; from–to: giờ VN được đăng
+const MAX_TICK = 3;   // tối đa số bài mỗi lượt 10 phút
+
+let OWNER = "";
+async function owner() {
+  if (OWNER) return OWNER;
+  for (let page = 1; page <= 5; page++) {
+    const { data, error } = await db.auth.admin.listUsers({ page, perPage: 200 });
+    if (error) throw new Error(error.message);
+    const u = data.users.find((x) => (x.email || "").toLowerCase() === OWNER_EMAIL);
+    if (u) return (OWNER = u.id);
+    if (data.users.length < 200) break;
+  }
+  throw new Error("không thấy tài khoản Desk");
+}
+async function get<T>(key: string, def: T): Promise<T> {
+  const { data, error } = await db.from("desk_docs").select("data").eq("user_id", await owner()).eq("kind", "settings").eq("key", key).maybeSingle();
+  if (error) throw new Error(error.message);   // lỗi đọc mà coi như trống → đăng nhầm hàng loạt
+  return (data?.data as T) ?? def;
+}
+async function put(key: string, data: unknown) {
+  const { error } = await db.from("desk_docs").upsert({ user_id: await owner(), kind: "settings", key, data, updated_at: new Date().toISOString() }, { onConflict: "user_id,kind,key" });
+  if (error) throw new Error(error.message);
+}
+async function tg(token: string, method: string, body: Record<string, unknown>) {
+  const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return await r.json().catch(() => ({ ok: false, description: "HTTP " + r.status }));
+}
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const money = (n: number) => n.toLocaleString("vi-VN") + "đ";
+
+/* hàng đang bán, giá khách lẻ — cùng công thức với desk-bot (dvAdd / giCatalog) */
+async function items(): Promise<Item[]> {
+  const [cache, dv, gi] = await Promise.all([get<any>("dv_cache", {}), get<any>("dv_cfg", {}), get<any>("gi_cat", {})]);
+  const out: Item[] = [];
+  for (const p of gi.cat || []) {
+    if (p.on === false) continue;
+    for (const v of p.vars || []) if (v.price > 0) out.push({ id: `${p.id}.${v.id}`, name: `${p.name} · ${v.label}`, price: v.price, cost: null, stock: v.type === "cap" ? v.stock ?? 0 : null });
+  }
+  if (dv.on) for (const p of cache.list || []) {
+    if ((dv.hide || []).includes(p.productId)) continue;
+    if (/đức vinh|duc vinh|canboso/i.test(p.name)) continue;
+    const cost = +p.price.amount;
+    out.push({ id: "dv." + p.productId, name: String(p.name).replace(/\s+/g, " ").trim(), price: Math.round(cost + (dv.over?.[p.productId]?.m ?? dv.markup ?? 0)), cost, stock: p.availability?.available ?? null });
+  }
+  return out;
+}
+const noProfit = (i: Item) => i.cost != null && i.price <= i.cost;
+
+const ICON: [RegExp, string][] = [[/youtube/i, "▶️"], [/gemini|google/i, "✨"], [/canva/i, "🎨"], [/netflix/i, "🎬"], [/chat\s*gpt|openai/i, "🤖"], [/grok/i, "⚡"], [/claude/i, "🧠"], [/capcut/i, "✂️"], [/autodesk/i, "📐"], [/discord/i, "💬"],
+  [/duolingo/i, "🦉"], [/fpt|youku/i, "📺"], [/vpn|kaspersky|\bhma\b/i, "🛡️"], [/microsoft|office|copilot|window/i, "🪟"], [/notion/i, "📝"], [/scribd/i, "📚"], [/zoom/i, "📹"], [/mail|otp/i, "📧"]];
+function post(i: Item, add: number) {
+  const l = [`${(ICON.find(([re]) => re.test(i.name)) || [, "📦"])[1]} <b>${esc(i.name)}</b>`];
+  if (add > 0) l.push(`➕ Thêm: ${add}`);
+  if (i.stock != null) l.push(`📦 Tồn kho hiện tại: ${i.stock}`);
+  l.push(`💵 Giá: <b>${money(i.price)}</b>`);
+  return l.join("\n");
+}
+/* bot nào đang ở trong nhóm: ưu tiên bot bán hàng, không có thì dùng bot Desk. Nút Mua ngay luôn mở bot bán hàng. */
+async function bots(chat: string) {
+  if (!CUS) throw new Error("thiếu CUS_BOT_TOKEN");
+  const shop = await tg(CUS, "getMe", {});
+  if (!shop.ok) throw new Error("bot bán hàng: " + shop.description);
+  const seen: Record<string, string> = {};
+  for (const t of [CUS, DESK]) {
+    if (!t) continue;
+    const me = t === CUS ? shop : await tg(t, "getMe", {});
+    const m = await tg(t, "getChatMember", { chat_id: chat, user_id: me.result?.id });
+    const st = m.ok ? m.result.status : "lỗi: " + m.description;
+    seen["@" + me.result?.username] = st;
+    if (m.ok && (["member", "administrator", "creator"].includes(st) || (st === "restricted" && m.result.can_send_messages))) return { token: t, name: "@" + me.result.username, shop: shop.result.username as string, seen };
+  }
+  return { token: "", name: "", shop: shop.result.username as string, seen };
+}
+async function send(b: { token: string; shop: string }, chat: string, i: Item, add: number) {
+  const url = `https://t.me/${b.shop}?start=p_${i.id.replace(".", "_")}`;
+  return await tg(b.token, "sendMessage", { chat_id: chat, text: post(i, add), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", url }]] } });
+}
+const stateOf = async (): Promise<State> => ({ snap: {}, pend: {}, last: {}, log: [], ...(await get<Partial<State>>("grp_state", {})) });
+const noted = (s: State, i: Item, add: number) => { s.last[i.id] = Date.now(); delete s.pend[i.id]; s.log = [{ t: Date.now(), n: i.name, add }, ...s.log].slice(0, 20); };
+
+/* cron: so tồn kho với lần trước → phần tăng cộng dồn vào pend → tới lượt thì đăng */
+async function tick() {
+  const cfg = { ...CFG, ...(await get<Partial<Cfg>>("grp_cfg", {})) }, s = await stateOf(), list = await items();
+  for (const i of list) {
+    if (i.stock == null) continue;
+    const old = s.snap[i.id];
+    if (cfg.on && old != null && i.stock > old) s.pend[i.id] = (s.pend[i.id] || 0) + i.stock - old;   // món mới thấy lần đầu chỉ ghi mốc
+    if (i.stock <= 0 || noProfit(i)) delete s.pend[i.id];
+    s.snap[i.id] = i.stock;
+  }
+  for (const id of Object.keys(s.pend)) if (!list.some((i) => i.id === id)) delete s.pend[id];
+  if (!cfg.on) s.pend = {};
+  s.at = Date.now();
+  const h = new Date(Date.now() + 7 * 36e5).getUTCHours();
+  const due = cfg.on && h >= cfg.from && h < cfg.to ? list.filter((i) => s.pend[i.id] > 0 && Date.now() - (s.last[i.id] || 0) >= cfg.gap * 60e3).sort((a, b) => (s.last[a.id] || 0) - (s.last[b.id] || 0)).slice(0, MAX_TICK) : [];
+  let n = 0;
+  if (due.length) {
+    const b = await bots(cfg.chat);
+    if (!b.token) s.err = "Chưa có bot nào đăng được trong nhóm";
+    else for (const i of due) {
+      const r = await send(b, cfg.chat, i, Math.min(s.pend[i.id], i.stock!));
+      if (!r.ok) { s.err = String(r.description); break; }
+      s.err = ""; noted(s, i, s.pend[i.id]); n++;
+    }
+  }
+  await put("grp_state", s);
+  return { ok: true, posted: n, waiting: Object.keys(s.pend).length, err: s.err || "" };
+}
+async function view(check = true) {
+  const cfg = { ...CFG, ...(await get<Partial<Cfg>>("grp_cfg", {})) }, s = await stateOf(), list = await items();
+  let bot: unknown = null;
+  if (check) { const b = await bots(cfg.chat); bot = { name: b.name, shop: "@" + b.shop, seen: b.seen }; }
+  return { ok: true, cfg, bot, err: s.err || "", log: s.log, items: list.map((i) => ({ id: i.id, name: i.name, price: i.price, stock: i.stock, np: noProfit(i), last: s.last[i.id] || 0 })) };
+}
+
+Deno.serve(async (req) => {
+  const J = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  if (req.method !== "POST") return J({ ok: false }, 405);
+  try {
+    const b = await req.json().catch(() => ({})), pass = Deno.env.get("TF_PASS") || "", hk = req.headers.get("x-key") || "";
+    const admin = !!pass && b.pass === pass;
+    const cron = !admin && !!hk && hk === (await get<{ k?: string }>("grp_key", {})).k;
+    if (!admin && !cron) return J({ ok: false, error: "sai mật khẩu" }, 403);
+    if (b.op === "tick") return J(await tick());
+    if (b.op === "get") return J(await view());
+    if (!admin) return J({ ok: false, error: "Chỉ admin" }, 403);
+    if (b.op === "set") {
+      const c = { ...CFG, ...(await get<Partial<Cfg>>("grp_cfg", {})) };
+      if (typeof b.on === "boolean") c.on = b.on;
+      if (b.gap != null) c.gap = Math.max(10, Math.min(1440, Math.round(+b.gap) || CFG.gap));
+      await put("grp_cfg", c);
+      return J(await view());
+    }
+    if (b.op === "post") {   // đăng tay 1 món
+      const cfg = { ...CFG, ...(await get<Partial<Cfg>>("grp_cfg", {})) }, i = (await items()).find((x) => x.id === b.id);
+      if (!i) return J({ ok: false, error: "không thấy sản phẩm" });
+      if (i.stock === 0) return J({ ok: false, error: "món này đang hết hàng" });
+      const bt = await bots(cfg.chat);
+      if (!bt.token) return J({ ok: false, error: "chưa có bot nào đăng được trong nhóm" });
+      const r = await send(bt, cfg.chat, i, 0);
+      if (!r.ok) return J({ ok: false, error: r.description });
+      const s = await stateOf(); noted(s, i, 0); await put("grp_state", s);
+      return J(await view());
+    }
+    return J({ ok: false, error: "op?" });
+  } catch (e) { console.error(e); return J({ ok: false, error: (e as Error).message }, 500); }
+});

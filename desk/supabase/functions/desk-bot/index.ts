@@ -2500,6 +2500,15 @@ async function cusHandle(u: any) {
     }
   }
   const startKb = cusMenu(cfg);
+  // nút "Mua ngay" ở nhóm Go Shop (function shop-group): t.me/<bot>?start=p_<sp>_<goi> → mở thẳng món đó
+  { const pm = text.match(/^\/start p_(\w+)$/);
+    if (pm && sellReady(cfg)) {
+      const pk = cfg.sell.packs.find((p) => p.price > 0 && p.id === pm[1].replace("_", "."));
+      const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0);
+      if (!pk) return csay(chat, "Món này không còn bán, bạn bấm 🛒 Mua hàng để xem món khác nhé.", startKb);
+      await csay(chat, "👇 Món bạn vừa chọn:", startKb);
+      const d = cusDetail(cfg, pk); return csay(chat, d.text, { reply_markup: d.kb });
+    } }
   if ((!text && !m.photo?.length) || /^\/(start|help)\b/i.test(text)) return csay(chat, T(cfg, "start"), startKb);
   if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu") + (cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), { reply_markup: prodKb(cfg) }); }
   if (/^\/don\b/i.test(text) || text === "📋 Đơn của tôi") return cusOrders(cfg, await cusGet(), chat);

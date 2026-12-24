@@ -195,6 +195,7 @@ function vProducts() {
     <button class="btn gold" onclick="tab('new')">+ Thêm sản phẩm</button></div>`;
   h += own.map(pCard).join('') || '<p class="sub">Chưa có sản phẩm tự bán.</p>';
   h += dvPanel(own, dvp);
+  h += grpPanel();
   return h;
 }
 function pCard(p) {
@@ -626,6 +627,38 @@ function dvPanel(own, dvp) {
     <details style="margin-top:8px"><summary style="cursor:pointer">${dvp.length} sản phẩm ĐV trên cửa hàng web</summary><div class="row-act" style="margin:8px 0"><button class="btn sm" onclick="dvSyncNow()">Đồng bộ ngay</button></div>
     ${dvp.map(p => `<div class="dvrow">${logo(p, 'sm')}<b>${esc(p.name)}</b><span>${p.variants.filter(v => v.is_active).length}/${p.variants.length} gói đang bán · từ <b class="mono">${vnd(Math.min(...p.variants.map(v => v.price)))}</b></span>
       <button class="sw-btn ${p.is_active ? 'on' : ''}" onclick="toggleProduct('${p.id}',${!p.is_active})">${p.is_active ? 'Đang bán' : 'Đã ẩn'}</button></div>`).join('')}</details>
+  </div>`;
+}
+// ---------- 📣 Tự đăng hàng vào nhóm Telegram Go Shop (Edge Function shop-group) ----------
+async function grpApi(op, extra) {
+  let pass = localStorage.getItem('gi_tf_pass');
+  if (!pass) { pass = prompt('Mật khẩu Thay Fam (chỉ hỏi 1 lần):') || ''; if (!pass) throw new Error('Chưa nhập mật khẩu'); localStorage.setItem('gi_tf_pass', pass); }
+  const r = await fetch('https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/shop-group', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pass, op, ...(extra || {}) }) }).then(x => x.json());
+  if (!r.ok) { if (/mật khẩu/i.test(r.error || '')) localStorage.removeItem('gi_tf_pass'); throw new Error(r.error || 'Lỗi'); }
+  return r;
+}
+async function grpDo(op, extra, msg) {
+  if (A.grpBusy) return; A.grpBusy = true;
+  try { A.grp = await grpApi(op, extra); A.grpErr = ''; if (msg) toast(msg); } catch (e) { if (op === 'get') A.grpErr = e.message; else toast('Lỗi: ' + e.message); }
+  A.grpBusy = false; render();
+}
+function grpPost(id) { const i = A.grp.items.find(x => x.id === id); if (i && confirm('Đăng vào nhóm Go Shop?\n' + i.name + ' · ' + vnd(i.price))) grpDo('post', { id }, 'Đã đăng vào nhóm'); }
+function grpPanel() {
+  const g = A.grp;
+  if (!g) return `<div class="dvsec"><b>📣 Đăng vào nhóm Go Shop</b> <button class="btn sm" onclick="grpDo('get')">Mở</button> ${A.grpErr ? `<span style="color:#FDBA8C">${esc(A.grpErr)}</span>` : ''}</div>`;
+  const np = g.items.filter(i => i.np), when = t => new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+  return `<div class="dvsec">
+    <div class="row-act" style="flex-wrap:wrap;gap:10px;align-items:center"><b>📣 Đăng vào nhóm Go Shop</b>
+      <button class="sw-btn ${g.cfg.on ? 'on' : ''}" onclick="grpDo('set',{on:${!g.cfg.on}},'${g.cfg.on ? 'Đã tắt tự đăng' : 'Đã bật tự đăng'}')">${g.cfg.on ? 'Đang tự đăng' : 'Đang tắt'}</button>
+      <span>${g.bot && g.bot.name ? 'Bot đăng: ' + esc(g.bot.name) : '<span style="color:#FDBA8C">Chưa có bot nào trong nhóm đăng được</span>'}</span></div>
+    <p class="sub" style="margin:6px 0">Kho có thêm hàng là bot tự đăng, từ ${g.cfg.from}h đến ${g.cfg.to}h. Hàng về ban đêm thì sáng đăng.</p>
+    <div class="row-act" style="flex-wrap:wrap;gap:6px;align-items:center"><small>Cùng một món cách nhau ít nhất</small><input class="inp mono" style="width:80px" inputmode="numeric" id="grp-gap" value="${g.cfg.gap}"><small>phút</small><button class="btn sm" onclick="grpDo('set',{gap:dvN($('#grp-gap').value)},'Đã lưu')">Lưu</button></div>
+    ${g.err ? `<p style="color:#FDBA8C;font-size:13px">Lỗi lần đăng gần nhất: ${esc(g.err)}</p>` : ''}
+    ${np.length ? `<p style="color:#FDBA8C;font-size:13px">${np.length} món đang bán bằng giá vốn nên không tự đăng: ${np.map(i => esc(i.name)).join(' · ')}. Đặt giá ở mục Hàng Đức Vinh phía trên.</p>` : ''}
+    <details style="margin-top:8px" ${A.grpOpen ? 'open' : ''} ontoggle="A.grpOpen=this.open"><summary style="cursor:pointer">Đăng tay từng món (${g.items.length})</summary>
+      ${g.items.map(i => `<div class="dvrow"><b style="flex:1;min-width:0">${esc(i.name)}<br><small style="font-weight:400;color:var(--dim)">${vnd(i.price)} · ${i.stock == null ? 'không giới hạn' : 'còn ' + i.stock}${i.last ? ' · đăng ' + when(i.last) : ''}</small></b>
+        <button class="btn sm" style="width:auto;flex:none" ${i.stock === 0 ? 'disabled' : ''} onclick="grpPost('${i.id}')">${i.stock === 0 ? 'Hết' : 'Đăng'}</button></div>`).join('')}</details>
+    ${g.log.length ? `<details style="margin-top:8px"><summary style="cursor:pointer">Đã đăng gần đây</summary>${g.log.map(l => `<div class="dvrow"><b style="flex:1;min-width:0;font-weight:400">${esc(l.n)}</b><small>${l.add ? '+' + l.add + ' · ' : ''}${when(l.t)}</small></div>`).join('')}</details>` : ''}
   </div>`;
 }
 async function dvRetry(id) { await call('dv_retry', { p_order: id }); toast('Đã gửi lại cho bot · đợi vài giây rồi tải lại'); setTimeout(refresh, 6000); }
