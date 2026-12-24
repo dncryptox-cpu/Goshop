@@ -507,7 +507,7 @@ function tab(k, silent) {
   if (k !== 'products') A.ed = {};
   if (k === 'topups') A.tpAll = null; if (k === 'orders' || k === 'report') A.ordAll = null; if (k === 'report') A.rep = null; if (k === 'customers' && !A.custLoaded) loadCustList();
   if (!silent && k !== A.tab) history.pushState(null, '', '#' + k);
-  mMenu(false); A.tab = k; if (k === 'new' && !A.wz) wzReset(); if (k === 'tele') grpDo('get'); if ((k === 'products' || k === 'sources') && !A.dv) dvLoad(); render(); window.scrollTo(0, 0); return true;
+  mMenu(false); A.tab = k; if (k === 'new' && !A.wz) wzReset(); if (k === 'tele') { grpDo('get'); proDo('promo_get'); } if ((k === 'products' || k === 'sources') && !A.dv) dvLoad(); render(); window.scrollTo(0, 0); return true;
 }
 async function reloadAll() { toast('Đang tải lại…'); await Promise.all([refresh(), dvLoad()]); }
 
@@ -713,13 +713,21 @@ async function dupPick(g, pick) {
 // ================= ĐĂNG TELEGRAM =================
 async function grpDo(op, extra, msg) { if (A.grpBusy) return; A.grpBusy = true; try { A.grp = await api(GRP_API, op, extra); A.grpErr = ''; if (msg) toast(msg); } catch (e) { if (op === 'get') A.grpErr = e.message; else toast('Lỗi: ' + e.message); } A.grpBusy = false; if (A.tab === 'tele') render(); }
 function grpPost(id) { const i = A.grp.items.find(x => x.id === id); if (i && confirm('Đăng lên Telegram Go Shop?\n' + i.name + ' · ' + vnd(i.price))) grpDo('post', { id }, 'Đã đăng'); }
+async function proDo(op, extra, msg) { try { A.pro = await api(DV_API, op, extra); if (msg) toast(msg); } catch (e) { if (op !== 'promo_get') toast('Lỗi: ' + e.message); } if (A.tab === 'tele') render(); }
+function vPro() {   // giới thiệu shop trên bot khách: 2 công tắc + số liệu 14 ngày
+  const p = A.pro; if (!p || !p.sum) return ''; const s = p.sum, n = k => s[k] || 0;
+  const sw = (k, t, d) => `<div class="dvrow"><div class="grow"><b>${t}</b><br><small>${d}</small></div><button class="sw ${p[k] ? 'on' : ''}" role="switch" aria-checked="${p[k]}" aria-label="${t}" onclick="proDo('promo_set',{${k}:${!p[k]}},'${p[k] ? 'Đã tắt' : 'Đã bật'}')"></button></div>`;
+  return `<section class="acard"><b>Giới thiệu trên bot khách</b>${sw('foot', 'Dòng nhỏ dưới tin vui', 'Fix xong, giao hàng, gia hạn xong. Mỗi khách 14 ngày một lần.')}${sw('push', 'Báo giảm giá', 'Chỉ khách tự bấm nhận, tối đa 1 tin mỗi tuần. Đang có ' + p.subs + '/' + p.users + ' khách nhận.')}
+    <div class="hrow"><small>14 ngày qua</small></div>${[['Mở lời chào', n('start')], ['Bấm xem hàng từ lời chào', n('shop')], ['Thấy dòng nhỏ / bấm xem giá', n('foot') + ' / ' + n('foot_click')], ['Bấm Mua ngay từ kênh', n('channel')], ['Bật / tắt báo giảm giá', n('sub') + ' / ' + n('unsub')], ['Tin giảm giá đã gửi', n('push')]].map(([a, b]) => `<div class="hrow"><span>${a}</span><b class="mono">${b}</b></div>`).join('')}
+    <small>Sửa câu chữ ở Thay Fam › Bot khách.</small></section>`;
+}
 function vTele() {
   const g = A.grp; if (!g) return passBox() + (A.grpErr ? `<div class="note bad">${esc(A.grpErr)} <button class="btn sm" onclick="grpDo('get')">Thử lại</button></div>` : '<p class="sub">Đang tải…</p>');
   const when = t => ftime(new Date(t).toISOString()), q = words2(A.gQ), l = g.items.filter(i => !q || words2(i.name).includes(q));
   return `<section class="acard"><div class="hd"><div><b>Tự đăng</b><br><small>Khi kho có thêm hàng hoặc bạn hạ giá, từ ${g.cfg.from}h đến ${g.cfg.to}h. Món chưa có lời không tự đăng.</small></div><button class="sw ${g.cfg.on ? 'on' : ''}" role="switch" aria-checked="${!!g.cfg.on}" aria-label="Tự đăng Telegram" onclick="grpDo('set',{on:${!g.cfg.on}},'${g.cfg.on ? 'Đã tắt tự đăng' : 'Đã bật tự đăng'}')"></button></div>
       <div class="act"><small>Bài hàng về của cùng một món cách nhau ít nhất</small><input class="inp mono" style="flex:none;width:80px" inputmode="numeric" id="grp-gap" value="${g.cfg.gap}" aria-label="Số phút"><small>phút</small><button class="btn sm" onclick="grpDo('set',{gap:numOf($('#grp-gap').value)},'Đã lưu')">Lưu</button></div>
       ${g.bot && g.bot.name ? `<p class="sub" style="margin:10px 0 0">${esc(g.bot.name)} đăng vào ${esc(g.bot.where || '')}</p>` : '<div class="note bad" style="margin:10px 0 0">Chưa có bot nào đăng được vào kênh / nhóm</div>'}${g.err ? `<div class="note bad" style="margin:10px 0 0">Lỗi lần đăng gần nhất: ${esc(g.err)}</div>` : ''}</section>
-    <div class="split"><section class="pane"><div class="ph"><b>Đăng tay</b></div><input class="inp" id="gq" type="search" placeholder="Tìm món" value="${esc(A.gQ || '')}" oninput="A.gQ=this.value;clearTimeout(A._gq);A._gq=setTimeout(()=>{render();const i=$('#gq');i.focus();i.setSelectionRange(99,99)},220)" style="margin-bottom:6px">${l.map(i => `<div class="dvrow"><div class="grow">${esc(i.name)}<br><small>${vnd(i.price)} · ${i.stock == null ? 'không giới hạn' : 'còn ' + i.stock}${i.np ? ' · <span style="color:var(--warn)">chưa có lời</span>' : ''}${i.last ? ' · đăng ' + when(i.last) : ''}</small></div><button class="btn sm" ${i.stock === 0 ? 'disabled' : ''} onclick="grpPost('${esc(i.id)}')">${i.stock === 0 ? 'Hết' : 'Đăng'}</button></div>`).join('')}</section>
+    ${vPro()}<div class="split"><section class="pane"><div class="ph"><b>Đăng tay</b></div><input class="inp" id="gq" type="search" placeholder="Tìm món" value="${esc(A.gQ || '')}" oninput="A.gQ=this.value;clearTimeout(A._gq);A._gq=setTimeout(()=>{render();const i=$('#gq');i.focus();i.setSelectionRange(99,99)},220)" style="margin-bottom:6px">${l.map(i => `<div class="dvrow"><div class="grow">${esc(i.name)}<br><small>${vnd(i.price)} · ${i.stock == null ? 'không giới hạn' : 'còn ' + i.stock}${i.np ? ' · <span style="color:var(--warn)">chưa có lời</span>' : ''}${i.last ? ' · đăng ' + when(i.last) : ''}</small></div><button class="btn sm" ${i.stock === 0 ? 'disabled' : ''} onclick="grpPost('${esc(i.id)}')">${i.stock === 0 ? 'Hết' : 'Đăng'}</button></div>`).join('')}</section>
     <section class="pane"><div class="ph"><b>Đã đăng gần đây</b></div>${g.log.map(x => `<div class="dvrow"><span class="grow">${esc(x.n)}</span><small>${x.add ? '+' + x.add + ' · ' : ''}${when(x.t)}</small></div>`).join('') || '<div class="empty">Chưa có bài nào.</div>'}</section></div>`;
 }
 

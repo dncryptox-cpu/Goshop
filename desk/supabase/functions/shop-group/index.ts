@@ -11,7 +11,7 @@ const CORS = { "Access-Control-Allow-Origin": "https://godnc.com", "Access-Contr
 const CUS = Deno.env.get("CUS_BOT_TOKEN") || "", DESK = Deno.env.get("TG_BOT_TOKEN") || "";
 
 type Cfg = { on: boolean; chat: string; gap: number; from: number; to: number };
-type State = { snap: Record<string, number>; pend: Record<string, number>; last: Record<string, number>; log: { t: number; n: string; add: number }[]; pr: Record<string, { p: number; a: number; np: boolean }>; promo: Record<string, number>; err?: string; at?: number };
+type State = { snap: Record<string, number>; pend: Record<string, number>; last: Record<string, number>; log: { t: number; n: string; add: number }[]; pr: Record<string, { p: number; a: number; np: boolean }>; promo: Record<string, number>; drops: { t: number; id: string; old: number }[]; err?: string; at?: number };
 type Item = { id: string; name: string; price: number; cost: number | null; stock: number | null };
 const CFG: Cfg = { on: false, chat: "@gostore9", gap: 120, from: 7, to: 23 };   // gap: phút tối thiểu giữa 2 lần đăng cùng 1 món; from–to: giờ VN được đăng
 // pr: giá lần trước (p = giá bán, a = phần DNC tự đặt: tiền cộng thêm với hàng ĐV, giá bán với hàng tự bán). promo: chờ đăng giảm giá, giá trị = giá cũ (0 = vừa đặt giá có lời, không gạch giá)
@@ -102,7 +102,7 @@ async function send(b: { token: string; shop: string; to: string | number }, i: 
   const url = `https://t.me/${b.shop}?start=p_${i.id.replace(".", "_")}`;
   return await tg(b.token, "sendMessage", { chat_id: b.to, text: post(i, add, old), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", url }]] } });
 }
-const stateOf = async (): Promise<State> => ({ snap: {}, pend: {}, last: {}, log: [], pr: {}, promo: {}, ...(await get<Partial<State>>("grp_state", {})) });
+const stateOf = async (): Promise<State> => ({ snap: {}, pend: {}, last: {}, log: [], pr: {}, promo: {}, drops: [], ...(await get<Partial<State>>("grp_state", {})) });
 const noted = (s: State, i: Item, add: number) => { s.last[i.id] = Date.now(); delete s.pend[i.id]; delete s.promo[i.id]; s.log = [{ t: Date.now(), n: i.name, add }, ...s.log].slice(0, 20); };
 
 /* cron: so tồn kho với lần trước → phần tăng cộng dồn vào pend → tới lượt thì đăng */
@@ -113,7 +113,7 @@ async function tick() {
     const w = s.pr[i.id], a = i.cost != null ? i.price - i.cost : i.price, np = noProfit(i);
     if (cfg.on && w && a !== w.a) {
       if (w.np && !np) s.promo[i.id] = 0;
-      else if (a < w.a && i.price < w.p && !(i.id in s.promo)) s.promo[i.id] = w.p;
+      else if (a < w.a && i.price < w.p) { if (!(i.id in s.promo)) s.promo[i.id] = w.p; s.drops.push({ t: Date.now(), id: i.id, old: w.p }); }   // drops: desk-bot đọc để báo khách đã bấm 🔔
     }
     if (np || (s.promo[i.id] > 0 && i.price >= s.promo[i.id])) delete s.promo[i.id];
     s.pr[i.id] = { p: i.price, a, np };
@@ -126,6 +126,7 @@ async function tick() {
   for (const id of Object.keys(s.pend)) if (!list.some((i) => i.id === id)) delete s.pend[id];
   for (const id of Object.keys(s.promo)) if (!list.some((i) => i.id === id)) delete s.promo[id];
   if (!cfg.on) { s.pend = {}; s.promo = {}; }
+  s.drops = s.drops.filter((x) => Date.now() - x.t < 14 * 864e5).slice(-200);
   s.at = Date.now();
   const h = new Date(Date.now() + 7 * 36e5).getUTCHours();
   const due = cfg.on && h >= cfg.from && h < cfg.to ? list.filter((i) => i.stock !== 0 && (i.id in s.promo || (s.pend[i.id] > 0 && Date.now() - (s.last[i.id] || 0) >= cfg.gap * 60e3)))

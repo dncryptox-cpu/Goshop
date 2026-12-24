@@ -993,7 +993,12 @@ const csay = (chat: number | string, text: string, extra: Record<string, unknown
   ctg("sendMessage", { chat_id: chat, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...extra });
 
 const CUS_TEXTS: Record<string, [string, string]> = { // key: [mô tả, mặc định]. {email} {hsd} {ngay} {goi} {gia} {ma}
-  start: ["Lời chào (/start)", "Chào bạn 👋 Đây là bot hỗ trợ YouTube Premium gia đình.\n\nGửi email bạn dùng để vào gia đình YouTube (vd: abc@gmail.com), có thể kèm mô tả lỗi. Bot sẽ kiểm tra và báo lại ngay tại đây."],
+  intro: ["Lời chào (/start) · {hang} = tên các món đang còn hàng", "Chào bạn 👋 Goshop đây (by @dnc1m).\n\n🛒 Shop đang có: {hang}.\n🔎 Mua rồi mà gặp lỗi: gửi email đã đăng ký vào đây, xong bot báo lại ngay."],
+  intro_pick: ["Lời chào: dòng trên các nút gợi ý", "Gợi ý cho bạn 👇"],
+  promo_foot: ["Dòng giới thiệu nhỏ dưới tin vui (mỗi khách 14 ngày/lần) · {xem} {kenh} = link", "Shop còn có ChatGPT, CapCut, YouTube Premium: {xem}. Hàng mới, giá giảm ở {kenh}."],
+  promo_on: ["Khách bật báo giảm giá", "🔔 Đã bật. Khi có giảm giá bot nhắn bạn, tối đa 1 tin mỗi tuần. Không thích nữa thì bấm Tắt."],
+  promo_off: ["Khách tắt báo giảm giá", "🔕 Đã tắt. Bot không nhắn giảm giá cho bạn nữa, các tin về đơn hàng và fix lỗi vẫn nhận bình thường."],
+  promo_msg: ["Tin giảm giá: dòng đầu", "🔥 Tuần này shop giảm giá:"],
   ask_email: ["Khách nhắn không có email", "Bạn gửi giúp mình email dùng để vào gia đình YouTube (vd: abc@gmail.com) nhé."],
   notfound: ["Không thấy email", "❓ Chưa thấy {email} trong danh sách.\nBạn kiểm tra lại đúng email đã đăng ký khi mua nhé."],
   other: ["Khách của đại lý khác (vẫn tra + báo lỗi được)", "ℹ️ Email này mua qua đại lý khác: bạn vẫn tra hạn và báo lỗi ở đây được. Gia hạn / đổi mail thì liên hệ nơi đã mua nhé."],
@@ -1327,7 +1332,7 @@ async function dvFulfill(cfg: CusCfg, x: string, how: string, attempt = 0) {
   }
   if (accs.length) {
     const lines = accs.map((a) => [a.user, a.password, a.verifyEmail || a.otherInfo, a.expiryText].map((v) => String(v ?? "").trim()).join("|").replace(/\|+$/, ""));
-    const s = await csay(o.chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${accs.map((a, i) => (accs.length > 1 ? `<b>#${i + 1}</b>\n` : "") + dvFmt(a)).join("\n\n")}\n\nCảm ơn bạn!`);
+    const s = await gsay(cfg, o.chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${accs.map((a, i) => (accs.length > 1 ? `<b>#${i + 1}</b>\n` : "") + dvFmt(a)).join("\n\n")}\n\nCảm ơn bạn!`);
     o.st = s.ok ? "done" : "paid"; o.note = lines.join("\n").slice(0, 1500); d.wait = 0; await cusPut(doc);
     await say(`🤖 <b>Đã giao qua ${src}</b> · ${esc(o.pack)} · đơn ${esc(x)}\nKhách trả ${money(paid)} (${esc(how)})${lai}\nKhách: ${whoOf(o)}${low}${s.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay:\n<code>" + esc(o.note) + "</code>"}`, s.ok ? {} : { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } });
     return { ok: true, msg: "Đã giao" };
@@ -1349,13 +1354,13 @@ async function dvPoll() {
     const it = await supStatus(sp, await supKey(sp.id), o.dv!.code!); if (!it) continue;
     const s = it.st, src = esc(sp.name);
     if (it.accs.length) {   // nguồn giao trễ: tài khoản có sau
-      const m = await csay(o.chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${it.accs.map(dvFmt).join("\n\n")}\n\nCảm ơn bạn!`);
+      const m = await gsay(cfg, o.chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${it.accs.map(dvFmt).join("\n\n")}\n\nCảm ơn bạn!`);
       upd[x] = { st: s, wait: 0, st2: m.ok ? "done" : "paid" };
       await say(`🤖 <b>Đã giao qua ${src}</b> · ${esc(o.pack)} · đơn ${esc(x)}${m.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay:\n" + it.accs.map(dvFmt).join("\n")}`); continue;
     }
     if (/complet|deliver|success|done|finish/i.test(s)) {
       if (o.type === "cap") { upd[x] = { st: s, wait: 0 }; await say(`ℹ️ Đơn ${src} <code>${esc(o.dv!.code!)}</code> (${esc(x)}) đã xong nhưng API không trả tài khoản — lấy bên ${src}, gửi khách rồi bấm Đã giao.`, { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } }); continue; }
-      const m = await csay(o.chat, T(cfg, "cc_done", { goi: o.pack, email: o.email }));
+      const m = await gsay(cfg, o.chat, T(cfg, "cc_done", { goi: o.pack, email: o.email }));
       upd[x] = { st: s, wait: 0, st2: m.ok ? "done" : "paid" };
       await say(`✅ ${src} đã kích hoạt ${esc(o.pack)} cho <code>${esc(o.email)}</code> (đơn ${esc(x)})${m.ok ? " — đã nhắn khách." : " — ⚠️ không nhắn được khách."}`);
     } else if (/cancel|refund|fail|reject|h[uủ]y/i.test(s)) {
@@ -1568,8 +1573,9 @@ const prodKb = (cfg: CusCfg) => {
   const items = (cfg.sell.catalog || []).filter((pr) => pr.on !== false && pr.vars.some((v) => v.price > 0)).map((pr) => {
     const ps = cfg.sell.packs.filter((p) => p.prod === pr.id && p.price > 0), n = ps.filter(inStock).length;
     const name = pr.name.length > 20 ? pr.name.slice(0, 19).trim() + "…" : pr.name;
-    return { n, b: { text: `${cfg.icons?.[pr.id] || prodIcon(pr.name)} ${name} (${n || "hết"})`, callback_data: `g:${pr.id}`, ...(n ? { style: "success" } : {}) } };
+    return { n, k: pickRank(pr.name), b: { text: `${cfg.icons?.[pr.id] || prodIcon(pr.name)} ${name} (${n || "hết"})`, callback_data: `g:${pr.id}`, ...(n ? { style: "success" } : {}) } };
   });
+  items.sort((a, b) => a.k - b.k);
   const all = [...items.filter((i) => i.n), ...items.filter((i) => !i.n)].map((i) => i.b), rows: any[] = [];
   for (let i = 0; i < all.length; i += 2) rows.push(all.slice(i, i + 2));
   return { inline_keyboard: rows };
@@ -1709,7 +1715,8 @@ async function cusCallback(q: any) {
     }
     return;
   }
-  if (a === "buy") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu") + (cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), prodKb(cfg)); }
+  if (a === "km") return promoToggle(cfg, chat, x !== "off");
+  if (a === "buy") { if (x === "i") await prCount("shop"); if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu") + (cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), prodKb(cfg)); }
   if (a === "g") { const d = cusProd(cfg, x); if (!d) return csay(chat, "Sản phẩm này không còn bán."); return show(d.text, d.kb); }
   if (a === "p") {
     if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.");
@@ -1803,7 +1810,7 @@ async function cusMarkPaid(cfg: CusCfg, doc: CusDoc, x: string, auto: boolean, v
     } else { const kho = await khoGet(); list = kho[pk.id] || []; accs = list.splice(0, n); if (accs.length) { kho[pk.id] = list; await docPut("cus_kho", kho); } }
     if (accs.length) {
       const body = accs.map((a, i) => (accs.length > 1 ? `<b>#${i + 1}</b>\n` : "") + fmtAcc(a)).join("\n\n");
-      const r = await csay(chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${body}${accs.length < n ? `\n\n⚠️ Còn thiếu ${n - accs.length} tài khoản — shop sẽ gửi sớm.` : ""}\n\nCảm ơn bạn!`);
+      const r = await gsay(cfg, chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${body}${accs.length < n ? `\n\n⚠️ Còn thiếu ${n - accs.length} tài khoản — shop sẽ gửi sớm.` : ""}\n\nCảm ơn bạn!`);
       o.st = r.ok && accs.length === n ? "done" : "paid"; o.note = accs.join("\n").slice(0, 1500); await cusPut(doc);
       await say(`🤖 <b>Đã tự giao ${esc(o.pack)}</b> · đơn ${esc(x)} · ${money(o.got || o.price)}\nKhách: ${whoOf(o)} · ${how}\nKho còn ${list.length}${list.length <= 2 ? " ⚠️ sắp hết" : ""}${accs.length < n ? `\n⚠️ Thiếu ${n - accs.length} tài khoản — giao tay.` : ""}${r.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay."}`, accs.length < n || !r.ok ? { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } } : {});
       return;
@@ -2601,16 +2608,18 @@ async function cusHandle(u: any) {
     }
   }
   const startKb = cusMenu(cfg);
+  if (/^\/start shop_f$/.test(text) && sellReady(cfg)) { await prCount("foot_click"); return csay(chat, T(cfg, "sell_menu"), { reply_markup: prodKb(cfg) }); }   // link "xem giá" ở dòng giới thiệu
+  if (/^\/khuyenmai\b/i.test(text)) return promoToggle(cfg, chat, !(await prGet()).sub[String(chat)]);
   // nút "Mua ngay" ở nhóm Go Shop (function shop-group): t.me/<bot>?start=p_<sp>_<goi> → mở thẳng món đó
   { const pm = text.match(/^\/start p_([\w-]+)$/);
     if (pm && sellReady(cfg)) {
       const pk = cfg.sell.packs.find((p) => p.price > 0 && p.id === pm[1].replace("_", "."));
       const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0);
       if (!pk) return csay(chat, "Món này không còn bán, bạn bấm 🛒 Mua hàng để xem món khác nhé.", startKb);
-      await csay(chat, "👇 Món bạn vừa chọn:", startKb);
+      await csay(chat, "👇 Món bạn vừa chọn:", startKb); await prCount("channel");
       const d = cusDetail(cfg, pk); return csay(chat, d.text, { reply_markup: d.kb });
     } }
-  if ((!text && !m.photo?.length) || /^\/(start|help)\b/i.test(text)) return csay(chat, T(cfg, "start"), startKb);
+  if ((!text && !m.photo?.length) || /^\/(start|help)\b/i.test(text)) return cusIntro(cfg, chat);
   if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu") + (cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), { reply_markup: prodKb(cfg) }); }
   if (/^\/don\b/i.test(text) || text === "📋 Đơn của tôi") return cusOrders(cfg, await cusGet(), chat);
   if (text === "💬 Hỗ trợ") return csay(chat, T(cfg, "support"), startKb);
@@ -2907,7 +2916,7 @@ async function cusNotify(emails: string[], kind: string, info: { hsd?: string } 
     else if (s.kind === "mail") msg = `${T(cfg, "mail_done", { email: s.to || e })}\n\n${T(cfg, "guide", { email: s.to || e })}`;
     else if (s.kind === "order") msg = `${T(cfg, "activated", { email: e })}\n\n${T(cfg, "guide", { email: e })}`;
     else msg = `${T(cfg, kind === "invited" ? "invited" : "fixed", { email: e })}\n\n${T(cfg, "guide", { email: e })}`;
-    const r = await csay(s.chat, msg, withGuide(msg));
+    const r = await gsay(cfg, s.chat, msg, withGuide(msg), e);
     if (r.ok) {
       s.pending = false; s.at = Date.now(); sent++;
       for (const o of Object.values(doc.orders)) if (o.email === e && o.st === "paid") o.st = "done";
@@ -2923,11 +2932,97 @@ async function cusDeliver(ma: string, note = "") {
   if (!o) return { ok: false, error: "không thấy đơn " + ma };
   if (o.st === "done") return { ok: false, error: "đơn đã giao rồi" };
   const msg = T(cfg, o.type === "cc" ? "cc_done" : "delivered", { ma, goi: o.pack, email: o.email }) + (note.trim() ? `\n\n${esc(note.trim()).slice(0, 3000)}` : "");
-  const r = await csay(o.chat, msg);
+  const r = await gsay(cfg, o.chat, msg);
   if (!r.ok) return { ok: false, error: "không nhắn được khách: " + (r.description || "") };
   o.st = "done"; o.note = note.trim().slice(0, 500); await cusPut(doc);
   return { ok: true };
 }
+/* ---------- Giới thiệu shop, không spam (desk_docs cus_promo) ----------
+   1. /start: lời chào + 3 nút gợi ý. 2. Dòng nhỏ dưới tin vui (fix xong, giao hàng, gia hạn): mỗi khách 14 ngày/lần, còn lỗi đang chờ thì không chèn.
+   3. Báo giảm giá: CHỈ khách tự bấm 🔔, tối đa 1 tin / 7 ngày, tin nào cũng có nút Tắt. Danh sách món giảm lấy từ function shop-group (grp_state.drops). */
+type Promo = { foot: boolean; push: boolean; sub: Record<string, { at: number; sent?: number }>; seen: Record<string, number>; stat: Record<string, Record<string, number>>; descV?: number };
+const FOOT_GAP = 14 * 864e5, PUSH_GAP = 7 * 864e5, DESC_V = 1;
+let prQ: Promise<unknown> = Promise.resolve();
+async function prGet(): Promise<Promo> {   // lỗi đọc thì ném lỗi, không coi là trống (kẻo ghi đè mất danh sách đăng ký)
+  const { data, error } = await db.from("desk_docs").select("data").eq("user_id", await owner()).eq("kind", "settings").eq("key", "cus_promo").maybeSingle();
+  if (error) throw new Error(error.message);
+  const d = (data?.data || {}) as Partial<Promo>;
+  return { ...d, foot: d.foot !== false, push: d.push !== false, sub: d.sub || {}, seen: d.seen || {}, stat: d.stat || {} };
+}
+function prUpd<T>(fn: (d: Promo) => T): Promise<T> {
+  const run = async () => { const d = await prGet(), out = fn(d); for (const k of Object.keys(d.stat).sort().slice(0, -60)) delete d.stat[k]; await docPut("cus_promo", d); return out; };
+  const p = prQ.then(run, run); prQ = p.catch(() => {}); return p;
+}
+const prHit = (d: Promo, ev: string) => { const t = d.stat[today()] ||= {}; t[ev] = (t[ev] || 0) + 1; };
+const prCount = (ev: string) => prUpd((d) => prHit(d, ev)).catch((e) => console.error("promo", (e as Error).message));
+let chMem = "";
+async function chUrl() { return chMem ||= "https://t.me/" + String((await docGet<{ chat?: string }>("grp_cfg", {})).chat || "@goshopbaohanhfull").replace(/^@/, ""); }
+const CUS_USER = "trolygoshopbot";
+/* 3 món đưa lên đầu: ChatGPT, CapCut, YouTube 12 tháng. Hết hàng thì tự bỏ */
+const PICKS = [/chat\s*gpt/i, /capcut/i, /youtube/i];
+const pickRank = (n: string) => { const i = PICKS.findIndex((re) => re.test(n)); return i < 0 ? 9 : i; };
+function pickRows(cfg: CusCfg) {
+  const rows: any[] = [];
+  for (const re of PICKS) {
+    const cand = (cfg.sell.catalog || []).filter((pr) => pr.on !== false && re.test(pr.name)).map((pr) => ({ pr, ps: cfg.sell.packs.filter((p) => p.prod === pr.id && p.price > 0 && inStock(p)) })).filter((x) => x.ps.length);
+    if (!cand.length) continue;
+    const { pr, ps } = cand.find((x) => !x.pr.dv) || cand[0], y12 = pr.ytb ? ps.find((p) => p.months === 12) : null, ic = cfg.icons?.[pr.id] || prodIcon(pr.name);
+    rows.push([y12 ? { text: `${ic} ${pr.name} 12 tháng · ${money(y12.price)}`, callback_data: `p:${y12.id}:n` } : { text: `${ic} ${pr.name} · từ ${money(Math.min(...ps.map((p) => p.price)))}`, callback_data: `g:${pr.id}` }]);
+  }
+  return rows;
+}
+const promoRow = async () => [{ text: "📣 Kênh khuyến mãi", url: await chUrl() }, { text: "🔔 Báo tôi khi giảm giá", callback_data: "km:on" }];
+async function cusIntro(cfg: CusCfg, chat: number) {
+  const names = (cfg.sell.catalog || []).filter((pr) => pr.on !== false && cfg.sell.packs.some((p) => p.prod === pr.id && p.price > 0 && inStock(p))).map((pr) => pr.name.replace(/\s+(premium|plus|pro)$/i, "")).sort((a, b) => pickRank(a) - pickRank(b));
+  const uniq = names.filter((n, i) => names.findIndex((x) => x.toLowerCase() === n.toLowerCase()) === i);
+  if (!sellReady(cfg) || !uniq.length) return csay(chat, T(cfg, "intro", { hang: "YouTube Premium, ChatGPT, CapCut" }), cusMenu(cfg));
+  await csay(chat, T(cfg, "intro", { hang: uniq.slice(0, 7).join(", ") + (uniq.length > 7 ? "…" : "") }), cusMenu(cfg));
+  await csay(chat, T(cfg, "intro_pick"), { reply_markup: { inline_keyboard: [...pickRows(cfg), [{ text: "🛒 Xem tất cả hàng & giá", callback_data: "buy:i" }], await promoRow()] } });
+  await prCount("start");
+}
+/* gửi tin vui + (nếu tới lượt) dòng giới thiệu nhỏ. Lỗi phần giới thiệu không được cản tin chính */
+async function gsay(cfg: CusCfg, chat: number, text: string, extra: Record<string, unknown> = {}, email = "") {
+  let foot = "";
+  try {
+    const d = await prGet();
+    if (d.foot && sellReady(cfg) && Date.now() - (d.seen[String(chat)] || 0) >= FOOT_GAP) {
+      const busy = Object.entries((await cusGet()).subs).some(([e, x]) => e !== email && x.chat === chat && x.pending && (x.kind || "report") === "report");
+      if (!busy) foot = `\n\n<i>${T(cfg, "promo_foot").replace("{xem}", `<a href="https://t.me/${CUS_USER}?start=shop_f">xem giá</a>`).replace("{kenh}", `<a href="${await chUrl()}">kênh Goshop</a>`)}</i>`;
+    }
+  } catch (e) { console.error("promo foot", (e as Error).message); }
+  const r = await csay(chat, text.length + foot.length > 4000 ? text : text + foot, { link_preview_options: { is_disabled: true }, ...extra });
+  if (r.ok && foot) await prUpd((d) => { d.seen[String(chat)] = Date.now(); prHit(d, "foot"); }).catch((e) => console.error("promo", (e as Error).message));
+  return r;
+}
+async function promoToggle(cfg: CusCfg, chat: number, on: boolean) {
+  await prUpd((d) => { const k = String(chat), had = !!d.sub[k]; if (on) d.sub[k] ||= { at: Date.now() }; else delete d.sub[k]; if (had !== on) prHit(d, on ? "sub" : "unsub"); });
+  return csay(chat, T(cfg, on ? "promo_on" : "promo_off"), { reply_markup: { inline_keyboard: [[on ? { text: "🔕 Tắt báo giảm giá", callback_data: "km:off" } : { text: "🔔 Bật lại", callback_data: "km:on" }]] } });
+}
+/* cron 10 phút: gom món vừa giảm → nhắn người đã đăng ký. Đợi 1 tiếng sau lần giảm cuối để gom đủ; chỉ gửi 9h–20h */
+async function promoPush() {
+  if (!CUS_TOKEN) return;
+  const d = await prGet();
+  if (d.descV !== DESC_V) {   // phần giới thiệu hiện trước khi khách bấm Bắt đầu
+    const a = await ctg("setMyDescription", { description: "Goshop: YouTube Premium, ChatGPT, CapCut, Netflix, Canva, Office và nhiều phần mềm khác.\n\n🛒 Xem giá, mua ngay trong bot\n📦 Có sẵn thì giao tự động\n🔎 Kiểm tra hạn dùng, báo lỗi, bảo hành theo từng gói\n\nBấm Bắt đầu để xem hàng." });
+    const c = await ctg("setMyShortDescription", { short_description: "Mua YouTube Premium, ChatGPT, CapCut… Báo lỗi và bảo hành ngay trong bot." });
+    if (a.ok && c.ok) { await ctg("setMyCommands", { commands: CUS_CMDS }); await prUpd((x) => { x.descV = DESC_V; }); }
+  }
+  const h = new Date(Date.now() + TZ_MS).getUTCHours(); if (!d.push || h < 9 || h >= 20 || !Object.keys(d.sub).length) return;
+  const drops = ((await docGet<{ drops?: { t: number; id: string; old: number }[] }>("grp_state", {})).drops || []).filter((x) => Date.now() - x.t < 14 * 864e5);
+  if (!drops.length || Date.now() - Math.max(...drops.map((x) => x.t)) < 3600e3) return;
+  const cfg = await cusCfg(), dv = await dvCfg(); if (!sellReady(cfg)) return;
+  for (const [k, u] of Object.entries(d.sub).filter(([k, u]) => Date.now() - (u.sent || 0) >= PUSH_GAP && !dvIsCtv(dv, k)).slice(0, 40)) {
+    const best = new Map<string, { p: CusPack; old: number }>();   // giá phải còn thấp hơn giá cũ và còn hàng lúc gửi
+    for (const x of drops) if (x.t > (u.sent || u.at)) { const p = cfg.sell.packs.find((z) => z.id === x.id); if (p && p.price > 0 && p.price < x.old && inStock(p)) best.set(x.id, { p, old: Math.max(x.old, best.get(x.id)?.old || 0) }); }
+    const l = [...best.values()].sort((a, b) => (b.old - b.p.price) / b.old - (a.old - a.p.price) / a.old).slice(0, 5); if (!l.length) continue;
+    const mine = await prUpd((z) => { const s = z.sub[k]; if (!s || Date.now() - (s.sent || 0) < PUSH_GAP) return false; s.sent = Date.now(); return true; });   // ghi trước khi gửi: không bao giờ gửi 2 lần
+    if (!mine) continue;
+    const m = await csay(Number(k), `${T(cfg, "promo_msg")}\n\n${l.map(({ p, old }) => `${prodIcon(p.name)} <b>${esc(p.name)}</b>\n<s>${money(old)}</s> → <b>${money(p.price)}</b>`).join("\n\n")}`, { reply_markup: { inline_keyboard: [...l.map(({ p }) => [{ text: `🛒 ${p.name.slice(0, 40)}`, callback_data: `p:${p.id}:n` }]), [{ text: "🔕 Tắt báo giảm giá", callback_data: "km:off" }]] } });
+    await prUpd((z) => { if (m.ok) prHit(z, "push"); else if (/blocked|deactivated|chat not found/i.test(m.description || "")) delete z.sub[k]; });
+    await sleep(60);
+  }
+}
+const CUS_CMDS = [{ command: "start", description: "Xem shop, hướng dẫn" }, { command: "mua", description: "Mua / gia hạn" }, { command: "don", description: "Đơn của tôi" }, { command: "vi", description: "Ví · nạp tiền" }, { command: "zalo", description: "Đổi số Zalo" }, { command: "khuyenmai", description: "Bật / tắt báo giảm giá" }];
 /* hàng về (tồn 0 → >0): nhắn khách đã bấm 🔔 */
 /* tin báo hàng: bỏ dòng có biến không có giá trị (vd không ghi "Thêm" / tồn không giới hạn) */
 function restockText(cfg: CusCfg, p: CusPack, added: number | null, extra = "") {
@@ -2994,6 +3089,11 @@ async function cusAdmin(b: any) {
   }
   if (op === "chat") return { ok: true, log: await docGet<CLog>("cuslog_" + String(b.chat || "").replace(/\D/g, ""), []) };   // lịch sử trò chuyện 1 khách
   // hàng Đức Vinh: xem / lưu cấu hình (giá cộng thêm, CTV, ẩn sản phẩm), số dư ví ĐV, đơn gần đây
+  if (op === "promo_get" || op === "promo_set") {   // admin GI › Đăng Telegram: bật/tắt giới thiệu trên bot + số liệu 14 ngày
+    if (op === "promo_set") await prUpd((d) => { for (const k of ["foot", "push"] as const) if (typeof b[k] === "boolean") d[k] = b[k]; });
+    const d = await prGet(), sum: Record<string, number> = {}; for (const k of Object.keys(d.stat).sort().slice(-14)) for (const [e, n] of Object.entries(d.stat[k])) sum[e] = (sum[e] || 0) + n;
+    return { ok: true, foot: d.foot, push: d.push, subs: Object.keys(d.sub).length, users: Object.keys((await cusGet()).users).length, sum };
+  }
   if (op === "sup_test") {   // thử kết nối 1 nguồn (chưa lưu cũng thử được)
     const dv = await dvCfg(), t = b.sup || {}, cur = supOf(dv, String(t.id || "")), s = { ...(cur || {}), ...supClean(t, cur), id: String(t.id || "s0") } as Sup, key = String(b.key || "").trim() || await supKey(s.id);
     const [r, w] = await Promise.all([supProducts(s, key), supBalance(s, key)]);
@@ -3139,7 +3239,7 @@ async function cusAdmin(b: any) {
     if (CUS_TOKEN === TOKEN) return { ok: false, error: "CUS_BOT_TOKEN phải là bot khác @goshopassistantbot" };
     const self = `${SB_URL}/functions/v1/desk-bot?cus=1`;
     const set = await ctg("setWebhook", { url: self, secret_token: SECRET, allowed_updates: ["message", "edited_message", "callback_query"], max_connections: 2 });
-    await ctg("setMyCommands", { commands: [{ command: "start", description: "Hướng dẫn" }, { command: "mua", description: "Mua / gia hạn" }, { command: "don", description: "Đơn của tôi" }, { command: "vi", description: "Ví · nạp tiền" }, { command: "zalo", description: "Đổi số Zalo" }] });
+    await ctg("setMyCommands", { commands: CUS_CMDS });
     if (!set.ok) return { ok: false, error: set.description || "setWebhook lỗi" };
   }
   const cfg = await cusCfg(undefined, false), doc = await cusGet();
@@ -4354,7 +4454,7 @@ Deno.serve(async (req) => {
     if (url.searchParams.has("retry")) {
       // cron gọi: trả lời ngay, thử lại chạy nền (mỗi mục có thể mất tới ~60s khi Gemini bận)
       const p = retryPending().catch((e) => console.error("retry", e));
-      const p2 = dvPoll().then(() => giRun()).then(() => giSync()).catch((e) => console.error("dv poll", e));   // đơn ĐV chờ kích hoạt (bot + GI)
+      const p2 = dvPoll().then(() => giRun()).then(() => giSync()).catch((e) => console.error("dv poll", e)).then(() => promoPush()).catch((e) => console.error("promo push", e));   // đơn ĐV chờ kích hoạt (bot + GI)
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) { EdgeRuntime.waitUntil(p); EdgeRuntime.waitUntil(p2); return ok({ started: true }); }
       await p2;
       return ok(await p);
