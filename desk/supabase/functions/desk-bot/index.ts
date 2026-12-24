@@ -2293,6 +2293,108 @@ async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof li
   return `⏳ ${sum}${price ? ` · ${money(price)}` : ""} — đợi DNC duyệt. Xong bot báo.`;
 }
 
+/* CTV SỬA tin đã gửi trong nhóm (vd gõ nhầm 6th → sửa 12th, sai mail → sửa mail). Trước đây bot bỏ qua tin sửa → đơn vẫn chạy theo số cũ.
+   · đơn chưa duyệt → sửa luôn thẻ + dòng ở tab Lệnh   · mail bị thay / bỏ → bỏ đơn cũ, tạo đơn theo mail mới
+   · đã duyệt rồi mà sửa lên gói dài hơn → thẻ "gia hạn bù" đúng số tháng + tiền chênh, DNC bấm Duyệt là xong; còn lại → báo DNC sửa tay */
+type EdRec = { t: "r" | "o"; id: string; x: any; st: "wait" | "busy" | "done" | "cancel" };
+async function tuanEditRecs(m: any, cv: Ctv): Promise<EdRec[]> {
+  const out: EdRec[] = [], now = Date.now();
+  for (const [id, p] of Object.entries(await renewGet())) if (p.tuan && p.tuan.mid === m.message_id && (p.tuan.c || "tuan") === cv.key)
+    out.push({ t: "r", id, x: p, st: p.done === "cancel" ? "cancel" : p.done ? "done" : p.busy && now - p.busy < 180000 ? "busy" : "wait" });
+  for (const [id, o] of Object.entries((await tdGet(cv)).orders) as [string, any][]) if (o.tmid === m.message_id && String(o.tchat) === String(m.chat.id))
+    out.push({ t: "o", id, x: o, st: o.st === "done" ? "done" : o.st !== "paid" ? "cancel" : o.nf ? "busy" : "wait" });
+  return out;
+}
+const edQDrop = (qid: string, note: string) => qid ? tf({ action: "queue", op: "set", id: qid, line: 0, status: "bỏ", note }).catch((e) => console.error("edit queue", (e as Error).message)) : Promise.resolve(null);
+async function edCancel(r: EdRec, cv: Ctv, note: string) {
+  if (r.t === "r") { const st = await renewGet(); if (!st[r.id] || st[r.id].done) return; st[r.id].done = "cancel"; await renewPut(st); }
+  else { const d = await tdGet(cv); if (d.orders[r.id]?.st !== "paid") return; d.orders[r.id].st = "cancel"; await tdPut(d, cv); }
+  await edQDrop(r.x.qid, note);
+  if (r.x.dmid) await tg("editMessageText", { chat_id: CHAT, message_id: r.x.dmid, text: `✖️ <s>${esc(r.x.email)} ${r.x.months}th</s> — ${esc(note)}`, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => {});
+}
+/* ghi / sửa thẻ gia hạn (id trống = tạo thẻ mới) rồi gửi lại cho DNC */
+async function edRenew(id: string, p: RenewP, ln: string, head: string, cv: Ctv): Promise<boolean> {
+  tfCache.clear(); const r = await tfFind(p.email), cd = renewCard(p, r);
+  if (!cd.kb) return false;
+  const nid = id || Date.now().toString(36) + "e";
+  await edQDrop(p.qid, `${cv.name} đã sửa tin`);
+  p.qid = await ctvQ(ln, cv);
+  const st = await renewGet(); if (id && (!st[id] || st[id].done || st[id].busy)) { await edQDrop(p.qid, "Đơn vừa duyệt xong"); return false; }
+  st[nid] = p; await renewPut(st);
+  cd.kb[0].callback_data = `g:ok:${nid}`; if (cd.kb[1]) cd.kb[1].callback_data = `g:base:${nid}`;
+  if (p.dmid) await tg("editMessageText", { chat_id: CHAT, message_id: p.dmid, text: `✏️ <s>${esc(p.email)}</s> — ${cv.name} đã sửa tin, xem thẻ mới bên dưới`, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => {});
+  const sr = await say(`${head} · ${p.tuan!.price ? money(p.tuan!.price) + " (cộng công nợ)" : "⚠️ chưa có giá gói này"}\n\n${cd.text}`, { reply_markup: { inline_keyboard: [cd.kb, [{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } });
+  if (sr?.result?.message_id) { const s2 = await renewGet(); if (s2[nid]) { s2[nid].dmid = sr.result.message_id; await renewPut(s2); } }
+  return true;
+}
+async function tuanEdit(m: any) {
+  const cv = await cvOfChat(m.chat.id); if (!cv) return;
+  const text = String(m.text || m.caption || "").trim(), MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+  if (/^\//.test(text)) return;
+  const nap = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+  if ((m.edit_date || 0) - (m.date || 0) < 60) await nap(15000);   // vừa gửi đã sửa: đợi tin gốc ghi đơn xong
+  let recs = await tuanEditRecs(m, cv);
+  for (let i = 0; i < 5 && recs.some((r) => r.st === "busy"); i++) { await nap(10000); recs = await tuanEditRecs(m, cv); }   // DNC đang bấm Duyệt
+  const lines = text.split(/\r?\n/).filter((l) => l.trim()), want = new Map<string, { k: NonNullable<ReturnType<typeof lineKind>>; ln: string }>();
+  for (const ln of lines) {
+    const k = lineKind(ln), l1 = ln.replace(MAIL, " ");
+    if (k && TUAN_ORDER.test(l1) && !TUAN_FIX.test(l1) && !/(?:không|khong|ko|k)\s*gia\s*h[aạ]n/i.test(l1)) want.set(k.email, { k, ln });
+  }
+  if (!recs.length) {   // tin gốc không tạo đơn → xử lý như tin mới
+    if (want.size) await say(`✏️ <b>${cv.name} sửa tin</b>:\n${esc(text.slice(0, 500))}`).catch(() => {});
+    return tuanHandle(m);
+  }
+  const out: string[] = [], redo = new Set<string>();
+  const manual = async (e: string, why: string) => {
+    await say(`✏️⚠️ <b>${cv.name} sửa tin, cần sửa tay</b>: <code>${esc(e)}</code> — ${why}\n📝 Tin mới: <i>${esc(text.slice(0, 300))}</i>`, { reply_markup: { inline_keyboard: [[{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/" }]] } });
+    out.push(`✏️ <b>${esc(e)}</b>: đơn cũ DNC đã duyệt rồi, đã báo DNC sửa lại.`);
+  };
+  for (const e of new Set(recs.map((r) => String(r.x.email).toLowerCase()))) {
+    const mine = recs.filter((r) => String(r.x.email).toLowerCase() === e), w = want.get(e);
+    const done = mine.filter((r) => r.st === "done"), busy = mine.some((r) => r.st === "busy"), wait = mine.filter((r) => r.st === "wait");
+    const dm = done.reduce((s, r) => s + r.x.months, 0), dp = done.reduce((s, r) => s + (r.x.price ?? r.x.tuan?.price ?? 0), 0);
+    if (busy) { await manual(e, "đơn đang được duyệt lúc tin bị sửa, kiểm tra lại số tháng."); continue; }
+    if (!w) {   // mail bị đổi / bỏ khỏi tin
+      for (const r of wait) await edCancel(r, cv, `${cv.name} đã sửa tin`);
+      if (dm) await manual(e, `đã duyệt ${dm}th nhưng ${cv.name} không còn ghi đơn này trong tin.`);
+      else { redo.add(e); if (wait.length) out.push(`✖️ <b>${esc(e)}</b>: đã bỏ đơn cũ.`); }
+      continue;
+    }
+    const { k, ln } = w, last = wait[wait.length - 1] || done[done.length - 1] || mine[mine.length - 1];
+    if (!done.length && !wait.length) { if (last.x.months !== k.months || last.x.product !== k.product) redo.add(e); continue; }   // đơn đã huỷ, sửa khác đi → làm lại
+    if (done.some((r) => r.x.product !== k.product)) { await manual(e, `đã duyệt ${dm}th, tin mới đổi sang gói ${k.product === "YoutubePlus" ? "YTB Plus" : "YTB"} ${k.months}th.`); continue; }
+    const nm = k.months - dm, np = (cv.price[k.months] || 0) - dp, cur = wait[wait.length - 1], pl = k.product === "YoutubePlus" ? "YTB Plus" : "YTB";
+    if (cur ? cur.x.months === nm && cur.x.product === k.product : nm === 0) continue;   // không đổi gì về đơn
+    if (nm <= 0 || (dm && ![3, 6].includes(nm))) {
+      for (const r of wait) await edCancel(r, cv, `${cv.name} đã sửa tin`);
+      if (nm) await manual(e, `đã duyệt ${dm}th, tin mới ghi ${k.months}th.`); else out.push(`✏️ <b>${esc(e)}</b>: giữ ${k.months}th như đã duyệt.`);
+      continue;
+    }
+    try {
+      if (cur?.t === "o") {   // đơn mới / khách vùng lưu đang chờ chọn fam
+        const d = await tdGet(cv), o: any = d.orders[cur.id]; if (!o || o.st !== "paid" || o.nf) { await manual(e, `tin mới ghi ${k.months}th nhưng đơn vừa được xử lý.`); continue; }
+        const was = o.months; Object.assign(o, { months: k.months, product: k.product, pack: `${pl} ${k.months} tháng`, price: np, line: ln });
+        const q0 = o.qid; await tdPut(d, cv);
+        if (q0) { await edQDrop(q0, `${cv.name} đã sửa tin`); const q1 = await ctvQ(ln, cv), d2 = await tdGet(cv); if (d2.orders[cur.id]) { (d2.orders[cur.id] as any).qid = q1; await tdPut(d2, cv); } }
+        if (o.dmid) await tg("editMessageText", { chat_id: CHAT, message_id: o.dmid, text: `✏️ <s>${esc(e)} ${was}th</s> — ${cv.name} đã sửa tin, xem thẻ mới bên dưới`, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        await nfAsk(cur.id, `✏️ ${cv.name} sửa ${was}th → <b>${k.months}th</b>`);
+        out.push(`✏️ <b>${esc(e)}</b>: đã sửa thành ${k.months}th · ${money(np)} — đợi DNC mời.`);
+        continue;
+      }
+      const c0 = cur?.x as RenewP | undefined, hsd = c0 ? c0.hsd0 : (tfCache.clear(), (await tfFind(e))?.c?.hsd);
+      const p: RenewP = { ...(c0 || {}), qid: c0?.qid || "", li: 0, email: e, months: nm, base: c0?.base || "old", product: k.product, at: Date.now(), tuan: { mid: m.message_id, price: np, c: cv.key }, hsd0: hsd };
+      const head = dm ? `✏️ <b>${cv.name} sửa ${dm}th → ${k.months}th</b> · đã duyệt ${dm}th rồi → <b>gia hạn bù ${nm}th</b>` : `✏️ <b>${cv.name} sửa ${c0!.months}th → ${k.months}th</b> · gia hạn`;
+      if (!(await edRenew(cur?.id || "", p, dm ? `${e} gia hạn ${nm} tháng (bù, ${cv.name} sửa ${dm}th → ${k.months}th)` : ln, head, cv))) { await manual(e, `tin mới ghi ${k.months}th, bot không tự sửa thẻ được.`); continue; }
+      out.push(`✏️ <b>${esc(e)}</b>: đã sửa thành ${k.months}th${dm ? ` (đã duyệt ${dm}th, bù ${nm}th · +${money(np)})` : ` · ${money(np)}`} — đợi DNC duyệt.`);
+    } catch (err) { console.error("tuan edit", (err as Error).message); await manual(e, `tin mới ghi ${k.months}th, bot lỗi khi sửa thẻ.`); }
+  }
+  if (out.length) await ctvSay(cv, out.join("\n\n"), { reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
+  // mail mới thêm vào tin, hoặc mail cũ đổi nội dung ("không gia hạn", báo lỗi…) → xử lý như tin mới
+  const known = new Set(recs.map((r) => String(r.x.email).toLowerCase()));
+  const rest = lines.filter((ln) => { const es = (ln.match(MAIL) || []).map((x) => x.toLowerCase()); return es.some((x) => redo.has(x)) || (!!es.length && !es.some((x) => known.has(x)) && [...want.values()].some((w) => w.ln === ln)); });
+  if (rest.length) await tuanHandle({ ...m, text: rest.join("\n"), caption: undefined });
+}
+
 /* DNC xác nhận tiền (nút trên @goshopassistantbot hoặc tab Bot khách) */
 async function cusConfirm(ma: string, okPaid: boolean) {
   const cfg = await cusCfg(undefined, false), doc = await cusGet(), o = doc.orders[ma];
@@ -3822,7 +3924,7 @@ async function handle(u: any) {
   if (!m) return;
   if (String(m.chat.id) !== CHAT) {
     // Nhóm (vd nhóm Tuấn): chỉ xử lý tra mail trong nhóm đã nối; mọi việc Desk khác không chạy ở đây
-    if (m.chat.type === "group" || m.chat.type === "supergroup") { if (!edited) await tuanHandle(m); return; }
+    if (m.chat.type === "group" || m.chat.type === "supergroup") { await (edited ? tuanEdit(m) : tuanHandle(m)); return; }
     if (m.chat.type === "private") await tg("sendMessage", { chat_id: m.chat.id, text: "Bot riêng, không nhận tin từ tài khoản này." });
     return;
   }
