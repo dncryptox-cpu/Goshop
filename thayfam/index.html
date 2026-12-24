@@ -2841,7 +2841,7 @@
               <div class="frin-r" :class="r.st === 'ok' && 'done'">
                 <input type="checkbox" x-model="r.on" :disabled="r.st === 'ok' || frIn.saving">
                 <input type="text" class="mono" x-model="r.email" @input="frInCheck()" :disabled="r.st === 'ok'">
-                <input type="text" class="mono" x-model="r.pass" :disabled="r.st === 'ok'">
+                <input type="text" class="mono" x-model="r.pass" @input="frInCheck()" :disabled="r.st === 'ok'">
                 <input type="text" class="mono" x-model="r.twofa" placeholder="trống = cài 2FA sau" @input="frInCheck()" :disabled="r.st === 'ok'">
                 <span style="font-size:12.5px" :style="r.st === 'ok' ? 'color:var(--ok)' : ((r.st === 'err' || r.bad) ? 'color:var(--bad)' : (r.warn ? 'color:var(--warn)' : ''))" x-text="r.msg || r.bad || r.warn || 'Sẵn sàng'"></span>
               </div>
@@ -5369,8 +5369,11 @@ function app() {
       f.fi = { pass: f.pass || '', mkp: f.mkp || '', twofa: f.twofa || '', iso: this.isoOf(f.renew), busy: false, err: '' };
       if (!this.expanded(f)) this.toggleOpen(f.rn);
     },
+    // Google bắt pass tối thiểu 8 ký tự → ngắn hơn là gõ nhầm / trình duyệt tự điền
+    passShort(p) { const t = String(p || '').trim(); return !!t && t.length < 8; },
     async saveFamInfo(f) {
       const x = f.fi; if (!x || x.busy) return;
+      if (this.passShort(x.pass) && String(x.pass).trim() !== String(f.pass || '').trim()) { x.err = 'Pass "' + String(x.pass).trim() + '" quá ngắn: pass Google tối thiểu 8 ký tự. Kiểm lại ô Pass.'; return; }
       const tw = String(x.twofa || '').toLowerCase().replace(/\s+/g, ' ').trim();
       if (tw && !/^[a-z2-7 ]{16,}$/.test(tw)) { x.err = '2FA phải là secret dạng "abcd efgh ijkl mnop …" (chữ a-z, số 2-7).'; return; }
       const p = String(x.iso || '').split('-');
@@ -5481,7 +5484,7 @@ function app() {
       for (const r of this.frIn.rows) {
         if (r.st === 'ok') continue;
         const em = String(r.email || '').trim().toLowerCase(), tw = String(r.twofa || '').replace(/\s+/g, '').toLowerCase();
-        r.bad = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em) ? 'Email sai' : (!String(r.pass || '').trim() ? 'Thiếu pass' : (tw && !/^[a-z2-7]{16,}$/.test(tw) ? '2FA sai ký tự (chỉ a-z, 2-7)' : ''));
+        r.bad = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em) ? 'Email sai' : (!String(r.pass || '').trim() ? 'Thiếu pass' : this.passShort(r.pass) ? 'Pass quá ngắn (tối thiểu 8 ký tự)' : (tw && !/^[a-z2-7]{16,}$/.test(tw) ? '2FA sai ký tự (chỉ a-z, 2-7)' : ''));
         r.warn = seen[em] ? 'Trùng dòng trên' : (known.has(em) ? 'Đã có trong kho / là RN' : (!tw ? 'Chưa có 2FA — cài sau' : ''));
         if ((seen[em] || known.has(em)) && !r.st) r.on = false;
         seen[em] = 1;
@@ -5543,6 +5546,7 @@ function app() {
       const email = String(m.email || '').trim(), pass = String(m.pass || '').trim(), tw = String(m.twofa || '').trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { m.err = 'Nhập email FR đúng định dạng.'; return; }
       if (!pass) { m.err = 'Nhập pass FR.'; return; }
+      if (this.passShort(pass)) { m.err = 'Pass quá ngắn: pass Google tối thiểu 8 ký tự.'; return; }
       const dup = (this.frsAll || []).find(x => String(x.email || '').toLowerCase() === email.toLowerCase());
       if (dup) { s.fr = dup; s.newTwofa = tw || dup.ccTwofa || ''; this.tickOtp(); return; }
       m.busy = true;
