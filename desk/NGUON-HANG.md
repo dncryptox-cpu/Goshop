@@ -1,6 +1,6 @@
 # Nối thêm nguồn hàng (API nhà cung cấp)
 
-Thêm ở `godnc.com/gi/admin-moi.html` › Nguồn hàng › + Thêm nguồn hàng. Không cần sửa code, không cần deploy.
+Thêm ở `godnc.com/gi/admin.html` › Nguồn hàng › + Thêm nguồn hàng. Không cần sửa code, không cần deploy.
 
 - **Giống Đức Vinh (canboso)**: chỉ cần tên + khoá API.
 - **API khác**: địa chỉ API (https) + khoá + đoạn cấu hình JSON (Claude viết từ tài liệu API của nguồn).
