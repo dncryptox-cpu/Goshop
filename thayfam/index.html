@@ -1133,8 +1133,14 @@
         </template>
       </section>
       <!-- 🐭 CẬU CHUỘT: các lô đã gửi nhờ mời (lưu bằng ghi chú trên server) -->
-      <!-- Bản sao tab "Đến hạn" bên phải: scope con ghi đè tab/q/dueDay để luôn hiện list đến hạn, không dính ô tìm bên phải -->
-      <div x-data="{ tab: 'due', q: '', dueDay: '', dueCtv: '' }" x-show="tabL==='due2'">
+      <!-- Bản sao tab "Đến hạn" bên phải: scope con ghi đè tab/q/dueDay để luôn hiện list đến hạn, không dính ô tìm bên phải.
+           Có ô tìm riêng: tìm MỌI khách / RN (không chỉ fam đến hạn); kết quả để ở resL cho bộ đếm mã 2FA đọc được -->
+      <div x-data="{ tab: 'due', q: '', dueDay: '', dueCtv: '', archHits: [], searching: false, searchTotal: 0, get results() { return this.resL; }, set results(v) { this.resL = v; } }" x-init="$watch('allStale', v => { if (!v && searchOn()) doSearch(); })" x-show="tabL==='due2'">
+      <div class="search" x-show="can('search')">
+        <div class="qbox"><input type="search" x-model="q" @focus="warmSearch()" @input.debounce.400ms="doSearch()" @keydown.escape="q=''; results=[]" placeholder="Tìm mọi khách / RN (email, mail phụ, RN), không chỉ fam đến hạn" x-ref="qL">
+        <button type="button" class="qx" x-show="q" @click="q=''; results=[]; $refs.qL.focus()" aria-label="Xoá">✕</button></div>
+        <span class="mute" style="font-size:12px" x-show="searchOn()" x-text="searching ? 'Đang tìm…' : (searchTotal + ' fam' + (searchTotal>results.length ? ' (hiện ' + results.length + ')' : ''))"></span>
+      </div>
       <section x-show="tab==='due' || tab==='report' || searchOn()">
         <div class="mute" style="font-size:13px;margin-bottom:10px" x-show="tab==='report' && !searchOn()">Fam có khách báo lỗi hoặc khách báo không thấy lời mời, chưa thay fam sau lần báo. Thay fam xong hoặc bấm "Đã mời lại" thì tự biến mất.</div>
         <template x-if="tab==='report' && !searchOn() && !loading && repFams().length===0"><div class="empty">Không có khách nào đang báo lỗi.</div></template>
@@ -3350,7 +3356,7 @@ function app() {
     ctvFilter: '', log: [], logLoading: false, actions: [],
     lastActionId: '', undoConfirm: '', undoBusy: '', undoConflict: null,
     review: [], reviewLoading: false, syncConfirm: '', openRows: [],
-    q: '', results: [], searching: false, searchTotal: 0,
+    q: '', results: [], resL: [], searching: false, searchTotal: 0,
     me: { name: '', role: '', perms: [] },
     ccQ: '', ccForm: {}, notes: [], notesLoading: false, openNotes: 0, noteBusy: false, noteFor: '', noteText: '',
     users: [], usersLoading: false, usersBusy: false, usersLimit: 10, limitInput: 10,
@@ -6062,7 +6068,7 @@ function app() {
       const sec = Math.floor(Date.now() / 1000);
       if (this.swap) this.otpPct = ((30 - (sec % 30)) / 30) * 100;   // thanh đếm chỉ có trong hộp thay fam
       // mã 2FA chỉ đổi mỗi 30 giây → chỉ tính lại khi sang chu kỳ mới / đổi tab / có fam mới, không tính mỗi giây
-      const sig = Math.floor(sec / 30) + '|' + this.tab + '|' + this.tabL + '|' + this.view + '|' + (this.searchOn() ? 'S' + this.results.length : '') + '|' + (this.slots ? this.slots.length : 0) + '|' + this.cmdCards.length + '|' + this.openRows.length + '|' + this.slotFilter + '|' + (this.pick.list ? this.pick.idx : '') + '|' + (this.swap ? this.swap.f.rn + (this.frSecret() || '') + (this.swap.newTwofa || '') : '') + '|' + this.mp.items.length + '|' + (this.blocks || []).length;
+      const sig = Math.floor(sec / 30) + '|' + this.tab + '|' + this.tabL + '|' + this.view + '|' + (this.searchOn() ? 'S' + this.results.length : '') + '|' + this.resL.map(f => f.rn).join() + '|' + (this.slots ? this.slots.length : 0) + '|' + this.cmdCards.length + '|' + this.openRows.length + '|' + this.slotFilter + '|' + (this.pick.list ? this.pick.idx : '') + '|' + (this.swap ? this.swap.f.rn + (this.frSecret() || '') + (this.swap.newTwofa || '') : '') + '|' + this.mp.items.length + '|' + (this.blocks || []).length;
       if (sig === this._otpSig) return;
       this._otpSig = sig;
       if (this.tab === 'slots' && !this.searchOn()) {
@@ -6074,6 +6080,7 @@ function app() {
         const m = {};
         for (const f of (this.searchOn() ? this.results : (this.tab === 'report' ? this.repFams() : this.due))) if (f.twofa && this.expanded(f)) m['S' + f.rn] = await totp(f.twofa);
         if (this.tabL === 'due2' && this.view === 'main') for (const f of this.due) if (f.twofa && this.openRows.includes(f.rn) && !m['S' + f.rn]) m['S' + f.rn] = await totp(f.twofa);
+        if (this.tabL === 'due2' && this.view === 'main') for (const f of this.resL) if (f.twofa && !m['S' + f.rn]) m['S' + f.rn] = await totp(f.twofa);
         this.setOtp(m);
       }
       if (this.tabL === 'cmd' && this.view === 'main') {
