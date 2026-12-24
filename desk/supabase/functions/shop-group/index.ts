@@ -1,4 +1,4 @@
-// Edge Function "shop-group": tự đăng sản phẩm vào nhóm Telegram Go Shop (@gostore9) khi có hàng thêm.
+// Edge Function "shop-group": tự đăng sản phẩm vào kênh Telegram @gostore9 / nhóm Go Shop khi có hàng thêm.
 // Tách khỏi desk-bot. KHÔNG gọi nhà cung cấp: chỉ đọc danh mục desk-bot đã cập nhật mỗi 10 phút (desk_docs dv_cache, dv_cfg, gi_cat).
 // Tắt "Verify JWT". Dùng chung secrets của project: CUS_BOT_TOKEN, TG_BOT_TOKEN, TF_PASS.
 // Gọi: cron {op:"tick"} kèm header x-key (desk_docs grp_key) · trang godnc.com/gi/admin.html {pass, op}
@@ -71,25 +71,33 @@ function post(i: Item, add: number) {
   l.push(`💵 Giá: <b>${money(i.price)}</b>`);
   return l.join("\n");
 }
-/* bot nào đang ở trong nhóm: ưu tiên bot bán hàng, không có thì dùng bot Desk. Nút Mua ngay luôn mở bot bán hàng. */
+/* tìm chỗ đăng được: kênh trước (bot phải là admin có quyền đăng; bài tự hiện ở nhóm liên kết), không được thì nhóm liên kết với kênh.
+   Bot nào cũng được, ưu tiên bot bán hàng. Nút Mua ngay luôn mở bot bán hàng. */
 async function bots(chat: string) {
   if (!CUS) throw new Error("thiếu CUS_BOT_TOKEN");
-  const shop = await tg(CUS, "getMe", {});
-  if (!shop.ok) throw new Error("bot bán hàng: " + shop.description);
-  const seen: Record<string, string> = {};
+  const all: { t: string; id: number; name: string }[] = [];
   for (const t of [CUS, DESK]) {
     if (!t) continue;
-    const me = t === CUS ? shop : await tg(t, "getMe", {});
-    const m = await tg(t, "getChatMember", { chat_id: chat, user_id: me.result?.id });
-    const st = m.ok ? m.result.status : "lỗi: " + m.description;
-    seen["@" + me.result?.username] = st;
-    if (m.ok && (["member", "administrator", "creator"].includes(st) || (st === "restricted" && m.result.can_send_messages))) return { token: t, name: "@" + me.result.username, shop: shop.result.username as string, seen };
+    const me = await tg(t, "getMe", {});
+    if (me.ok) all.push({ t, id: me.result.id, name: me.result.username });
+    else if (t === CUS) throw new Error("bot bán hàng: " + me.description);
   }
-  return { token: "", name: "", shop: shop.result.username as string, seen };
+  const shop = all[0].name, seen: Record<string, string> = {};
+  const info = await tg(CUS, "getChat", { chat_id: chat }), places = [{ id: chat as string | number, label: info.result?.title || chat }];
+  seen.chat = info.ok ? `${info.result.type} · nhóm liên kết: ${info.result.linked_chat_id ? "có" : "không"}` : "lỗi: " + info.description;
+  if (info.result?.type === "channel" && info.result.linked_chat_id) places.push({ id: info.result.linked_chat_id, label: "nhóm liên kết" });
+  for (const pl of places) for (const a of all) {
+    const m = await tg(a.t, "getChatMember", { chat_id: pl.id, user_id: a.id }), st = m.ok ? m.result.status : "lỗi: " + m.description;
+    seen[`@${a.name} ở ${pl.label}`] = st;
+    const isCh = pl.id === chat && info.result?.type === "channel";
+    if (m.ok && (isCh ? st === "administrator" && m.result.can_post_messages : ["member", "administrator"].includes(st) || (st === "restricted" && m.result.can_send_messages)))
+      return { token: a.t, name: "@" + a.name, shop, seen, to: pl.id, where: pl.label };
+  }
+  return { token: "", name: "", shop, seen, to: chat as string | number, where: "" };
 }
-async function send(b: { token: string; shop: string }, chat: string, i: Item, add: number) {
+async function send(b: { token: string; shop: string; to: string | number }, i: Item, add: number) {
   const url = `https://t.me/${b.shop}?start=p_${i.id.replace(".", "_")}`;
-  return await tg(b.token, "sendMessage", { chat_id: chat, text: post(i, add), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", url }]] } });
+  return await tg(b.token, "sendMessage", { chat_id: b.to, text: post(i, add), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", url }]] } });
 }
 const stateOf = async (): Promise<State> => ({ snap: {}, pend: {}, last: {}, log: [], ...(await get<Partial<State>>("grp_state", {})) });
 const noted = (s: State, i: Item, add: number) => { s.last[i.id] = Date.now(); delete s.pend[i.id]; s.log = [{ t: Date.now(), n: i.name, add }, ...s.log].slice(0, 20); };
@@ -112,9 +120,9 @@ async function tick() {
   let n = 0;
   if (due.length) {
     const b = await bots(cfg.chat);
-    if (!b.token) s.err = "Chưa có bot nào đăng được trong nhóm";
+    if (!b.token) s.err = "Chưa có bot nào đăng được vào kênh / nhóm";
     else for (const i of due) {
-      const r = await send(b, cfg.chat, i, Math.min(s.pend[i.id], i.stock!));
+      const r = await send(b, i, Math.min(s.pend[i.id], i.stock!));
       if (!r.ok) { s.err = String(r.description); break; }
       s.err = ""; noted(s, i, s.pend[i.id]); n++;
     }
@@ -125,7 +133,7 @@ async function tick() {
 async function view(check = true) {
   const cfg = { ...CFG, ...(await get<Partial<Cfg>>("grp_cfg", {})) }, s = await stateOf(), list = await items();
   let bot: unknown = null;
-  if (check) { const b = await bots(cfg.chat); bot = { name: b.name, shop: "@" + b.shop, seen: b.seen }; }
+  if (check) { const b = await bots(cfg.chat); bot = { name: b.name, where: b.where, shop: "@" + b.shop, seen: b.seen }; }
   return { ok: true, cfg, bot, err: s.err || "", log: s.log, items: list.map((i) => ({ id: i.id, name: i.name, price: i.price, stock: i.stock, np: noProfit(i), last: s.last[i.id] || 0 })) };
 }
 
@@ -153,8 +161,8 @@ Deno.serve(async (req) => {
       if (!i) return J({ ok: false, error: "không thấy sản phẩm" });
       if (i.stock === 0) return J({ ok: false, error: "món này đang hết hàng" });
       const bt = await bots(cfg.chat);
-      if (!bt.token) return J({ ok: false, error: "chưa có bot nào đăng được trong nhóm" });
-      const r = await send(bt, cfg.chat, i, 0);
+      if (!bt.token) return J({ ok: false, error: "chưa có bot nào đăng được vào kênh / nhóm" });
+      const r = await send(bt, i, 0);
       if (!r.ok) return J({ ok: false, error: r.description });
       const s = await stateOf(); noted(s, i, 0); await put("grp_state", s);
       return J(await view());
