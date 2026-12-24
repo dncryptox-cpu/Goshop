@@ -1760,7 +1760,7 @@ async function cusRenewCard(o: CusOrder, line: string) {
 const NF_CTV = "Dnc";
 type NfFam = { row: number; rn: string; days: number; reuse: boolean; old: string; free: number; owner: string; pass: string; twofa: string; renew: string; used: any; rep: boolean };
 const NF_OKST = ["", "FULL", "Còn slot", "Còn slot(đang check)"];
-/* fam mời được THẬT: còn slot + đang chạy. Bỏ (kèm lý do) fam lỗi / đã xoá nhóm / Banned / bị Google chặn mời / thiếu pass, 2FA / sắp renew */
+/* fam mời được THẬT: còn slot + đang chạy. Bỏ (kèm lý do) fam lỗi / đã xoá nhóm / Banned / bị Google chặn mời / thiếu pass / sắp renew. Fam chưa cài 2FA vẫn đưa vào (có ghi chú), riêng màn hình tự làm của Tuấn thì bỏ */
 async function nfFams(fresh = false): Promise<{ list: NfFam[]; hid: { rn: string; why: string }[] }> {
   const fr = fresh ? { fresh: true } : {};
   const d = await tf({ action: "slots", ...fr }), by: Record<string, any> = {};
@@ -1772,9 +1772,9 @@ async function nfFams(fresh = false): Promise<{ list: NfFam[]; hid: { rn: string
     const st = g.famState || f.famState, status = String(g.status ?? f.status ?? "").trim();
     const why = st ? (st.state === "deleted" ? "đã xoá nhóm" : "fam lỗi") : !NF_OKST.includes(status) ? status
       : f.days == null ? "không có ngày renew" : f.days < 0 ? "quá ngày renew" : f.days < 7 ? `còn ${f.days} ngày là renew`
-      : f.blockedUntil ? `Google chặn mời đến ${f.blockedUntil}` : !f.email || !f.pass ? "thiếu mail/pass chủ" : !f.twofa ? "chưa cài 2FA" : "";
+      : f.blockedUntil ? `Google chặn mời đến ${f.blockedUntil}` : !f.email || !f.pass ? "thiếu mail/pass chủ" : "";   // chưa cài 2FA vẫn mời được (cài sau) → vẫn hiện, chỉ ghi chú
     if (why) { hid.push({ rn: String(f.rn), why }); continue; }
-    list.push({ row: r.row, rn: String(f.rn), days: f.days, reuse: r.state === "reuse", old: r.state === "reuse" ? String(r.email || "") : "", free: fr1.length, owner: String(f.email), pass: String(f.pass), twofa: String(f.twofa), renew: f.renew || "", used: f.used, rep: !!g.report });
+    list.push({ row: r.row, rn: String(f.rn), days: f.days, reuse: r.state === "reuse", old: r.state === "reuse" ? String(r.email || "") : "", free: fr1.length, owner: String(f.email), pass: String(f.pass), twofa: String(f.twofa || "").trim(), renew: f.renew || "", used: f.used, rep: !!g.report });
   }
   list.sort((a, b) => Number(a.reuse) - Number(b.reuse) || Number(a.rep) - Number(b.rep) || b.days - a.days);
   return { list, hid };
@@ -1825,7 +1825,7 @@ async function nfAsk(ma: string, note = "", mid?: number, x: { row?: number; vie
   const f = list.find((k) => k.row === x.row) || list[0], gone = x.row && f && f.row !== x.row ? "⚠️ Fam vừa chọn không còn mời được → đổi fam khác.\n" : "";
   const T = [nfHead(ma, L, note), ""], K: any[] = [];
   if (x.msg) T.push(x.msg, "");
-  const label = (k: NfFam) => `${k.rn} · còn ${k.days} ngày${k.free > 1 ? ` · ${k.free} slot` : ""}${k.reuse ? " · thế khách hết hạn" : ""}${k.rep ? " · có báo lỗi" : ""}${k.days < 10 ? " ⚠️" : ""}`;
+  const label = (k: NfFam) => `${k.rn} · còn ${k.days} ngày${k.free > 1 ? ` · ${k.free} slot` : ""}${k.reuse ? " · thế khách hết hạn" : ""}${k.twofa ? "" : " · chưa cài 2FA"}${k.rep ? " · có báo lỗi" : ""}${k.days < 10 ? " ⚠️" : ""}`;
   const hs = hid.filter((h) => !/ngày renew$/.test(h.why)), hidT = hs.length ? `<i>Không gợi ý: ${hs.slice(0, 8).map((h) => `${esc(h.rn)} (${esc(h.why)})`).join(", ")}${hs.length > 8 ? ` +${hs.length - 8}` : ""}</i>` : "";
   if (!f) {
     T.push(err ? `⚠️ Không lấy được fam: ${esc(err)}` : "⚠️ Hết fam mời được → cần thay fam / thêm FR.", hidT);
@@ -1842,6 +1842,7 @@ async function nfAsk(ma: string, note = "", mid?: number, x: { row?: number; vie
     T.push(`${gone}Mời vào: <b>${esc(label(f))}</b>`, `Mail chủ: <code>${esc(f.owner)}</code>`);
     if (f.reuse && f.old) T.push(`⚠️ Kick khách hết hạn <code>${esc(f.old)}</code> trước.`);
     if (f.rep) T.push("⚠️ Fam này đang có khách báo lỗi.");
+    if (!f.twofa) T.push("⚠️ Fam này chưa cài 2FA → đăng nhập bằng pass, nhớ cài 2FA sau.");
     const code = x.code ? await totpNow(f.twofa) : null;
     if (x.code) T.push(code ? `2FA: <code>${code.code}</code> · còn ${code.left} giây` : "⚠️ 2FA lưu trên sheet không đúng định dạng.");
     const row1: any[] = [{ text: "📋 Mail chủ", copy_text: { text: f.owner.slice(0, 256) } }, { text: "📋 Pass", copy_text: { text: f.pass.slice(0, 256) } }];
@@ -2191,7 +2192,7 @@ async function tuanAct(b: any, who: "dnc" | "tuan" = "tuan") {
   }
   if (op === "slots") {
     const { list } = await nfFams(true);
-    return { ok: true, items: list.filter((f) => !f.reuse).slice(0, 15).map((f) => ({ rn: f.rn, owner: f.owner, pass: f.pass, twofa: f.twofa, days: f.days, renew: f.renew, row: f.row, used: f.used })) };
+    return { ok: true, items: list.filter((f) => !f.reuse && f.twofa).slice(0, 15).map((f) => ({ rn: f.rn, owner: f.owner, pass: f.pass, twofa: f.twofa, days: f.days, renew: f.renew, row: f.row, used: f.used })) };
   }
   const product = plus ? "YoutubePlus" : "Youtube";
   if (op === "new") {
