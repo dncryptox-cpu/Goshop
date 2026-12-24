@@ -3309,6 +3309,8 @@
 <script>
 /* ========= ĐIỀN SAU KHI DEPLOY APPS SCRIPT ========= */
 const RENEW_API = 'https://script.google.com/macros/s/AKfycbwWQkopYjL131FKXIN1A_UU5VykUaj8YRL_rP0ZVVmqeqYo_hVyi7JdpmcCIX1eJzd1/exec'; // hệ thống báo lỗi (renew)
+// cột Mail phụ có đúng email này không (so nguyên email)
+const hasPhu = (v, e) => (String(v || '').toLowerCase().match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).includes(e);
 const READS = ['dashboard', 'log', 'review', 'search', 'slots', 'week', 'mailLog', 'all', 'users', 'notes', 'blocks', 'mailPhu', 'queue'];
 // "dính 12 tháng", "12t ko vô", "không vào được 1 năm", "limit 12"… (đã bỏ email khỏi chuỗi)
 const K12_RE = /dính\s*(?:12|1\s*năm)|(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b.{0,40}(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join)|(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join).{0,40}(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b|(?:giới hạn|limit)\s*12|12\s*month/i;
@@ -3440,11 +3442,10 @@ function app() {
       this.ta.busy = false;
     },
     tuHead() {
-      const t = this.tu, i = t.info || {}, e = '<b class="mono">' + t.email.trim() + '</b>';
+      const t = this.tu, i = t.info || {}, e = '<b class="mono">' + t.email.trim() + '</b>' + (i.phu ? ' <span class="mute">(mail chính của ' + i.phu + ')</span>' : '');
       if (t.st === 'new') return '🆕 ' + e + ' chưa có → <b>ĐƠN MỚI</b>';
       if (t.st === 'arch') return '♻️ ' + e + ' là khách cũ (hết hạn ' + (i.hsd || '?') + ', đang chờ xếp fam) → <b>MUA LẠI</b>: chọn gói, mời vào fam dưới đây';
       if (t.st === 'mine') return '🔁 ' + e + ' · ' + i.rn + ' · HSD <b>' + i.hsd + '</b> (' + (i.daysLeft >= 0 ? 'còn ' + i.daysLeft + ' ngày' : 'đã hết ' + (-i.daysLeft) + ' ngày') + ') → <b>GIA HẠN</b>' + (i.daysLeft < -7 ? '<br><span class="mute">Nghỉ lâu → tính từ hôm nay</span>' : '') + (i.famDead ? '<br><span style="color:var(--bad)">⚠️ Fam khách đã bị xoá nhóm — nhắn DNC xếp fam mới</span>' : '');
-      if (t.st === 'phu') return 'ℹ️ ' + e + ' là mail phụ của ' + i.of + ' — gõ mail chính.';
       return '⛔ ' + e + ' là khách của CTV khác.';
     },
     async tuLook() {
@@ -3454,6 +3455,7 @@ function app() {
       try {
         const r = await this.tuCall({ op: 'lookup', email: e });
         t.info = r; t.st = r.st;
+        if (r.email) t.email = r.email;   // gõ mail phụ → làm trên mail chính
         if (['new', 'arch'].includes(r.st) && !t.slots.length) { const s = await this.tuCall({ op: 'slots' }); t.slots = s.items || []; t.si = 0; }
         this.tuOtp();
       } catch (err) { t.err = err.message; }
@@ -4355,17 +4357,27 @@ function app() {
       let d = null;
       if (this.allFams && this.allArch) {
         const lc = x => String(x || '').toLowerCase();
-        const items = this.allFams.filter(f => (f.customers || []).some(c => lc(c.email) === e || lc(c.mailPhu).indexOf(e) >= 0));
-        const archived = this.allArch.filter(a => lc(a.email) === e);
+        const items = this.allFams.filter(f => (f.customers || []).some(c => lc(c.email) === e || hasPhu(c.mailPhu, e)));
+        const archived = this.allArch.filter(a => lc(a.email) === e || hasPhu(a.mailPhu, e));
         if (items.length || archived.length || !this.allStale) d = { items, archived };
       }
       if (!d) d = await this.api({ action: 'search', q: e });
       let hit = null;
+      const mkA = a => ({ rn: 'Lưu', arch: true, row: a.row, email: a.email, hsd: a.hsd, daysLeft: null, ctv: a.ctv, mailPhu: a.mailPhu || '' });
       const mk = (f, c) => ({ rn: f.rn, row: c.row, email: c.email, hsd: c.hsd, daysLeft: c.daysLeft, ctv: c.ctv, mailPhu: c.mailPhu || '', months: c.months, famStatus: f.status, famRenew: f.daysToRenew, famRenewDate: f.renew || '', fam: { email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa }, famState: f.famState ? ({ deleted: 'Đã xoá nhóm', scanned: 'Fam lỗi, không xoá được nhóm' }[f.famState.state] || f.famState.state) : '', report: !!f.report, nojoin: c.nojoin || '', invitedAt: c.invitedAt || '' });
       (d.items || []).forEach(f => (f.customers || []).forEach(c => { if (!hit && String(c.email).toLowerCase() === e) hit = mk(f, c); }));
-      if (!hit) { const a = (d.archived || []).find(x => String(x.email).toLowerCase() === e); if (a) hit = { rn: 'Lưu', arch: true, row: a.row, email: a.email, hsd: a.hsd, daysLeft: null, ctv: a.ctv, mailPhu: a.mailPhu || '' }; }
+      // mail phụ: dò khách trong fam trước (kể cả khi mail này còn dòng cũ ở vùng lưu), rồi mới tới vùng lưu. amb = mail phụ ghi ở nhiều khách khác nhau
       let phuOf = null;
-      if (!hit) (d.items || []).forEach(f => (f.customers || []).forEach(c => { if (!phuOf && String(c.mailPhu || '').toLowerCase().indexOf(e) >= 0) phuOf = { rn: f.rn, email: c.email, cus: mk(f, c) }; }));
+      if (!hit) {
+        const uq = ps => { const u = [...new Set(ps.map(x => String(x.email || '').toLowerCase().trim()).filter(Boolean))]; return u.length > 1 ? u : null; };
+        let ps = []; (d.items || []).forEach(f => (f.customers || []).forEach(c => { if (hasPhu(c.mailPhu, e)) ps.push({ rn: f.rn, email: c.email, cus: mk(f, c) }); }));
+        const a = (d.archived || []).find(x => String(x.email).toLowerCase() === e);
+        if (a && (!ps.length || uq(ps))) hit = mkA(a);
+        else {
+          if (!ps.length) ps = (d.archived || []).concat(this.allArch || []).filter(a => hasPhu(a.mailPhu, e)).sort((a, b) => (this.cmdDate(b.hsd) || 0) - (this.cmdDate(a.hsd) || 0)).map(a => ({ rn: 'vùng lưu', email: a.email, cus: mkA(a) }));
+          if (ps.length) phuOf = Object.assign(ps[0], { amb: uq(ps) });
+        }
+      }
       return (this._cusCache[e] = hit ? hit : (phuOf ? { phuOf: phuOf } : null));
     },
     async cmdResolve(c) {
@@ -4401,8 +4413,11 @@ function app() {
             c.note = [phuNote].concat(why).filter(Boolean).join(' ');
           }
         } else {
-          if (cus.length) {
-            c.cus = cus[0][1]; c.type = 'giahan';
+          // mail phụ → gia hạn cho mail chính (không phải đơn mới)
+          const ph = cus.length ? null : found.find(x => x[1] && x[1].phuOf && !x[1].phuOf.amb);
+          if (cus.length || ph) {
+            c.cus = ph ? ph[1].phuOf.cus : cus[0][1]; c.type = 'giahan';
+            if (ph) c.viaPhu = ph[0];
             if (c.cus.arch) {
               c.note = 'Khách đang ở vùng lưu (chưa có slot) → chọn slot bên dưới, mời khách, bấm Duyệt = chuyển vào slot + gia hạn.';
               const h = this.cmdDate(c.cus.hsd), t = Date.parse(this.cmdToday() + 'T00:00:00Z');
@@ -4411,10 +4426,11 @@ function app() {
             const hsd = this.cmdDate(c.cus.hsd), end = this.cmdDate(c.end);
             if (hsd && end && hsd >= end) c.note = 'HSD hiện tại ' + c.cus.hsd + ' ≥ ' + c.end + ': có thể đã gia hạn rồi. Kiểm tra trước khi duyệt.';
             if (c.cus.daysLeft < 0 && c.start) { const st = this.cmdDate(c.start), td = Date.now() + 7 * 3600e3; if (st && Math.abs(st - td) < 4 * 864e5) { c.base = 'date'; c.from = new Date(st).toISOString().slice(0, 10); } }
+            if (ph) c.note = ph[0] + ' là mail phụ của ' + c.cus.email + ' → gia hạn cho mail chính. ' + (c.note || '');
           } else {
             c.type = 'donmoi';
             const p = found.find(x => x[1] && x[1].phuOf);
-            if (p) c.note = p[0] + ' đang là mail phụ của ' + p[1].phuOf.email + ' (' + p[1].phuOf.rn + '): có thể không phải khách mới.';
+            if (p) c.note = '⚠️ ' + p[0] + ' là mail phụ của nhiều khách (' + p[1].phuOf.amb.join(', ') + '): KHÔNG phải khách mới, gõ lại lệnh bằng đúng mail chính.';
             if (!this.slotsLoaded) { if (!this.slotsLoading) await this.loadSlots(); else for (let k = 0; k < 40 && !this.slotsLoaded; k++) await new Promise(r => setTimeout(r, 300)); }
             const o = this.cmdSlotOpts()[0]; if (o && !c.toRow) c.toRow = String(o.row);
           }

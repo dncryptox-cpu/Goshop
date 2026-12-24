@@ -551,20 +551,34 @@ const shortD = (s: string) => String(s || "").replace(/\/(\d{4})$/, (_, y) => (y
 const conL = (n: number | null | undefined) => (n == null ? "" : n < 0 ? `hết ${-n} ngày` : n === 0 ? "hết hôm nay" : `còn ${n} ngày`);
 async function tfFind(e: string) {
   const d = await tf({ action: "search", q: e });
-  let hit: any = null, phu: any = null;
+  let hit: any = null; const phus: any[] = [];
   for (const f of d.items || []) for (const c of f.customers || []) {
     const it = { f, c };
     if (!hit && String(c.email || "").toLowerCase() === e) hit = it;
-    if (!phu && String(c.mailPhu || "").toLowerCase().includes(e)) phu = it;
+    if (hasPhu(c.mailPhu, e)) phus.push(it);
   }
   if (hit) return { ...hit };
   const a = (d.archived || []).find((x: any) => String(x.email || "").toLowerCase() === e);
-  if (a) return { arch: a };
-  if (phu) return { ...phu, phuOf: true };
-  return null;
+  const pAmb = ambOf(phus.map((x) => x.c.email));
+  if (a && (!phus.length || pAmb)) return { arch: a };   // còn dòng cũ ở vùng lưu mà mail chính đang trong fam → lấy khách trong fam
+  if (phus.length) return { ...phus[0], phuOf: true, amb: pAmb };
+  // mail phụ của khách đang ở VÙNG LƯU: search có thể không dò cột Mail phụ của vùng lưu → dò trên danh sách đầy đủ
+  let ap = (d.archived || []).filter((x: any) => hasPhu(x.mailPhu, e));
+  if (!ap.length) ap = ((await tf({ action: "all" })).archive || []).filter((x: any) => hasPhu(x.mailPhu, e));
+  if (!ap.length) return null;
+  ap.sort((x: any, y: any) => (pDate(y.hsd) ?? 0) - (pDate(x.hsd) ?? 0));
+  return { arch: ap[0], phuOf: true, amb: ambOf(ap.map((x: any) => x.email)) };
 }
+/* cột Mail phụ có đúng email này không (so nguyên email, không so một khúc) */
+const hasPhu = (v: unknown, e: string) => (String(v || "").toLowerCase().match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || [] as string[]).includes(e);
+/* 1 mail phụ ghi ở nhiều khách khác nhau → không tự đoán, để DNC chọn */
+const ambOf = (l: unknown[]) => { const u = [...new Set(l.map((x) => String(x || "").toLowerCase().trim()).filter(Boolean))]; return u.length > 1 ? u : null; };
+const mailOf = (r: any) => String((r?.arch ? r.arch.email : r?.c?.email) || "").toLowerCase().trim();
+/* gõ mail phụ → coi như gõ mail chính (gia hạn tính cho mail chính) */
+function toMain(r: any) { if (!r?.phuOf || r.amb) return r; const { phuOf: _p, amb: _a, ...x } = r; return x; }
 function tfStatus(e: string, r: any) {
   if (!r) return `❓ <b>${esc(e)}</b>\nKhông có trong Kho TK (khách mới / gõ sai mail?).`;
+  if (r.arch && r.phuOf) return `📎 <b>${esc(e)}</b> là mail phụ của <code>${esc(r.arch.email)}</code>\n` + tfStatus(mailOf(r), { arch: r.arch });
   if (r.arch) {
     const v = pDate(r.arch.hsd), left = v == null ? null : daysU(v);
     if (left != null && left < 0) return `⛔ <b>${esc(e)}</b>\nĐang ở vùng lưu, <b>hết hạn ${shortD(r.arch.hsd)}</b> (${conL(left)}) → gia hạn thì chuyển vào fam còn slot rồi mời.`;
@@ -688,10 +702,10 @@ async function tuanCheck0(e: string, raw: string, openText: string, fixed: Fixed
   if (!r) return { text: `❓ <b>${esc(e)}</b>: chưa thấy trong danh sách. ⏳ Đợi DNC check lại.`, queue: true };
   if (r.arch) {
     // khách ở vùng lưu: hết hạn thì báo hết hạn (không phải chờ xếp fam)
-    const a = r.arch, v = pDate(a.hsd), left = v == null ? null : daysU(v);
+    const a = r.arch, v = pDate(a.hsd), left = v == null ? null : daysU(v), who = r.phuOf ? ` (mail phụ của ${esc(a.email)})` : "";
     if (a.ctv && normCtv(a.ctv) !== cv.name) return { text: `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name}.`, queue: false };
-    if (left != null && left < 0) return { text: `⛔ <b>${esc(e)}</b>: <b>hết hạn ${shortD(a.hsd)}</b>. Khách cần gia hạn.`, queue: false };
-    return { text: `⏳ <b>${esc(e)}</b>: đang chờ xếp fam mới, chưa mời${a.hsd ? ` · HSD ${shortD(a.hsd)}` : ""}. Đợi DNC xử lý.`, queue: true };
+    if (left != null && left < 0) return { text: `⛔ <b>${esc(e)}</b>${who}: <b>hết hạn ${shortD(a.hsd)}</b>. Khách cần gia hạn.`, queue: false };
+    return { text: `⏳ <b>${esc(e)}</b>${who}: đang chờ xếp fam mới, chưa mời${a.hsd ? ` · HSD ${shortD(a.hsd)}` : ""}. Đợi DNC xử lý.`, queue: true };
   }
   const { f, c } = r;
   if (normCtv(c.ctv) !== cv.name) return { text: `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name}.`, queue: false };
@@ -1731,7 +1745,7 @@ async function cusRenewCard(o: CusOrder, line: string) {
   let qid = "";
   try { const q = await tf({ action: "queue", op: "list" }); const hit = (q.open || []).filter((x: any) => String(x.text || "").trim() === line.trim()).pop(); qid = hit ? String(hit.id) : ""; } catch (_) { /* bỏ qua */ }
   const p: RenewP = { qid, li: 0, email: o.email, months: o.months, base: "old", product: "Youtube", at: Date.now() };
-  let r: any = await tfFind(o.email); if (r?.phuOf) r = { phuOf: true, c: r.c };
+  const r: any = toMain(await tfFind(o.email));
   if (r?.c?.hsd) p.hsd0 = r.c.hsd;
   const cd = renewCard(p, r);
   if (!cd.kb) return { text: cd.text, kb: null };
@@ -1791,7 +1805,7 @@ function nfHead(ma: string, L: { o: any; tuan: boolean; cv: Ctv }, note = "") {
   const o = L.o;
   if (o.inv) return `📨 <b>CẦN MỜI NGAY</b> · đã gia hạn${o.hsd ? ` → HSD <b>${esc(o.hsd)}</b>` : ""}\nKhách: <code>${esc(o.email)}</code> · CTV ${esc(o.ctv || "")}\nLý do: ${esc(o.why || "")}`;
   return `${L.tuan ? "👥" : "💰"} <b>${o.back ? "Gia hạn khách vùng lưu" : "Đơn mới"} ${esc(ma)}</b>${note ? " — " + note : ""}
-Khách: <code>${esc(o.email)}</code>
+Khách: <code>${esc(o.email)}</code>${o.phu ? `\n📎 ${L.cv.name} gõ mail phụ: ${esc(o.phu)}` : ""}
 ${esc(o.pack)} · <b>${money(o.got || o.price)}</b> · ${L.tuan ? `CTV ${L.cv.name} (cộng công nợ)` : whoOf(o)}${o.back ? `\nHSD ${shortD(o.hsd0) || "—"} → <b>${newHsdOf(o.hsd0 || "", o.months || 1, o.base || "today")}</b> ${o.base === "old" ? "(nối HSD cũ)" : "(tính từ hôm nay)"}` : ""}`;
 }
 /* fam khách đang nằm sẵn mà vẫn chạy tốt (chưa mời) → mời vào chính fam đó */
@@ -2155,7 +2169,8 @@ async function taCallback(q: any, a: string, id: string) {
 /* ---------- Màn hình đơn giản cho Tuấn (Thay Fam, key CTV): gõ email → Đơn mới / Gia hạn ----------
    Bot làm thay bằng quyền DNC nhưng khoá chặt: chỉ khách CTV Tuấn, CTV luôn ghi "Tuan", chỉ slot đang trống. */
 async function tuanAct(b: any, who: "dnc" | "tuan" = "tuan") {
-  const op = String(b.op || ""), e = String(b.email || "").toLowerCase().trim(), months = Number(b.months) || 0;
+  const op = String(b.op || ""), months = Number(b.months) || 0;
+  let e = String(b.email || "").toLowerCase().trim();
   const plus = !!b.plus;
   if (op === "acts") return { ok: true, items: await taList(who) };
   if (op === "undo") return taUndo(String(b.id || ""), who);
@@ -2163,14 +2178,16 @@ async function tuanAct(b: any, who: "dnc" | "tuan" = "tuan") {
   if (op !== "lookup" && op !== "slots" && ![3, 6, 12].includes(months)) return { ok: false, error: "Chọn gói 3 / 6 / 12 tháng" };
   if (op !== "slots" && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(e)) return { ok: false, error: "Email không đúng" };
   tfCache.clear();
-  const r = op === "slots" ? null : await tfFind(e);
+  const r = op === "slots" ? null : toMain(await tfFind(e)), typed = e;
+  if (r?.phuOf) return { ok: false, error: `Mail phụ này ghi ở nhiều khách (${r.amb.join(", ")}) — gõ mail chính` };
+  if (r) e = mailOf(r) || e;   // gõ mail phụ → làm trên mail chính
+  const via = e !== typed ? { email: e, phu: typed } : {};
   const mine = (ctv: string) => !ctv || normCtv(ctv) === "Tuấn";
   if (op === "lookup") {
     if (!r) return { ok: true, st: "new" };
-    if (r.phuOf) return { ok: true, st: "phu", of: r.c.email, rn: r.f?.rn };
-    if (r.arch) return mine(r.arch.ctv) ? { ok: true, st: "arch", hsd: r.arch.hsd } : { ok: true, st: "other" };
+    if (r.arch) return mine(r.arch.ctv) ? { ok: true, st: "arch", hsd: r.arch.hsd, ...via } : { ok: true, st: "other" };
     if (!mine(r.c.ctv)) return { ok: true, st: "other" };
-    return { ok: true, st: "mine", rn: r.f.rn, hsd: r.c.hsd, daysLeft: r.c.daysLeft, famDead: r.f.famState?.state === "deleted" };
+    return { ok: true, st: "mine", ...via, rn: r.f.rn, hsd: r.c.hsd, daysLeft: r.c.daysLeft, famDead: r.f.famState?.state === "deleted" };
   }
   if (op === "slots") {
     const { list } = await nfFams(true);
@@ -2184,7 +2201,7 @@ async function tuanAct(b: any, who: "dnc" | "tuan" = "tuan") {
     await taNew({ id: aid, at: Date.now(), op: "new", email: e, months, rn: x.rn, hsd: x.hsd, aids: [x.actionId].filter(Boolean), tc: x.tcRow, price: t.price || 0, st: "wait" }, t.bal);
     return { ok: true, msg: `Đã ghi đơn mới ${e} → ${x.rn || ""} · HSD ${x.hsd || ""}`, hsd: x.hsd, rn: x.rn, bal: t.bal };
   }
-  if (!r || r.phuOf) return { ok: false, error: "Không thấy khách này trong Kho" };
+  if (!r) return { ok: false, error: "Không thấy khách này trong Kho" };
   if (op === "back") {   // khách cũ đang ở vùng lưu mua lại: xếp vào slot + gia hạn tính từ hôm nay
     if (!r.arch || !mine(r.arch.ctv)) return { ok: false, error: "Khách không ở vùng lưu" };
     const mv = await tf({ action: "move", email: e, toRow: Number(b.row), invited: true });
@@ -2244,8 +2261,15 @@ async function ctvQ(ln: string, cv: Ctv): Promise<string> {
 }
 /* Tuấn gõ gia hạn / đơn mới trong nhóm → thẻ duyệt cho DNC. Trả về text trả lời nhóm (null = không phải đơn, để kiểm tra lỗi như cũ) */
 async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof lineKind>>, cv: Ctv = TU): Promise<string | null> {
-  const e = k.email, price = cv.price[k.months] || 0, pl = k.product === "YoutubePlus" ? "YTB Plus" : "YTB";
-  const r0 = await tfFind(e);
+  const price = cv.price[k.months] || 0, pl = k.product === "YoutubePlus" ? "YTB Plus" : "YTB";
+  let e = k.email, r0: any = await tfFind(e);
+  // dòng ghi cả 2 mail: mail đầu không thấy thì dò mail còn lại trước khi kết luận là đơn mới
+  if (!r0) for (const x of [...new Set((ln.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map((y) => y.toLowerCase()))]) { if (x === e) continue; const r = await tfFind(x); if (r) { r0 = r; e = x; break; } }
+  if (r0?.amb) return null;   // mail phụ ghi ở nhiều khách → DNC tự xem ở tab Lệnh
+  // mail phụ (khách trong fam hoặc vùng lưu) → gia hạn cho mail chính, không phải đơn mới
+  let phu = "";
+  if (r0?.phuOf) { phu = e; r0 = toMain(r0); e = mailOf(r0) || e; }
+  const phuT = phu ? `\n📎 ${esc(phu)} là mail phụ → tính gia hạn cho mail chính <b>${esc(e)}</b>.` : "";
   /* tự kiểm trước khi tạo đơn:
      · dòng dạng bản ghi "… | ytb 12th | 01/08/2026 → 01/08/2027 | …" mà KHÔNG ghi rõ "gia hạn / đơn mới" → chỉ là thông tin, không tạo đơn
      · HSD hiện tại đã ≥ ngày cuối ghi trong tin → đã gia hạn rồi, không tạo thêm */
@@ -2255,7 +2279,7 @@ async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof li
   const curHsd = r0 ? (r0.arch ? r0.arch.hsd : r0.c.hsd) : "";
   if (range && !explicit) return `ℹ️ <b>${esc(e)}</b>: tin giống thông tin đơn (${esc(range[1])} → ${esc(range[2])}), bot <b>không</b> tạo gia hạn.${curHsd ? ` HSD hiện tại: <b>${esc(curHsd)}</b>.` : ""}\nCần gia hạn thì gõ: <code>${esc(e)} gia hạn ${k.months} tháng</code>`;
   if (range && r0 && curHsd) { const end = pDate(range[2]), cur = pDate(curHsd); if (end != null && cur != null && cur >= end - 3 * 864e5) return `ℹ️ <b>${esc(e)}</b>: HSD hiện tại <b>${esc(curHsd)}</b> đã tới ${esc(range[2])} như trong tin → đã gia hạn rồi, bot không gia hạn thêm. Sai thì nhắn DNC.`; }
-  if (r0 && !r0.arch && !r0.phuOf && normCtv(r0.c.ctv) !== cv.name) return `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name} — DNC kiểm tra.`;
+  if (r0 && !r0.arch && normCtv(r0.c.ctv) !== cv.name) return `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name} — DNC kiểm tra.`;
   if (!r0) {   // chưa có trong Kho → đơn mới: DNC chọn fam đã mời
     const d = await tdGet(cv); let ma = ""; do { ma = cv.prefix + Math.floor(10000 + Math.random() * 90000); } while (d.orders[ma]);
     d.orders[ma] = { email: e, months: k.months, product: k.product, pack: `${pl} ${k.months} tháng`, price, at: Date.now(), st: "paid", tchat: m.chat.id, tmid: m.message_id, line: ln };   // đơn mới tự hiện ở tab Lệnh qua pending_new
@@ -2264,19 +2288,18 @@ async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof li
     if (sr?.result?.message_id) { const d2 = await tdGet(cv); if (d2.orders[ma]) { d2.orders[ma].dmid = sr.result.message_id; await tdPut(d2, cv); } }
     return `⏳ <b>${esc(e)}</b>: đơn mới ${pl} ${k.months}th${price ? ` · ${money(price)}` : ""} — đợi DNC mời. Xong bot báo.`;
   }
-  if (r0.phuOf) return null;   // mail phụ → tab Lệnh như cũ
   if (r0.arch) {   // vùng lưu (chưa có slot): DNC chọn fam còn slot → bot xếp vào + gia hạn + cộng công nợ (trước đây bị rơi mất)
     if (r0.arch.ctv && normCtv(r0.arch.ctv) !== cv.name) return `ℹ️ <b>${esc(e)}</b>: không phải khách của ${cv.name} — DNC kiểm tra.`;
     const d = await tdGet(cv);
     const dup = Object.values(d.orders).find((o: any) => o.email === e && o.back && o.st === "paid" && Date.now() - o.at < 3 * 864e5);
-    if (dup) return `⏳ <b>${esc(e)}</b>: đã nhận gia hạn rồi, đang đợi DNC xếp fam.`;
+    if (dup) return `⏳ <b>${esc(e)}</b>: đã nhận gia hạn rồi, đang đợi DNC xếp fam.${phuT}`;
     const v = pDate(r0.arch.hsd), left = v == null ? null : daysU(v), base = left != null && left < -7 ? "today" : "old";
     let ma = ""; do { ma = cv.prefix + Math.floor(10000 + Math.random() * 90000); } while (d.orders[ma]);
-    d.orders[ma] = { email: e, months: k.months, product: k.product, pack: `${pl} ${k.months} tháng`, price, at: Date.now(), st: "paid", tchat: m.chat.id, tmid: m.message_id, line: ln, back: true, base, hsd0: r0.arch.hsd || "", qid: await ctvQ(ln, cv) };
+    d.orders[ma] = { email: e, months: k.months, product: k.product, pack: `${pl} ${k.months} tháng`, price, at: Date.now(), st: "paid", tchat: m.chat.id, tmid: m.message_id, line: ln, back: true, ...(phu ? { phu } : {}), base, hsd0: r0.arch.hsd || "", qid: await ctvQ(ln, cv) };
     await tdPut(d, cv);
     const sr = await nfAsk(ma, price ? "" : "⚠️ chưa có giá cho gói này");
     if (sr?.result?.message_id) { const d2 = await tdGet(cv); if (d2.orders[ma]) { d2.orders[ma].dmid = sr.result.message_id; await tdPut(d2, cv); } }
-    return `✅ <b>${esc(e)}</b>: đã nhận thông tin gia hạn ${pl} ${k.months}th${price ? ` · ${money(price)}` : ""}. DNC gia hạn + mời lại, xong bot báo.`;
+    return `✅ <b>${esc(e)}</b>: đã nhận thông tin gia hạn ${pl} ${k.months}th${price ? ` · ${money(price)}` : ""}. DNC gia hạn + mời lại, xong bot báo.${phuT}`;
   }
   const p: RenewP = { qid: "", li: 0, email: e, months: k.months, base: "old", product: k.product, at: Date.now(), tuan: { mid: m.message_id, price, c: cv.key }, hsd0: r0.c.hsd };
   if (renewCard(p, r0).kb) p.qid = await ctvQ(ln, cv);   // hiện cả ở tab Lệnh, không chỉ thẻ Telegram
@@ -2288,9 +2311,9 @@ async function tuanOrder(m: any, ln: string, k: NonNullable<ReturnType<typeof li
   const store = await renewGet(), id = Date.now().toString(36) + "t"; store[id] = p; await renewPut(store);
   cd.kb[0].callback_data = `g:ok:${id}`; if (cd.kb[1]) cd.kb[1].callback_data = `g:base:${id}`;
   const sum = `${lapsed ? "mua lại" : "gia hạn"} ${esc(e)} | ${pl.toLowerCase()} ${k.months}th | ${lapsed ? "hôm nay (hết hạn " + esc(r0.c.hsd) + ")" : esc(r0.c.hsd || "?")} → ${esc(newHsdOf(r0.c.hsd, k.months, p.base))}`;
-  const sr = await say(`👥 <b>${cv.name}: gia hạn</b> · ${price ? money(price) + " (cộng công nợ)" : "⚠️ chưa có giá gói " + k.months + "th"}\n<code>${sum}</code>\n📝 Tin ${cv.name}: <i>${esc(ln.slice(0, 200))}</i>\n\n${cd.text}`, { reply_markup: { inline_keyboard: [cd.kb, [{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } });
+  const sr = await say(`👥 <b>${cv.name}: gia hạn</b> · ${price ? money(price) + " (cộng công nợ)" : "⚠️ chưa có giá gói " + k.months + "th"}\n<code>${sum}</code>\n📝 Tin ${cv.name}: <i>${esc(ln.slice(0, 200))}</i>${phuT}\n\n${cd.text}`, { reply_markup: { inline_keyboard: [cd.kb, [{ text: "Mở Thay Fam", url: "https://godnc.com/thayfam/#lenh" }]] } });
   if (sr?.result?.message_id) { const st2 = await renewGet(); if (st2[id]) { st2[id].dmid = sr.result.message_id; await renewPut(st2); } }
-  return `⏳ ${sum}${price ? ` · ${money(price)}` : ""} — đợi DNC duyệt. Xong bot báo.`;
+  return `⏳ ${sum}${price ? ` · ${money(price)}` : ""} — đợi DNC duyệt. Xong bot báo.${phuT}`;
 }
 
 /* CTV SỬA tin đã gửi trong nhóm (vd gõ nhầm 6th → sửa 12th, sai mail → sửa mail). Trước đây bot bỏ qua tin sửa → đơn vẫn chạy theo số cũ.
@@ -2830,7 +2853,7 @@ async function cusAdmin(b: any) {
     const d = await cusGet(), out: any[] = [];
     for (const [ma, o] of Object.entries(d.orders || {})) if (o.ytb !== false && o.kind !== "renew" && o.st === "paid" && !o.nf && o.email?.includes("@"))
       out.push({ ma, email: o.email, months: o.months, plus: /plus/i.test(o.pack || ""), from: "Khách lẻ (bot)", at: fmtAt(o.at), ctv: "Dnc", who: o.name || "", price: o.got || o.price });
-    for (const cv of Object.values(CTVS)) { const t = await tdGet(cv); for (const [ma, o] of Object.entries(t.orders || {})) if (o.st === "paid" && !o.nf && !o.back)   // gia hạn vùng lưu: đã có dòng ở tab Lệnh
+    for (const cv of Object.values(CTVS)) { const t = await tdGet(cv); for (const [ma, o] of Object.entries(t.orders || {})) if (o.st === "paid" && !o.nf && !(o.back && o.qid))   // gia hạn vùng lưu: đã có dòng ở tab Lệnh
       out.push({ ma, email: o.email, months: o.months, plus: o.product === "YoutubePlus", from: cv.from, at: fmtAt(o.at), ctv: cv.code, who: cv.name, price: o.price }); }
     return { ok: true, items: out };
   }
@@ -3287,11 +3310,13 @@ async function pushInvite(email: string, r: any, hsd = "") {
 }
 function renewCard(p: RenewP, r: any): { text: string; kb: any } {
   const PL = p.product === "YoutubePlus" ? "YTB Plus" : "YTB";
+  if (r?.amb) return { text: `⚠️ <b>${esc(p.email)}</b> là mail phụ của nhiều khách: ${r.amb.map((x: string) => `<code>${esc(x)}</code>`).join(", ")} — chọn đúng khách ở tab Lệnh.`, kb: null };
+  r = toMain(r);
+  const mm = mailOf(r), phuL = mm && mm !== p.email ? `📎 ${esc(p.email)} là mail phụ của <code>${esc(mm)}</code>` : "";
   if (!r) return { text: p.isNew ? `🆕 <b>Đơn mới ${PL} ${p.months}th</b> · <code>${esc(p.email)}</code>\nĐã vào tab Lệnh → chọn fam rồi Duyệt ở đó.` : `❓ <b>${esc(p.email)}</b> — gia hạn ${p.months}th\nKhông có trong Kho TK → là đơn mới, xử lý ở tab Lệnh.`, kb: null };
-  if (r.arch) return { text: `⚠️ <b>${esc(p.email)}</b> — gia hạn ${p.months}th\nKhách ở vùng lưu (chưa có slot) → chuyển vào fam trước rồi gia hạn ở tab Lệnh.`, kb: null };
-  if (r.phuOf) return { text: `⚠️ <b>${esc(p.email)}</b> là mail phụ của <code>${esc(r.c.email)}</code> — kiểm tra lại trên tab Lệnh.`, kb: null };
+  if (r.arch) return { text: `⚠️ <b>${esc(p.email)}</b> — gia hạn ${p.months}th${phuL ? "\n" + phuL : ""}\nKhách ở vùng lưu (chưa có slot) → chuyển vào fam trước rồi gia hạn ở tab Lệnh.`, kb: null };
   const { f, c } = r, exp = c.daysLeft != null && c.daysLeft < 0;
-  const lines = [...(p.isNew ? [`⚠️ Tin ghi "đơn mới" nhưng email đã có trong Kho TK — nếu là gia hạn thì Duyệt, không thì Bỏ dòng này ở tab Lệnh.`] : []),`🔁 <b>Gia hạn ${PL} +${p.months}th</b> · <code>${esc(c.email)}</code>`,
+  const lines = [...(p.isNew ? [`⚠️ Tin ghi "đơn mới" nhưng email đã có trong Kho TK — nếu là gia hạn thì Duyệt, không thì Bỏ dòng này ở tab Lệnh.`] : []),`🔁 <b>Gia hạn ${PL} +${p.months}th</b> · <code>${esc(c.email)}</code>`, ...(phuL ? [phuL] : []),
     `${esc(f.rn)} · CTV ${esc(normCtv(c.ctv))}${exp ? ` · <b>đã hết ${-c.daysLeft} ngày</b>` : ""}`,
     `HSD ${shortD(c.hsd) || "—"} → <b>${newHsdOf(c.hsd, p.months, p.base)}</b> ${p.base === "today" ? "(tính từ hôm nay)" : "(nối tiếp HSD cũ)"}`];
   if (c.daysLeft != null && c.daysLeft > 25) lines.push(`<i>Còn ${c.daysLeft} ngày — kiểm tra có phải đã gia hạn rồi không.</i>`);
@@ -3316,7 +3341,7 @@ async function renewCards(body: string, from: string) {
     const k = w.k!, p: RenewP = { qid, li: w.i, email: k.email, months: k.months, base: "old", product: k.product, at: Date.now(), isNew: k.isNew };
     let r: any = null;
     try { r = await tfFind(k.email); } catch (e) { out.push({ text: `⚠️ <b>${esc(k.email)}</b>: không tra được (${esc((e as Error).message)})`, kb: null }); continue; }
-    if (r?.phuOf) r = { phuOf: true, c: r.c };
+    r = toMain(r); if (r?.c && !r.phuOf) p.email = mailOf(r) || p.email;   // gõ mail phụ → gia hạn mail chính
     if (r?.c?.hsd) p.hsd0 = r.c.hsd;
     // khách của CTV có nhóm (Tuấn, Vương) mà DNC tự gõ ở chat riêng → duyệt xong vẫn cộng công nợ + báo nhóm như khi CTV gõ trong nhóm
     const pcv = r?.c && !r.arch && !r.phuOf ? cvByName(r.c.ctv) : null;
@@ -3372,7 +3397,7 @@ async function renewCallback(q: any, a: string, id: string) {
       if (!it || (it.res && it.res[p.li])) { p.done = "web"; delete p.busy; await renewPut(store); return edit(`ℹ️ <b>${esc(p.email)}</b>: dòng này đã xử lý trên Thay Fam rồi, bot không gia hạn lần nữa.`); }
     }
     // tra lại ngay trước khi ghi (dòng trong sheet có thể đã đổi)
-    tfCache.clear(); r = await tfFind(p.email);   // tra mới, không dùng cache
+    tfCache.clear(); r = toMain(await tfFind(p.email));   // tra mới, không dùng cache
     if (!r || r.arch || r.phuOf) { await unlock(); return edit(renewCard(p, r).text + "\n\n<i>Không duyệt được trên bot → làm ở tab Lệnh.</i>"); }
     // HSD đã đổi từ lúc tạo thẻ → đã gia hạn ở chỗ khác, không gia hạn lần 2
     // thẻ cũ (chưa lưu HSD lúc tạo): khách đã còn hơn thời hạn gói vừa mua → gần như chắc đã gia hạn rồi
@@ -3402,7 +3427,7 @@ async function renewCallback(q: any, a: string, id: string) {
     // việc phụ chạy song song cho nhanh
     const [, sent] = await Promise.all([
       p.qid ? tf({ action: "queue", op: "set", id: p.qid, line: p.li, status: "xong", note: "Gia hạn " + msg + " (duyệt trên bot)" }).catch((e) => console.error("queue set", (e as Error).message)) : null,
-      cusNotify([r.c.email], "renew", { hsd: x.hsd || x.newHsd || "" }).catch(() => 0),
+      cusNotify([...new Set([String(r.c.email).toLowerCase(), p.email])], "renew", { hsd: x.hsd || x.newHsd || "" }).catch(() => 0),
     ]);
     const lines = [`✅ <b>Đã gia hạn</b> ${esc(x.sku || "")}: <code>${esc(r.c.email)}</code>`, `HSD ${esc(x.oldHsd || r.c.hsd)} → <b>${esc(x.hsd || x.newHsd || "")}</b> · ${esc(r.f.rn)}`];
     if (slow) lines.push("⚠️ Thay Fam trả lời chậm nhưng HSD đã đổi → coi như đã gia hạn. Kiểm tra dòng Tài chính + data gốc trong sheet.");
