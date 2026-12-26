@@ -67,11 +67,16 @@ const noProfit = (i: Item) => i.cost != null && i.price <= i.cost;
 
 const ICON: [RegExp, string][] = [[/youtube/i, "▶️"], [/gemini|google/i, "✨"], [/canva/i, "🎨"], [/netflix/i, "🎬"], [/chat\s*gpt|openai/i, "🤖"], [/grok/i, "⚡"], [/claude/i, "🧠"], [/capcut/i, "✂️"], [/autodesk/i, "📐"], [/discord/i, "💬"],
   [/duolingo/i, "🦉"], [/fpt|youku/i, "📺"], [/vpn|kaspersky|\bhma\b/i, "🛡️"], [/microsoft|office|copilot|window/i, "🪟"], [/notion/i, "📝"], [/scribd/i, "📚"], [/zoom/i, "📹"], [/mail|otp/i, "📧"]];
-function post(i: Item, add: number, old = 0) {
-  const l = [...(old > i.price ? ["🔥 <b>GIẢM GIÁ</b>"] : []), `${(ICON.find(([re]) => re.test(i.name)) || [, "📦"])[1]} <b>${esc(i.name)}</b>`];
-  if (add > 0) l.push(`➕ Thêm: ${add}`);
-  if (i.stock != null) l.push(`📦 Tồn kho hiện tại: ${i.stock}`);
-  l.push(`💵 Giá: ${old > i.price ? `<s>${money(old)}</s> → ` : ""}<b>${money(i.price)}</b>`);
+/* logo hãng = emoji tuỳ chỉnh của Telegram: desk_docs grp_emoji { "🤖": "<custom_emoji_id>", … }, khoá là emoji thường ở ICON hoặc ở các dòng dưới.
+   Chủ bot phải có Telegram Premium; không được phép thì Telegram tự hiện emoji thường. */
+type Emo = Record<string, string>;
+const DESK_CHAT = Deno.env.get("TG_CHAT_ID") || "1134598172";
+const em = (e: string, m: Emo) => (/^\d+$/.test(m[e] || "") ? `<tg-emoji emoji-id="${m[e]}">${e}</tg-emoji>` : e);
+function post(i: Item, add: number, old = 0, m: Emo = {}) {
+  const l = [...(old > i.price ? [`${em("🔥", m)} <b>GIẢM GIÁ</b>`] : []), `${em((ICON.find(([re]) => re.test(i.name)) || [, "🔹"])[1]!, m)} <b>${esc(i.name)}</b>`];
+  if (add > 0) l.push(`${em("➕", m)} Thêm: ${add}`);
+  if (i.stock != null) l.push(`${em("📦", m)} Tồn kho hiện tại: ${i.stock}`);
+  l.push(`${em("💵", m)} Giá: ${old > i.price ? `<s>${money(old)}</s> → ` : ""}<b>${money(i.price)}</b>`);
   return l.join("\n");
 }
 /* tìm chỗ đăng được: kênh trước (bot phải là admin có quyền đăng; bài tự hiện ở nhóm liên kết), không được thì nhóm liên kết với kênh.
@@ -100,7 +105,9 @@ async function bots(chat: string) {
 }
 async function send(b: { token: string; shop: string; to: string | number }, i: Item, add: number, old = 0) {
   const url = `https://t.me/${b.shop}?start=p_${i.id.replace(".", "_")}`;
-  return await tg(b.token, "sendMessage", { chat_id: b.to, text: post(i, add, old), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", url }]] } });
+  const go = (m: Emo) => tg(b.token, "sendMessage", { chat_id: b.to, text: post(i, add, old, m), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", url, style: "success" }]] } });
+  const m = await get<Emo>("grp_emoji", {}), r = await go(m);
+  return !r.ok && r.error_code === 400 && Object.keys(m).length ? await go({}) : r;   // mã logo hỏng → đăng lại bằng emoji thường
 }
 const stateOf = async (): Promise<State> => ({ snap: {}, pend: {}, last: {}, log: [], pr: {}, promo: {}, drops: [], ...(await get<Partial<State>>("grp_state", {})) });
 const noted = (s: State, i: Item, add: number) => { s.last[i.id] = Date.now(); delete s.pend[i.id]; delete s.promo[i.id]; s.log = [{ t: Date.now(), n: i.name, add }, ...s.log].slice(0, 20); };
@@ -162,6 +169,18 @@ Deno.serve(async (req) => {
     if (!admin && !cron) return J({ ok: false, error: "sai mật khẩu" }, 403);
     if (b.op === "tick") return J(await tick());
     if (b.op === "get") return J(await view());
+    if (b.op === "pack") {   // liệt kê mã emoji trong một bộ: t.me/addemoji/<tên>
+      const r = await tg(CUS, "getStickerSet", { name: String(b.name || "").split("/").pop() });
+      return J(r.ok ? { ok: true, title: r.result.title, list: r.result.stickers.map((x: any) => [x.emoji, x.custom_emoji_id]) } : { ok: false, error: r.description });
+    }
+    if (b.op === "probe") {   // gửi thử emoji tuỳ chỉnh vào chat riêng của DNC, xem Telegram có giữ lại không
+      const out: Record<string, unknown> = {};
+      for (const [n, t] of [["ban_hang", CUS], ["desk", DESK]]) if (t) {
+        const r = await tg(t, "sendMessage", { chat_id: DESK_CHAT, text: `Thử logo trên bot: <tg-emoji emoji-id="5368324170671202286">👍</tg-emoji>`, parse_mode: "HTML", disable_notification: true });
+        out[n] = r.ok ? { logo: (r.result.entities || []).some((e: any) => e.type === "custom_emoji") } : r.description;
+      }
+      return J({ ok: true, out });
+    }
     if (!admin) return J({ ok: false, error: "Chỉ admin" }, 403);
     if (b.op === "set") {
       const c = { ...CFG, ...(await get<Partial<Cfg>>("grp_cfg", {})) };
