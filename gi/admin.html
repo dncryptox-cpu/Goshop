@@ -53,6 +53,9 @@ button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}a{
 .acard,.gcard,.form,.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:10px}.acard .hd{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.acard .hd>.row-act{flex-wrap:nowrap;flex:none}.acard p{margin:6px 0 0}
 .act,.row-act{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.act{margin-top:10px}.act .inp{flex:1 1 130px;width:auto}
 .empty{text-align:center;color:var(--mute);padding:36px 12px}.note{font-size:13px;border-radius:8px;padding:9px 12px;margin-bottom:10px;background:color-mix(in srgb,var(--warn) 11%,transparent);color:var(--warn)}.note.ok{background:var(--accent-soft);color:var(--ok)}.note.bad,.warn{background:color-mix(in srgb,var(--bad) 11%,transparent);color:var(--bad)}.warn{font-size:13px;border-radius:8px;padding:9px 12px}
+/* bài khuyến mãi */
+.pmi{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.f2+.pmi{margin-top:12px}.pmi .mono{grid-column:1}.pmi span,.pmi small{grid-column:1/-1;font-size:13px}.pmi span{margin-bottom:-2px}.pmi small{color:var(--bad)}.pmi small:empty{display:none}.pml{max-height:420px;overflow:auto}
+.pmv{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}.pmv canvas{display:block;width:100%;height:auto}#pmt{padding:10px 14px 12px;overflow-wrap:anywhere}#pmt p{margin:10px 0 0}.pmb{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:4px}.pmb span{background:#2f8f4a;color:#fff;text-align:center;border-radius:8px;padding:7px 4px;font-size:13px;font-weight:600;overflow-wrap:anywhere}.pmb span:last-child:nth-child(odd){grid-column:1/-1}
 /* bảng giá sản phẩm */
 .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.bar .q{flex:1 1 220px;max-width:340px}
 .gcard{padding:0;overflow:hidden}.gh{display:flex;align-items:center;gap:8px;padding:9px 14px;background:var(--soft);border-bottom:1px solid var(--line)}
@@ -729,8 +732,7 @@ async function dupPick(g, pick) {
 }
 
 // ================= ĐĂNG TELEGRAM =================
-async function grpDo(op, extra, msg) { if (A.grpBusy) return; A.grpBusy = true; try { A.grp = await api(GRP_API, op, extra); A.grpErr = ''; if (msg) toast(msg); } catch (e) { if (op === 'get') A.grpErr = e.message; else toast('Lỗi: ' + e.message); } A.grpBusy = false; if (A.tab === 'tele') render(); }
-function grpPost(id) { const i = A.grp.items.find(x => x.id === id); if (i && confirm('Đăng lên Telegram Go Shop?\n' + i.name + ' · ' + vnd(i.price))) grpDo('post', { id }, 'Đã đăng'); }
+async function grpDo(op, extra, msg) { if (A.grpBusy) return false; A.grpBusy = true; let ok = false; try { A.grp = await api(GRP_API, op, extra); A.grpErr = ''; ok = true; if (msg) toast(A.grp.note || msg); } catch (e) { if (op === 'get') A.grpErr = e.message; else toast('Lỗi: ' + e.message); } A.grpBusy = false; if (A.tab === 'tele') render(); return ok; }
 async function proDo(op, extra, msg) { try { A.pro = await api(DV_API, op, extra); if (msg) toast(msg); } catch (e) { if (op !== 'promo_get') toast('Lỗi: ' + e.message); } if (A.tab === 'tele') render(); }
 function vPro() {   // giới thiệu shop trên bot khách: 2 công tắc + số liệu 14 ngày
   const p = A.pro; if (!p || !p.sum) return ''; const s = p.sum, n = k => s[k] || 0;
@@ -739,21 +741,62 @@ function vPro() {   // giới thiệu shop trên bot khách: 2 công tắc + s�
     <div class="hrow"><small>14 ngày qua</small></div>${[['Mở lời chào', n('start')], ['Bấm xem hàng từ lời chào', n('shop')], ['Thấy dòng nhỏ / bấm xem giá', n('foot') + ' / ' + n('foot_click')], ['Bấm Mua ngay từ kênh', n('channel')], ['Bật / tắt báo giảm giá', n('sub') + ' / ' + n('unsub')], ['Tin giảm giá đã gửi', n('push')]].map(([a, b]) => `<div class="hrow"><span>${a}</span><b class="mono">${b}</b></div>`).join('')}
     <small>Sửa câu chữ ở Thay Fam › Bot khách.</small></section>`;
 }
+// Khuyến mãi: chọn món → giá giảm + ngày hết hạn → xem trước → Đăng. Giá đổi thật trên web + bot, hết hạn tự trả về (shop-group lo)
+const pmIso = d => new Date(Date.now() + 7 * 36e5 + d * DAY).toISOString().slice(0, 10), pmDm = s => s ? +s.slice(8) + '/' + +s.slice(5, 7) : '';
+const pmNew = () => ({ title: 'Khuyến mãi', end: pmIso(7), items: [] });
+const PM = () => A.pm || (A.pm = pmNew()), pmIt = id => A.grp.items.find(i => i.id === id), pmOff = x => x.price != null && x.price < pmIt(x.id).price;
+const pmLeft = () => Math.ceil(Math.max(0, ...PM().items.filter(pmOff).map(x => pmIt(x.id).price - x.price)) / 1000);
+function pmBad(x) { const i = pmIt(x.id), p = x.price; if (p == null) return ''; if (!(p > 0) || p > i.price) return 'phải thấp hơn ' + vnd(i.price); if (p < i.price && i.cost != null && p <= i.cost) return 'chưa có lời, vốn ' + vnd(i.cost); if (p < i.price && i.ctv != null && p < i.ctv) return 'thấp hơn giá CTV ' + vnd(i.ctv); return ''; }
+function pmAdd(id) { const l = PM().items, k = l.findIndex(x => x.id === id); if (k >= 0) l.splice(k, 1); else if (l.length >= 8) return toast('Mỗi bài tối đa 8 món'); else l.push({ id, nm: pmIt(id).nm, price: null }); render(); }
+function pmSet(k, v, n) { const p = PM(); if (n == null) p[k] = v; else { p.items[n][k] = v; const e = $('#pe' + n); if (e) e.textContent = pmBad(p.items[n]); } pmPrev(); }
+let pmFont;
+const pmFonts = () => pmFont ||= (async () => { const l = document.createElement('link'); l.rel = 'stylesheet'; const ok = new Promise(r => { l.onload = l.onerror = r; }); l.href = 'kenh/font.css'; document.head.append(l); await ok; await Promise.all(['800 40px BVP', '500 40px BVP'].map(f => document.fonts.load(f, 'Giảm tới đến hết ĐẶNG ưở 0123'))).catch(() => {}); })();
+async function pmDraw(c) {   // ảnh bìa 1200×480: vàng + ô đen ngày hết hạn, vẽ ngay trên máy
+  await pmFonts(); const p = PM(), g = c.getContext('2d'), W = c.width = 1200, H = c.height = 480, n = pmLeft(), many = p.items.filter(pmOff).length > 1, ink = '#17211E', yl = '#FFC53D';
+  const text = (t, x, y, size, w, max, col, al = 'left') => { let z = size; do { g.font = `${w} ${z}px BVP, sans-serif`; z -= 2; } while (z > 20 && g.measureText(t).width > max); g.fillStyle = col; g.textAlign = al; g.fillText(t, x, y); };
+  try { g.letterSpacing = '0px'; } catch { /* máy cũ */ }
+  const R = n ? 340 : 0; g.fillStyle = yl; g.fillRect(0, 0, W, H);
+  if (n) {
+    g.fillStyle = ink; g.fillRect(W - R, 0, R, H);
+    text(`${p.title}, ${many ? 'giảm tới' : 'giảm'}`, 64, 124, 52, 500, W - R - 110, ink); text(n + 'K', 58, 352, 232, 800, W - R - 110, ink);
+    text('đến hết', W - R / 2, 208, 44, 500, R - 40, yl, 'center'); text(pmDm(p.end), W - R / 2, 314, 108, 800, R - 40, yl, 'center');
+  } else { text('Go Shop', 64, 124, 52, 500, 900, ink); text(p.title, 60, 310, 150, 800, W - 120, ink); }
+}
+function pmPrev() {
+  const c = $('#pmc'); if (!c) return; pmDraw(c); const p = PM(), n = pmLeft(), one = g => p.items.filter(x => pmIt(x.id).g === g).length === 1;
+  $('#pmt').innerHTML = p.items.length ? `<b>${n ? '🔥 ' : ''}${esc(p.title)}${n ? ', đến hết ' + pmDm(p.end) : ''}</b>` + p.items.map(x => { const i = pmIt(x.id); return `<p><b>${esc(x.nm)}</b><br>${pmOff(x) ? `<s>${vnd(i.price)}</s> → ` : ''}<b>${vnd(x.price ?? i.price)}</b></p>`; }).join('') : '<span class="mute">Chọn món để xem bài.</span>';
+  $('#pmb').innerHTML = p.items.map(x => `<span>🛒 ${esc(one(pmIt(x.id).g) ? pmIt(x.id).g : x.nm.slice(0, 30))}</span>`).join('');
+}
+async function pmSend() {
+  const p = PM(), bad = p.items.find(pmBad), n = pmLeft(); if (!p.title.trim()) return toast('Nhập tiêu đề'); if (!p.items.length) return toast('Chọn món trước'); if (bad) return toast(bad.nm + ': ' + pmBad(bad));
+  if (n && !(p.end >= pmIso(0))) return toast('Chọn ngày hết hạn từ hôm nay');
+  if (!confirm(`Đăng lên kênh Telegram?\n` + p.items.map(x => `${x.nm}: ${vnd(x.price ?? pmIt(x.id).price)}`).join('\n') + (n ? `\n\nGiá trên web và bot đổi ngay, hết ngày ${pmDm(p.end)} tự về giá cũ.` : ''))) return;
+  const c = $('#pmc'); await pmDraw(c); const img = c.toDataURL('image/png'); toast('Đang đăng…');
+  if (await grpDo('promo', { title: p.title.trim(), end: p.end, img, items: p.items.map(x => ({ id: x.id, nm: x.nm, price: x.price })) }, 'Đã đăng lên kênh')) { A.pm = null; render(); loadProducts(); if (A.dv) dvLoad(); }
+}
+async function pmEnd(id) { if (confirm('Kết thúc khuyến mãi này?\nGiá về như cũ, bài trên kênh ghi là đã kết thúc.') && await grpDo('end', { id }, 'Đã kết thúc, giá về như cũ')) { loadProducts(); if (A.dv) dvLoad(); } }
 function vTele() {
   const g = A.grp; if (!g) return passBox() + (A.grpErr ? `<div class="note bad">${esc(A.grpErr)} <button class="btn sm" onclick="grpDo('get')">Thử lại</button></div>` : '<p class="sub">Đang tải…</p>');
-  const when = t => ftime(new Date(t).toISOString()), q = words2(A.gQ), l = g.items.filter(i => !q || words2(i.name).includes(q));
-  return `<section class="acard"><div class="hd"><div><b>Tự đăng</b><br><small>Khi kho có thêm hàng hoặc bạn hạ giá, từ ${g.cfg.from}h đến ${g.cfg.to}h. Món chưa có lời không tự đăng.</small></div><button class="sw ${g.cfg.on ? 'on' : ''}" role="switch" aria-checked="${!!g.cfg.on}" aria-label="Tự đăng Telegram" onclick="grpDo('set',{on:${!g.cfg.on}},'${g.cfg.on ? 'Đã tắt tự đăng' : 'Đã bật tự đăng'}')"></button></div>
-      <div class="act"><small>Bài hàng về của cùng một món cách nhau ít nhất</small><input class="inp mono" style="flex:none;width:80px" inputmode="numeric" id="grp-gap" value="${g.cfg.gap}" aria-label="Số phút"><small>phút</small><button class="btn sm" onclick="grpDo('set',{gap:numOf($('#grp-gap').value)},'Đã lưu')">Lưu</button></div>
-      ${g.bot && g.bot.name ? `<p class="sub" style="margin:10px 0 0">${esc(g.bot.name)} đăng vào ${esc(g.bot.where || '')}</p>` : '<div class="note bad" style="margin:10px 0 0">Chưa có bot nào đăng được vào kênh / nhóm</div>'}${g.err ? `<div class="note bad" style="margin:10px 0 0">Lỗi lần đăng gần nhất: ${esc(g.err)}</div>` : ''}</section>
-    ${vPro()}<div class="split"><section class="pane"><div class="ph"><b>Đăng tay</b></div><input class="inp" id="gq" type="search" placeholder="Tìm món" value="${esc(A.gQ || '')}" oninput="A.gQ=this.value;clearTimeout(A._gq);A._gq=setTimeout(()=>{render();const i=$('#gq');i.focus();i.setSelectionRange(99,99)},220)" style="margin-bottom:6px">${l.map(i => `<div class="dvrow"><div class="grow">${esc(i.name)}<br><small>${vnd(i.price)} · ${i.stock == null ? 'không giới hạn' : 'còn ' + i.stock}${i.np ? ' · <span style="color:var(--warn)">chưa có lời</span>' : ''}${i.last ? ' · đăng ' + when(i.last) : ''}</small></div><button class="btn sm" ${i.stock === 0 ? 'disabled' : ''} onclick="grpPost('${esc(i.id)}')">${i.stock === 0 ? 'Hết' : 'Đăng'}</button></div>`).join('')}</section>
-    <section class="pane"><div class="ph"><b>Đã đăng gần đây</b></div>${g.log.map(x => `<div class="dvrow"><span class="grow">${esc(x.n)}</span><small>${x.add ? '+' + x.add + ' · ' : ''}${when(x.t)}</small></div>`).join('') || '<div class="empty">Chưa có bài nào.</div>'}</section></div>`;
+  if (g.v !== 2) return '<div class="note bad">Phần đăng kênh chưa cập nhật bản mới.</div>';
+  const p = PM(); p.items = p.items.filter(x => pmIt(x.id)); setTimeout(pmPrev);
+  const q = words2(A.gQ), on = id => p.items.some(x => x.id === id), l = g.items.filter(i => !q || words2(i.name + ' ' + i.nm).includes(q)), run = g.promos.filter(x => !x.done), old = g.promos.filter(x => x.done || !x.end), day = t => pmDm(new Date(t + 7 * 36e5).toISOString().slice(0, 10));
+  return (g.bot ? '' : '<div class="note bad">Chưa có bot nào đăng được vào kênh</div>') + (g.err ? `<div class="note bad">${esc(g.err)}</div>` : '')
+    + run.filter(x => x.end).map(x => `<section class="acard"><div class="hd"><div><b>${esc(x.title)}</b> <span class="tag st-ok">đang chạy, hết ${day(x.end)}</span></div><button class="btn sm" onclick="pmEnd('${x.id}')">Kết thúc sớm</button></div>${x.items.map(i => `<div class="hrow"><span>${esc(i.nm)}</span><span class="mono">${i.price < i.old ? `<s class="mute">${vnd(i.old)}</s> ` : ''}${vnd(i.price)}</span></div>`).join('')}</section>`).join('')
+    + `<div class="split"><section class="pane"><div class="ph"><b>Bài mới</b></div>
+      <div class="f2"><label class="fl">Tiêu đề<input class="inp" maxlength="60" value="${esc(p.title)}" oninput="pmSet('title',this.value)"></label><label class="fl">Hết ngày<input class="inp" type="date" min="${pmIso(0)}" max="${pmIso(90)}" value="${p.end}" oninput="pmSet('end',this.value)"></label></div>
+      ${p.items.map((x, n) => `<div class="pmi"><input class="inp" aria-label="Tên món" value="${esc(x.nm)}" oninput="pmSet('nm',this.value,${n})"><button class="btn sm" aria-label="Bỏ món" onclick="pmAdd('${esc(x.id)}')">✕</button><span class="mute">Đang bán ${vnd(pmIt(x.id).price)}</span><input class="inp mono" inputmode="numeric" placeholder="Giá giảm" aria-label="Giá giảm ${esc(x.nm)}" value="${x.price ?? ''}" oninput="pmSet('price',numOf(this.value),${n})"><small id="pe${n}">${pmBad(x)}</small></div>`).join('')}
+      <p class="sub" style="margin:12px 0 6px">${p.items.length ? 'Để trống giá giảm thì đăng giá đang bán.' : 'Chọn món bên dưới, tối đa 8 món.'}</p>
+      <input class="inp" id="gq" type="search" placeholder="Tìm món" value="${esc(A.gQ || '')}" oninput="A.gQ=this.value;clearTimeout(A._gq);A._gq=setTimeout(()=>{render();const i=$('#gq');i.focus();i.setSelectionRange(99,99)},220)" style="margin-bottom:6px">
+      <div class="pml">${l.map(i => `<div class="dvrow"><div class="grow">${esc(i.nm)}<br><small>${vnd(i.price)}${i.stock == null ? '' : ' · còn ' + i.stock}${i.np ? ' · <span style="color:var(--warn)">chưa có lời</span>' : ''}</small></div><button class="btn sm" ${i.stock === 0 ? 'disabled' : ''} aria-pressed="${on(i.id)}" onclick="pmAdd('${esc(i.id)}')">${i.stock === 0 ? 'Hết' : on(i.id) ? 'Bỏ' : 'Chọn'}</button></div>`).join('') || '<div class="empty">Không có món nào.</div>'}</div></section>
+    <div><section class="pane"><div class="ph"><b>Xem trước</b></div><div class="pmv"><canvas id="pmc" width="1200" height="480" role="img" aria-label="Ảnh bìa bài đăng"></canvas><div id="pmt"></div></div><div class="pmb" id="pmb"></div><button class="btn pri" style="width:100%;margin-top:12px" onclick="pmSend()">Đăng lên kênh</button></section>
+      <section class="acard" style="margin-top:14px"><div class="hd"><div><b>Tin ghim "Shop có gì?"</b><br><small>${g.menu ? 'Đang ghim. Nút tự đổi khi có gói hết hàng.' : 'Chưa đăng.'}</small></div><button class="btn sm" onclick="if(confirm('Đăng tin ghim mới lên kênh?'))grpDo('menu',{},'Đã đăng tin ghim')">${g.menu ? 'Đăng lại' : 'Đăng'}</button></div></section>
+      ${old.length ? `<section class="acard"><b>Đã đăng</b>${old.map(x => `<div class="hrow"><span>${esc(x.title)}<small>${x.items.map(i => esc(i.nm)).join(', ')}</small></span><small>${day(x.at)}</small></div>`).join('')}</section>` : ''}${vPro()}</div></div>`;
 }
 
 init().catch(e => { console.error(e); fatal(errText(e)); });
 
 // ---------- ⚡ Đức Vinh: hàng ĐV tự đồng bộ sang cửa hàng (desk-bot giSync) ----------
 // giá bán hàng ĐV = giá ĐV + số cộng thêm (chung, hoặc riêng từng món) — lưu ở desk-bot (dv_cfg), web + bot cùng dùng
-// ---------- 📣 Tự đăng hàng vào nhóm Telegram Go Shop (Edge Function shop-group) ----------
 async function dvRetry(id) { await call('dv_retry', { p_order: id }); toast('Đã gửi lại cho bot · đợi vài giây rồi tải lại'); setTimeout(refresh, 6000); }
 </script>
 </body>
