@@ -31,3 +31,7 @@ Hàng của nguồn mới **tắt sẵn**, tick món nào bán món đó.
 
 ## Chỉ bán lẻ
 Món API có lời CTV <= 0 mà giá lẻ có lời = chỉ bán lẻ: bot và kênh CTV không hiện, CTV vào bot khách lẻ thấy giá lẻ. Web CTV (quayhang) **chưa** theo luật này: giá sàn ở đó là giá lẻ trừ 10%, muốn chặn phải sửa database GI.
+
+## Trùng giữa các nguồn (`dv_cfg.same`)
+Mỗi nhóm luôn chỉ bán 1 mã. `samePlan` chạy mỗi lần đọc lại hàng (tối đa 2 phút 1 lần): mode `auto` chọn bên còn hàng, vốn thấp nhất (rẻ hơn từ 1.000đ, đổi tối đa 30 phút 1 lần; hết hàng thì đổi ngay). Giá bán giữ cố định, vốn vượt giá bán thì giữ mức lời cũ và nâng giá.
+Web GI và web CTV: cả nhóm dùng chung 1 gói mang mã đầu tiên (`ids[0]`), đổi nguồn không mất giá riêng của CTV. Đơn web đang chờ nhớ nguồn đã đặt ở `gi_src`.
