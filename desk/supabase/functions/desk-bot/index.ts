@@ -1191,17 +1191,18 @@ const DV_KEY = Deno.env.get("DV_BUYER_KEY") || "";
 const DV_API = "https://canboso.com/api/v2/telegram-buyer";
 /* NHIỀU NGUỒN HÀNG: Đức Vinh là nguồn "dv" (khoá ở secret DV_BUYER_KEY); nguồn thêm sau là "s1", "s2"… lưu ở dv_cfg.sups, khoá ở desk_docs sup_keys (không bao giờ trả về trang).
    Mã SP trong hệ thống (productId): nguồn dv giữ mã gốc; nguồn khác = "<nguồn>_<mã>"; mã gốc bên nguồn nằm ở rid.
-   Mỗi nguồn 1 kiểu API: "canboso" (cùng nền tảng với Đức Vinh, chỉ cần khoá) hoặc "json" (API bất kỳ, khai báo bằng spec — xem desk/NGUON-HANG.md). */
-type Sup = { id: string; name: string; type: "canboso" | "json"; base?: string; on: boolean; markup: number; ctvMarkup: number; low: number; spec?: any };
+   Mỗi nguồn 1 kiểu API: "canboso" (cùng nền tảng với Đức Vinh, chỉ cần khoá) "stk" (STKBot Agent API: khoá = "tài khoản\nmật khẩu", tự đăng nhập lấy token), hoặc "json" (API bất kỳ, khai báo bằng spec — xem desk/NGUON-HANG.md). */
+type Sup = { id: string; name: string; type: "canboso" | "json" | "stk"; base?: string; on: boolean; markup: number; ctvMarkup: number; low: number; spec?: any };
 type DvCfg = { on: boolean; markup: number; ctvMarkup: number; low: number; ctv: { chat: string; name: string }[]; hide: string[]; show: string[]; sups: Sup[]; over: Record<string, { m?: number; c?: number }>; pick?: Record<string, string>; supN?: number; ctvNo?: string[] };   // ctvNo: người DNC đã bỏ CTV bằng tay; pick: nhóm trùng chọn bên bán; over: cộng thêm riêng từng SP (m = khách lẻ, c = CTV); hide: món dv đã ẩn; show: món nguồn khác đã bật bán
 const DV_DEF: DvCfg = { on: false, markup: 0, ctvMarkup: 0, low: 300000, ctv: [], hide: [], show: [], sups: [], over: {} };
 type DvProd = { productId: string; rid?: string; sup?: string; name: string; description?: string; productType: string; price: { amount: number }; availability?: { available: number | null } };
-type DvAcc = { user?: string; password?: string; verifyEmail?: string; expiryText?: string; otherInfo?: string };
-type DvBuy = { ok: boolean; unsure?: boolean; msg: string; accs: DvAcc[]; code: string; st: string; cost: number; bal: number | null };
+type DvAcc = { user?: string; password?: string; verifyEmail?: string; expiryText?: string; otherInfo?: string; key?: string; code2fa?: string };
+type DvBuy = { ok: boolean; unsure?: boolean; later?: boolean; msg: string; accs: DvAcc[]; code: string; st: string; cost: number; bal: number | null };
 let supRe: RegExp | null = null;   // tên các nguồn: lọc khỏi tên + mô tả SP, khách không thấy nguồn
 async function dvCfg(): Promise<DvCfg> {
   const c = await docGet<Partial<DvCfg>>("dv_cfg", {}), d = { ...DV_DEF, ...c, ctv: c.ctv || [], hide: c.hide || [], show: c.show || [], sups: c.sups || [], over: c.over || {} } as DvCfg;
   const ns = d.sups.map((x) => x.name.trim()).filter((n) => n.length >= 4).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (d.sups.some((x) => x.type === "stk")) ns.push("stk\\s*bot", "stk\\s*vn", "shoptaikhoanvn(?:\\.com)?", "\\bstk\\b");
   supRe = ns.length ? new RegExp(ns.join("|"), "gi") : null;
   return d;
 }
@@ -1214,6 +1215,8 @@ const supKey = async (id: string) => id === "dv" ? DV_KEY : (await supKeys())[id
 const dvHidden = (dv: DvCfg, pid: string) => { const id = supIdOf(pid); return id === "dv" ? dv.hide.includes(pid) : !dv.show.includes(pid); };
 const dvSells = (dv: DvCfg, pid: string) => !!supOf(dv, supIdOf(pid))?.on && !dvHidden(dv, pid);
 const dvAddOf = (dv: DvCfg, pid: string, ctv: boolean) => { const o = dv.over[pid] || {}, v = ctv ? o.c : o.m, u = supOf(dv, supIdOf(pid)); return v != null ? v : (ctv ? u?.ctvMarkup : u?.markup) || 0; };
+/* món chưa đặt lời CTV = "chỉ bán lẻ": CTV xem ở bot khách lẻ thấy giá lẻ (không lộ giá vốn), bot + kênh CTV không hiện */
+const dvSee = (dv: DvCfg, pid: string, ctv: boolean) => { const c = ctv ? dvAddOf(dv, pid, true) : 0; return c > 0 ? c : dvAddOf(dv, pid, false); };
 async function supFetch(url: string, init: RequestInit): Promise<{ status: number; j: any }> {
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), 25000);
   try {
@@ -1247,6 +1250,69 @@ function jAccs(ep: any, j: any): DvAcc[] {
     const f = ep.acc || {}; return { user: jp(a, f.user || "user"), password: jp(a, f.password || "password"), expiryText: jp(a, f.expiry), otherInfo: jp(a, f.note) };
   });
 }
+/* --- kiểu "stk": STKBot Agent API V1. Đăng nhập lấy token (~7 ngày), hết hạn thì đăng nhập lại (không dùng refresh token: chỉ xài 1 lần, nhiều phiên chạy song song sẽ giẫm nhau).
+   Chỉ có hàng cấp sẵn, giao ngay trong phản hồi mua. Tối đa 5 lần gọi mua / 60 giây. Mua lại cùng Idempotency-Key + cùng nội dung thì không trừ tiền lần 2. --- */
+const STK_API = "https://admin.shoptaikhoanvn.com/api/v1/agent";
+const stkBase = (s: Sup) => (s.base || STK_API).replace(/\/(docs|openapi\.json).*$/, "").replace(/\/+$/, "");
+const stkMem: Record<string, { t: string; exp: number }> = {}, stkBusy: Record<string, Promise<{ t?: string; err?: string }>> = {};
+const stkErr = (r: { status: number; j: any }) => { const m = String(r.j?.error?.message || r.j?.message || r.j?.detail?.[0]?.msg || "HTTP " + r.status).slice(0, 160);
+  return /pending activation/i.test(m) ? "tài khoản Agent chưa được duyệt" : /invalid credentials/i.test(m) ? "sai tài khoản hoặc mật khẩu" : r.status === 429 ? "gọi quá nhanh, nguồn bắt chờ" : m; };
+async function stkToken(s: Sup, key: string, bad = ""): Promise<{ t?: string; err?: string }> {
+  const fp = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stkBase(s) + "\n" + key)))].slice(0, 12).map((x) => x.toString(16).padStart(2, "0")).join(""), live = (m?: { t: string; exp: number }) => !!m && m.t !== bad && m.exp > Date.now() + 3600e3;
+  if (live(stkMem[fp])) return { t: stkMem[fp].t };
+  return await (stkBusy[fp] ||= (async () => {
+    const dk = "sup_tok_" + fp, d = await docGet<{ t: string; exp: number }>(dk, { t: "", exp: 0 });
+    if (d.t && live(d)) { stkMem[fp] = d; return { t: d.t }; }
+    const i = key.indexOf("\n"); if (i < 1) return { err: "chưa nhập tài khoản và mật khẩu Agent" };
+    const r = await supFetch(stkBase(s) + "/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ username: key.slice(0, i), password: key.slice(i + 1) }) });
+    const t = r.j?.success ? String(r.j.data?.access_token || "") : ""; if (!t) return { err: "Đăng nhập nguồn: " + stkErr(r) };
+    stkMem[fp] = { t, exp: Date.now() + (+r.j.data.expires_in || 86400) * 1000 }; await docPut(dk, stkMem[fp]); return { t };
+  })().finally(() => { delete stkBusy[fp]; }));
+}
+async function stkCall(s: Sup, key: string, path: string, body?: unknown, idem?: string): Promise<{ status: number; j: any; pre?: boolean }> {
+  let bad = "";
+  for (let n = 0; ; n++) {
+    const k = await stkToken(s, key, bad); if (!k.t) return { status: 401, j: { success: false, message: k.err }, pre: true };
+    const r = await supFetch(stkBase(s) + path, { method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + k.t, Accept: "application/json", "X-Trace-Id": crypto.randomUUID(), ...(body ? { "Content-Type": "application/json" } : {}), ...(idem ? { "Idempotency-Key": idem } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    if (r.status !== 401 || n) return r;
+    bad = k.t;   // token bị thu hồi → đăng nhập lại 1 lần
+  }
+}
+const stkOk = (r: { status: number; j: any }) => r.status >= 200 && r.status < 300 && r.j?.success === true;
+const stkNum = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const stkAccs = (o: any): DvAcc[] => (Array.isArray(o?.items) ? o.items : []).map((x: any) => x?.account).filter((a: any) => a && (a.key || a.email || a.password)).map((a: any) => ({ user: a.email || "", password: a.password || "", key: a.key || "", code2fa: a.code_2fa || "", expiryText: a.expiration && !isNaN(+new Date(a.expiration)) ? new Date(a.expiration).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "" }));
+async function stkProducts(s: Sup, key: string): Promise<{ list?: DvProd[]; err?: string }> {
+  const all: any[] = [];
+  for (let off = 0; off < 2000; off += 200) {
+    const r = await stkCall(s, key, `/products?limit=200&offset=${off}`), it = r.j?.data?.items;
+    if (!stkOk(r) || !Array.isArray(it)) return { err: stkErr(r) };
+    all.push(...it); if (it.length < 200) break;
+  }
+  return { list: all.map((p) => ({ productId: String(p.product_code || ""), name: String(p.name || ""), description: String(p.description || ""), productType: "account", price: { amount: Math.ceil(stkNum(p.price)) }, availability: { available: p.stock_status === "out_of_stock" ? 0 : Math.max(0, stkNum(p.available_quantity)) } })) };
+}
+/* later = chưa biết chắc / phải chờ: gọi lại CÙNG idem là an toàn. replay = lần trước có thể đã mua → bỏ qua bước dò giá, hỏi thẳng lại đơn cũ */
+async function stkBuy(s: Sup, key: string, q: { rid: string; qty: number; idem: string; max?: number; replay?: boolean }): Promise<DvBuy> {
+  const no = (msg: string, later = false): DvBuy => ({ ok: false, later, unsure: later, msg, accs: [], code: "", st: "", cost: 0, bal: null });
+  if (!q.replay) {
+    const r = await stkCall(s, key, "/products?limit=200&product_code=" + encodeURIComponent(q.rid)), p = (r.j?.data?.items || []).find?.((x: any) => x.product_code === q.rid);
+    if (!stkOk(r)) return no(stkErr(r)); if (!p) return no("nguồn không còn bán món này");
+    if (p.stock_status === "out_of_stock" || stkNum(p.available_quantity) < q.qty) return no("nguồn hết hàng (còn " + stkNum(p.available_quantity) + ")");
+    const c = Math.ceil(stkNum(p.price)) * q.qty; if (q.max != null && c > q.max) return no(`giá nguồn đang là ${money(c)}, cao hơn tiền khách trả ${money(q.max)}. Dừng mua để khỏi lỗ, bấm Thử lại nếu vẫn muốn mua`);
+  }
+  let r = { status: 0, j: null as any } as { status: number; j: any; pre?: boolean };
+  for (let n = 0; n < 3; n++) {
+    r = await stkCall(s, key, "/orders", { product_code: q.rid, quantity: q.qty }, q.idem);
+    const wait = r.status === 409 && /process/i.test(stkErr(r)); if (!(r.status === 0 || r.status >= 500 || wait)) break;
+    if (n < 2) await new Promise((f) => setTimeout(f, 2500));
+  }
+  const m = stkErr(r);
+  if (!stkOk(r)) return no(m, r.status === 0 || r.status === 429 || r.status >= 500 || (r.status >= 200 && r.status < 300) || (r.status === 409 && /process/i.test(m)) || (!!q.replay && (r.pre || r.status === 401)));
+  const o = r.j.data || {}, w = o.wallet, code = String(o.order_code || ""); let accs = stkAccs(o);
+  if (!accs.length && code) accs = (await stkStatus(s, key, code))?.accs || [];
+  return { ok: true, msg: "", accs, code, st: String(o.delivery_status || o.status || ""), cost: Math.round(stkNum(o.total_amount)), bal: w ? Math.max(0, stkNum(w.balance) + stkNum(w.credit_limit)) : null };
+}
+async function stkStatus(s: Sup, key: string, code: string) { const r = await stkCall(s, key, "/history_orders/" + encodeURIComponent(code)); return stkOk(r) ? { st: String(r.j.data?.delivery_status || r.j.data?.status || ""), accs: stkAccs(r.j.data) } : null; }
+async function stkBalance(s: Sup, key: string) { const r = await stkCall(s, key, "/wallet"), d = r.j?.data; return !stkOk(r) ? { bal: null, err: stkErr(r) } : { bal: stkNum(d.available_credit), err: d.status === "frozen" ? "ví đang bị khoá" : "" }; }
 /* --- 4 việc mọi nguồn đều phải làm được: lấy hàng, mua, tra đơn, xem ví --- */
 async function supProducts(s: Sup, key: string): Promise<{ list?: DvProd[]; err?: string }> {
   if (!key) return { err: "chưa có khoá API" };
@@ -1255,6 +1321,8 @@ async function supProducts(s: Sup, key: string): Promise<{ list?: DvProd[]; err?
     const r = await cbCall(s, key, "/products");
     if (!r.j?.success || !Array.isArray(r.j.products)) return { err: String(r.j?.message || "HTTP " + r.status) };
     list = r.j.products.map((p: any) => ({ productId: String(p?.productId || ""), name: String(p?.name || ""), description: String(p?.description || ""), productType: String(p?.productType || "account"), price: { amount: +p?.price?.amount || 0 }, availability: { available: p?.availability?.available ?? null } }));
+  } else if (s.type === "stk") {
+    const r = await stkProducts(s, key); if (!r.list) return r; list = r.list;
   } else {
     const ep = s.spec?.products; if (!ep) return { err: "chưa khai báo API (products)" };
     const r = await jCall(s, key, ep), raw = jp(r.j, ep.list || ".");
@@ -1266,9 +1334,10 @@ async function supProducts(s: Sup, key: string): Promise<{ list?: DvProd[]; err?
   return { list: list.filter((p) => p.productId && p.price.amount > 0).map((p) => ({ ...p, sup: s.id, rid: p.productId, productId: s.id === "dv" ? p.productId : `${s.id}_${/^[A-Za-z0-9-]{1,36}$/.test(p.productId) ? p.productId : h36(p.productId)}`,
     name: (supRe ? p.name.replace(supRe, "") : p.name).replace(/\s+/g, " ").trim(), description: (p.description || "").slice(0, 2000) })) };
 }
-async function supBuy(s: Sup, key: string, q: { rid: string; type: string; qty: number; email: string; idem: string }): Promise<DvBuy> {
+async function supBuy(s: Sup, key: string, q: { rid: string; type: string; qty: number; email: string; idem: string; max?: number; replay?: boolean }): Promise<DvBuy> {
   const no = (msg: string, unsure = false): DvBuy => ({ ok: false, unsure, msg, accs: [], code: "", st: "", cost: 0, bal: null });
   if (!key) return no("chưa có khoá API của " + s.name);
+  if (s.type === "stk") return await stkBuy(s, key, q);
   if (s.type === "canboso") {
     const body: Record<string, unknown> = { key, product_id: q.rid, quantity: q.qty };
     if (q.type === "upgrade_account") body.customer_accounts = Array(q.qty).fill(q.email);
@@ -1282,6 +1351,7 @@ async function supBuy(s: Sup, key: string, q: { rid: string; type: string; qty: 
 }
 async function supStatus(s: Sup, key: string, code: string): Promise<{ st: string; accs: DvAcc[] } | null> {
   if (s.type === "canboso") { const it = (await cbCall(s, key, "/orders?orderCode=" + encodeURIComponent(code))).j?.orders?.[0]; return it ? { st: String(it.status || ""), accs: [] } : null; }
+  if (s.type === "stk") return await stkStatus(s, key, code);
   const ep = s.spec?.order; if (!ep) return null;
   const r = await jCall(s, key, ep, { code }); if (!jOk(ep, r)) return null;
   return { st: String(jp(r.j, ep.status) ?? ""), accs: jAccs(ep, r.j) };
@@ -1289,17 +1359,19 @@ async function supStatus(s: Sup, key: string, code: string): Promise<{ st: strin
 async function supBalance(s: Sup, key: string): Promise<{ bal: number | null; err: string }> {
   if (!key) return { bal: null, err: "chưa có khoá API" };
   if (s.type === "canboso") { const r = await cbCall(s, key, "/balance"); return r.j?.success ? { bal: r.j.balance, err: "" } : { bal: null, err: String(r.j?.message || "HTTP " + r.status) }; }
+  if (s.type === "stk") return await stkBalance(s, key);
   const ep = s.spec?.balance; if (!ep) return { bal: null, err: "" };
   const r = await jCall(s, key, ep); return jOk(ep, r) ? { bal: jnum(jp(r.j, ep.value || "balance")), err: "" } : { bal: null, err: jMsg(ep, r) };
 }
 /* mua 1 món theo mã trong hệ thống */
-async function dvBuy(pid: string, q: { type?: string; qty: number; email: string; idem: string }): Promise<{ s: Sup; r: DvBuy }> {
+async function dvBuy(pid: string, q: { type?: string; qty: number; email: string; idem: string; max?: number; replay?: boolean; rid?: string }): Promise<{ s: Sup; r: DvBuy }> {
   const id = supIdOf(pid), s = supOf(await dvCfg(), id), bad = (msg: string): { s: Sup; r: DvBuy } => ({ s: s || { id, name: id, type: "json", on: false, markup: 0, ctvMarkup: 0, low: 0 }, r: { ok: false, msg, accs: [], code: "", st: "", cost: 0, bal: null } });
   if (!s) return bad("nguồn hàng này đã bị xoá");
   const p = (await dvProducts()).find((x) => x.productId === pid);
-  if (!p && id !== "dv") return bad("món này không còn bên " + s.name);
-  return { s, r: await supBuy(s, await supKey(id), { rid: p?.rid || pid, type: p?.productType || q.type || "account", qty: q.qty, email: q.email, idem: q.idem }) };
+  if (!p && !q.rid && id !== "dv") return bad("món này không còn bên " + s.name);
+  return { s, r: await supBuy(s, await supKey(id), { rid: q.rid || p?.rid || pid, type: p?.productType || q.type || "account", qty: q.qty, email: q.email, idem: q.idem, max: q.max, replay: q.replay }) };
 }
+const UNSURE_STK = "\n⚠️ Chưa rõ nguồn đã trừ tiền chưa. Bấm Thử lại là an toàn: hỏi lại đúng đơn cũ, không mua thêm. Đừng hoàn tiền trước khi thử lại.";
 const UNSURE = "\n⚠️ Mất kết nối giữa chừng: có thể nguồn ĐÃ trừ tiền. Kiểm tra bên nguồn trước khi bấm Thử lại, kẻo mua 2 lần.";
 let dvMem: { at: number; list: DvProd[] } | null = null;
 let supErr: Record<string, string> = {};
@@ -1361,8 +1433,8 @@ async function dvAdd(cfg: CusCfg, chat: number | string | undefined, dv: DvCfg, 
   cfg.ctv = isCtv;
   for (const p of await dvProducts(quick)) {
     if (!dvSells(dv, p.productId)) continue;
-    if (isCtvChat(chat) && dvAddOf(dv, p.productId, isCtv) <= 0) continue;   // bot CTV: món chưa đặt lời thì không bán
-    const g = dvGroup(p.name), gid = dvGid(g), cap = p.productType === "account", price = Math.round(p.price.amount + dvAddOf(dv, p.productId, isCtv)), stock = p.availability?.available ?? null;
+    if (isCtvChat(chat) && (dvAddOf(dv, p.productId, isCtv) <= 0 || dvAddOf(dv, p.productId, true) <= 0)) continue;   // bot CTV: món chưa đặt lời thì không bán
+    const g = dvGroup(p.name), gid = dvGid(g), cap = p.productType === "account", price = Math.round(p.price.amount + dvSee(dv, p.productId, isCtv)), stock = p.availability?.available ?? null;
     if (!groups.has(gid)) groups.set(gid, { id: gid, name: g, vars: [], dv: true });
     groups.get(gid)!.vars.push({ id: p.productId, label: dvLabel(p.name), months: 0, type: cap ? "cap" : "cc", price, stock });
     cfg.sell.packs.push({ id: "dv." + p.productId, name: p.name, months: 0, price, stock, ytb: false, auto: cap, desc: dvDesc(p.description), prod: gid, vlabel: dvLabel(p.name), type: cap ? "cap" : "cc", dv: p.productType });
@@ -1371,31 +1443,45 @@ async function dvAdd(cfg: CusCfg, chat: number | string | undefined, dv: DvCfg, 
 }
 function dvFmt(a: any) {
   const r: string[] = [], f = (k: string, v: unknown) => { const s = String(v ?? "").trim(); if (s) r.push(`${k}: <code>${esc(s)}</code>`); };
-  f("Tài khoản", a?.user); f("Mật khẩu", a?.password); f("Email xác minh", a?.verifyEmail); f("Hạn", a?.expiryText); f("Ghi chú", a?.otherInfo);
+  f("Tài khoản", a?.user); f("Mật khẩu", a?.password); f("Key", a?.key); f("2FA", a?.code2fa); f("Email xác minh", a?.verifyEmail); f("Hạn", a?.expiryText); f("Ghi chú", a?.otherInfo);
   return r.join("\n") || "<i>(trống — shop sẽ gửi sớm)</i>";
 }
 /* khách đã trả → mua bên ĐV → giao. attempt > 0 = DNC bấm Thử lại (Idempotency-Key mới) */
 async function dvFulfill(cfg: CusCfg, x: string, how: string, attempt = 0) {
   const o0 = (await cusGet()).orders[x]; if (!o0) return { ok: false, error: "không thấy đơn " + x };
   if (o0.st === "done" || o0.st === "cancel") return { ok: false, error: "đơn đã " + (ST_VI[o0.st] || o0.st) };
-  const { s, r } = await dvBuy(String(o0.packId).slice(3), { type: o0.type === "cap" ? "account" : "upgrade_account", qty: o0.qty || 1, email: o0.email, idem: `goshop-${x}-${attempt}` });
+  const pid = String(o0.packId).slice(3), stk = supOf(await dvCfg(), supIdOf(pid))?.type === "stk", replay = stk && !!o0.dv?.keep, rid = stk ? o0.dv?.rid || (await dvProducts()).find((p) => p.productId === pid)?.rid : undefined;
+  if (stk && rid) {   // ghi trước khi mua: hàm chết giữa chừng thì cron hỏi lại bằng đúng mã cũ, không mua 2 lần
+    const d0 = await cusGet(), p0 = d0.orders[x]; if (!p0 || p0.st === "done" || p0.st === "cancel") return { ok: false, error: "đơn đã xử lý" };
+    p0.st = "paid"; p0.dv = { ...(p0.dv || {}), try: attempt, keep: 1, q: Date.now(), rid }; await cusPut(d0);
+  }
+  const { s, r } = await dvBuy(pid, { type: o0.type === "cap" ? "account" : "upgrade_account", qty: o0.qty || 1, email: o0.email, idem: `goshop-${x}-${attempt}`, rid, replay, max: how === "DNC thử lại" ? undefined : o0.got || o0.price });
   const accs = r.accs, bal = r.bal, src = esc(s.name);
   const doc = await cusGet(), o = doc.orders[x]; if (!o) return { ok: false, error: "không thấy đơn " + x };
   const d = o.dv = { ...(o.dv || {}), try: attempt, code: r.code || o.dv?.code, cost: r.cost || o.dv?.cost, st: r.st, err: r.msg };
   const paid = o.got || o.price, lai = d.cost ? ` · vốn ${money(d.cost)} · lời <b>${money(paid - d.cost)}</b>` : "";
   const low = bal == null ? "" : bal < s.low ? `\n⚠️ Ví ${src} còn <b>${money(bal)}</b> — nạp thêm.` : `\nVí ${src} còn ${money(bal)}`;
+  if (stk && !r.later) { d.keep = 0; d.q = 0; }
+  if (r.later && (d.qn || 0) < 6) {   // nguồn bận / mất mạng: tự hỏi lại bằng đúng mã cũ (cron 10 phút, tối đa 6 lần)
+    d.qn = (d.qn || 0) + 1; d.q = Date.now(); o.st = "paid"; await cusPut(doc);
+    if (d.qn === 1) { await csay(o.chat, `✅ Đã nhận thanh toán đơn <b>${esc(x)}</b>. Hệ thống đang lấy hàng, bot tự gửi bạn tại đây trong ít phút.`);
+      await say(`⏳ Đơn ${esc(x)} · ${esc(o.pack)}: ${src} đang bận (${esc(r.msg)}). Bot tự thử lại, không mua trùng. Bạn chưa cần làm gì.`); }
+    return { ok: false, error: "nguồn bận, bot tự thử lại" };
+  }
+  if (r.later) d.q = 0;
   if (!r.ok) {
     o.st = "paid"; await cusPut(doc);
-    await say(`⚠️ <b>Đơn ${esc(x)} chưa mua được bên ${src}</b>\n${esc(o.pack)} · khách đã trả ${money(paid)} (${esc(how)})\nKhách: ${whoOf(o)}\nLỗi: ${esc(d.err)}${bal != null ? `\nVí ${src}: ${money(bal)}` : ""}${r.unsure ? UNSURE : ""}\n\nNạp ví nguồn rồi bấm Thử lại, hoặc hoàn tiền vào ví khách.`,
+    await say(`⚠️ <b>Đơn ${esc(x)} chưa mua được bên ${src}</b>\n${esc(o.pack)} · khách đã trả ${money(paid)} (${esc(how)})\nKhách: ${whoOf(o)}\nLỗi: ${esc(d.err)}${bal != null ? `\nVí ${src}: ${money(bal)}` : ""}${r.unsure ? stk ? UNSURE_STK : UNSURE : ""}\n\nNạp ví nguồn rồi bấm Thử lại, hoặc hoàn tiền vào ví khách.`,
       { reply_markup: { inline_keyboard: [[{ text: "🔁 Thử lại", callback_data: `dv:re:${x}` }, { text: "↩️ Hoàn vào ví khách", callback_data: `dv:rf:${x}` }], [{ text: "✅ Đã giao tay", callback_data: `cg:${x}` }]] } });
-    if (attempt === 0) await csay(o.chat, T(cfg, "pay_ok", { ma: x, gia: money(paid) }));
+    if (attempt === 0 && !d.qn) await csay(o.chat, T(cfg, "pay_ok", { ma: x, gia: money(paid) }));
     return { ok: false, error: d.err };
   }
   if (accs.length) {
-    const lines = accs.map((a) => [a.user, a.password, a.verifyEmail || a.otherInfo, a.expiryText].map((v) => String(v ?? "").trim()).join("|").replace(/\|+$/, ""));
+    const lines = accs.map((a) => [a.user || a.key, a.password, a.verifyEmail || a.code2fa || a.otherInfo, a.expiryText].map((v) => String(v ?? "").trim()).join("|").replace(/\|+$/, ""));
+    if (stk) { o.note = lines.join("\n").slice(0, 1500); d.keep = 1; d.q = Date.now(); await cusPut(doc); d.q = 0; }   // cất tài khoản trước khi gửi khách
     const s = await gsay(cfg, o.chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${accs.map((a, i) => (accs.length > 1 ? `<b>#${i + 1}</b>\n` : "") + dvFmt(a)).join("\n\n")}\n\nCảm ơn bạn!`);
     o.st = s.ok ? "done" : "paid"; o.note = lines.join("\n").slice(0, 1500); d.wait = 0; await cusPut(doc);
-    await say(`🤖 <b>Đã giao qua ${src}</b> · ${esc(o.pack)} · đơn ${esc(x)}\nKhách trả ${money(paid)} (${esc(how)})${lai}\nKhách: ${whoOf(o)}${low}${s.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay:\n<code>" + esc(o.note) + "</code>"}`, s.ok ? {} : { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } });
+    await say(`🤖 <b>Đã giao qua ${src}</b> · ${esc(o.pack)} · đơn ${esc(x)}\nKhách trả ${money(paid)} (${esc(how)})${lai}${stk && accs[0].expiryText ? `\nHạn tài khoản: <b>${esc(accs[0].expiryText)}</b>` : ""}\nKhách: ${whoOf(o)}${low}${s.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay:\n<code>" + esc(o.note) + "</code>"}`, s.ok ? {} : { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } });
     return { ok: true, msg: "Đã giao" };
   }
   // nâng cấp chính chủ / slot: nguồn kích hoạt sau → cron tra trạng thái
@@ -1406,6 +1492,7 @@ async function dvFulfill(cfg: CusCfg, x: string, how: string, attempt = 0) {
 }
 /* cron 10 phút: đơn nâng cấp/slot đang chờ ĐV → xong thì nhắn khách */
 async function dvPoll() {
+  for (const [x, o] of Object.entries((await cusGet()).orders).filter(([, o]) => o.dv?.q && o.st !== "done" && o.st !== "cancel" && Date.now() - o.dv.q > 3 * 60e3).slice(0, 4)) await dvFulfill(await cusCfg(undefined, false), x, "tự thử lại", o.dv!.try || 0).catch((e) => console.error("dv queue", (e as Error).message));
   const doc0 = await cusGet(), todo = Object.entries(doc0.orders).filter(([, o]) => o.dv?.wait && o.dv.code && o.st === "paid").slice(0, 15);
   if (!todo.length) return { n: 0 };
   const cfg = await cusCfg(undefined, false), upd: Record<string, Partial<NonNullable<CusOrder["dv"]>> & { st2?: CusOrder["st"] }> = {};
@@ -1447,7 +1534,7 @@ async function dvRefund(x: string): Promise<{ ok: boolean; msg?: string; error?:
   if (o.st === "done") return { ok: false, error: "đơn đã giao" };
   if (!(o.got || o.wal)) return { ok: false, error: "khách chưa trả tiền" };
   const amt = o.got || o.price, w = await walAdd(o.chat, amt, "Hoàn đơn " + x);
-  const doc = await cusGet(), o2 = doc.orders[x]; if (o2) { o2.refunded = 1; o2.st = "cancel"; if (o2.dv) o2.dv.wait = 0; await cusPut(doc); }
+  const doc = await cusGet(), o2 = doc.orders[x]; if (o2) { o2.refunded = 1; o2.st = "cancel"; if (o2.dv) { o2.dv.wait = 0; o2.dv.q = 0; } await cusPut(doc); }
   const cfg = await cusCfg(undefined, false);
   await csay(o.chat, `↩️ Đơn <b>${esc(x)}</b> (${esc(o.pack)}) chưa giao được, shop đã hoàn <b>${money(amt)}</b> vào ví của bạn.\n💰 Số dư: <b>${money(w.bal)}</b> — dùng để mua sản phẩm khác, hoặc nhắn 💬 Hỗ trợ nếu muốn rút.`, cusMenu(cfg));
   return { ok: true, msg: "Đã hoàn " + money(amt) + " vào ví khách" };
@@ -1530,20 +1617,27 @@ async function giRun(): Promise<{ n: number; err?: string }> {
         else if (/cancel|refund|fail|reject|h[uủ]y/i.test(s)) { await giRpc("dv_mark", { p_order: o.id, p_code: null, p_status: "fail", p_note: "Nguồn báo: " + s }); await say(`⚠️ GI · ${src} báo <b>${esc(s)}</b> cho ${who}. Vào admin GI › Việc cần làm: giao tay hoặc huỷ & hoàn ví.`); }
         continue;
       }
-      const { s: sp, r } = await dvBuy(String(o.dv_product_id), { type: o.dv_type, qty: 1, email: o.customer_email || "", idem: `gi-${o.id}-${o.dv_try || 0}` });
+      const pid = String(o.dv_product_id), stk = supOf(dvc, supIdOf(pid))?.type === "stk"; let kp: { t: number; rid: string; at: number } | undefined, seen = false;
+      if (stk) {   // nhớ mã mua trước khi gọi: chưa biết kết quả thì lần sau hỏi lại đúng mã đó
+        const all = await docGet<Record<string, { t: number; rid: string; at: number }>>("stk_keep", {}); kp = all[o.id]; seen = !!kp;
+        if (!kp) { const rid = (await dvProducts()).find((p) => p.productId === pid)?.rid; if (rid) { kp = { t: o.dv_try || 0, rid, at: Date.now() }; all[o.id] = kp; await docPut("stk_keep", all); } }
+      }
+      const { s: sp, r } = await dvBuy(pid, { type: o.dv_type, qty: 1, email: o.customer_email || "", idem: `gi-${o.id}-${kp?.t ?? (o.dv_try || 0)}`, rid: kp?.rid, replay: seen, max: o.dv_try ? undefined : +o.amount || 0 });
+      if (r.later && kp && Date.now() - kp.at < 3600e3) { if (!seen) await say(`⏳ GI · ${who}: ${esc(sp.name)} đang bận (${esc(r.msg)}). Bot tự thử lại, không mua trùng.`); continue; }
+      const kpDrop = async () => { if (kp && !r.later) { const all = await docGet<Record<string, unknown>>("stk_keep", {}); delete all[o.id]; await docPut("stk_keep", all); } };
       const { accs, code, cost, bal } = r, src = esc(sp.name);
       const lai = cost ? ` · vốn ${money(cost)} · lời <b>${money((+o.amount || 0) - cost)}</b>` : "", vi = bal == null ? "" : `\nVí ${src} còn ${money(bal)}${bal < sp.low ? " ⚠️ nạp thêm" : ""}`;
       if (!r.ok) {
-        await giRpc("dv_mark", { p_order: o.id, p_code: null, p_status: "fail", p_note: "Nguồn lỗi: " + r.msg + (r.unsure ? " · có thể đã trừ tiền, kiểm tra bên nguồn trước khi thử lại" : "") });
-        await say(`⚠️ <b>GI · chưa mua được bên ${src}</b>\n${who}\nLỗi: ${esc(r.msg)}${vi}${r.unsure ? UNSURE : ""}\n\nNạp ví nguồn rồi bấm <b>Thử lại</b> ở admin GI › Việc cần làm (hoặc giao tay / huỷ & hoàn ví).`);
+        await giRpc("dv_mark", { p_order: o.id, p_code: null, p_status: "fail", p_note: "Nguồn lỗi: " + r.msg + (r.unsure ? stk ? " · bấm Thử lại là an toàn, không mua trùng" : " · có thể đã trừ tiền, kiểm tra bên nguồn trước khi thử lại" : "") }); await kpDrop();
+        await say(`⚠️ <b>GI · chưa mua được bên ${src}</b>\n${who}\nLỗi: ${esc(r.msg)}${vi}${r.unsure ? stk ? UNSURE_STK : UNSURE : ""}\n\nNạp ví nguồn rồi bấm <b>Thử lại</b> ở admin GI › Việc cần làm (hoặc giao tay / huỷ & hoàn ví).`);
         continue;
       }
       if (accs.length) {
-        const a = accs[0], extra = [a.verifyEmail && "Email xác minh: " + a.verifyEmail, a.expiryText && "Hạn: " + a.expiryText, a.otherInfo].filter(Boolean).join(" · ");
-        await giRpc("dv_deliver", { p_order: o.id, p_login: String(a.user || ""), p_password: String(a.password || "") + (extra ? "  (" + extra + ")" : ""), p_code: code });
+        const a = accs[0], extra = [a.user && a.key && "Key: " + a.key, a.code2fa && "2FA: " + a.code2fa, a.verifyEmail && "Email xác minh: " + a.verifyEmail, a.expiryText && "Hạn: " + a.expiryText, a.otherInfo].filter(Boolean).join(" · ");
+        await giRpc("dv_deliver", { p_order: o.id, p_login: String(a.user || a.key || ""), p_password: (String(a.password || "") || (stk ? "(không có mật khẩu)" : "")) + (extra ? "  (" + extra + ")" : ""), p_code: code }); await kpDrop();
         await say(`🤖 <b>GI · đã giao qua ${src}</b>\n${who}${lai}${vi}`);
       } else {
-        await giRpc("dv_mark", { p_order: o.id, p_code: code, p_status: "wait", p_note: "Đang kích hoạt · " + code });
+        await giRpc("dv_mark", { p_order: o.id, p_code: code, p_status: "wait", p_note: "Đang kích hoạt · " + code }); await kpDrop();
         await say(`🤖 <b>GI · đã đặt bên ${src}</b>, chờ kích hoạt\n${who} → <code>${esc(o.customer_email || "")}</code>${lai}${vi}`);
       }
     }
@@ -1589,7 +1683,7 @@ async function walTopup(cfg: CusCfg, doc: CusDoc, chat: number, from: any, amt: 
 }
 
 type CusSub = { chat: number; name: string; at: number; pending: boolean; kind?: "report" | "order" | "renew" | "mail"; to?: string };
-type CusOrder = { chat: number; name: string; email: string; pack: string; packId?: string; ytb?: boolean; months: number; price: number; kind: "new" | "renew"; at: number; st: "wait" | "check" | "paid" | "done" | "cancel"; note?: string; got?: number; auto?: boolean; qty?: number; zalo?: string; user?: string; type?: string; mid?: number; nf?: number; wal?: number; refunded?: number; dv?: { try?: number; code?: string; cost?: number; st?: string; err?: string; wait?: number; late?: number } };
+type CusOrder = { chat: number; name: string; email: string; pack: string; packId?: string; ytb?: boolean; months: number; price: number; kind: "new" | "renew"; at: number; st: "wait" | "check" | "paid" | "done" | "cancel"; note?: string; got?: number; auto?: boolean; qty?: number; zalo?: string; user?: string; type?: string; mid?: number; nf?: number; wal?: number; refunded?: number; dv?: { try?: number; code?: string; cost?: number; st?: string; err?: string; wait?: number; late?: number; keep?: number; q?: number; qn?: number; rid?: string } };
 type CusUser = { name: string; at: number; user?: string; zalo?: string; first?: number; noZalo?: boolean; n?: number; emails?: string[]; last?: string };
 type CusDoc = { nag?: Record<string, { at: number; n: number; last?: number; lr?: number; pinged?: boolean }>; subs: Record<string, CusSub>; rate: Record<string, { day: string; emails: string[] }>; state: Record<string, { step: string; pack?: string; kind?: string; email?: string; qty?: number; emails?: string[]; line?: string; at: number }>; orders: Record<string, CusOrder>; wait: Record<string, number[]>; users: Record<string, CusUser>; pays: { id: string; at: number; amt: number; content: string; ma: string; res: string }[] };
 async function cusGet(): Promise<CusDoc> {
@@ -3141,7 +3235,7 @@ async function cusBroadcast(id: string, to: string, added: number | null, extra:
 }
 
 const supClean = (t: any, cur?: Sup): Omit<Sup, "id"> => { const num = (v: unknown, d = 0) => v == null || v === "" ? d : Math.max(0, Math.round(+v || 0));
-  return { name: String(t.name ?? cur?.name ?? "").trim().slice(0, 40), type: (t.type ?? cur?.type) === "json" ? "json" : "canboso", base: String(t.base ?? cur?.base ?? "").trim().slice(0, 200) || undefined, on: t.on == null ? cur?.on ?? false : !!t.on,
+  return { name: String(t.name ?? cur?.name ?? "").trim().slice(0, 40), type: ["json", "stk"].includes(t.type ?? cur?.type) ? (t.type ?? cur?.type) : "canboso", base: String(t.base ?? cur?.base ?? "").trim().slice(0, 200) || undefined, on: t.on == null ? cur?.on ?? false : !!t.on,
     markup: num(t.markup, cur?.markup), ctvMarkup: num(t.ctvMarkup, cur?.ctvMarkup), low: num(t.low, cur?.low ?? 200000), spec: t.spec ?? cur?.spec }; };
 /* /ctvbot trên bot DNC: xem trạng thái · bat · tat · min 200k. Không bao giờ gỡ webhook của bot đang dùng chỗ khác */
 async function ctvBot(arg: string) {
@@ -4278,7 +4372,7 @@ async function handle(u: any) {
       await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: "⏳ Đang xử lý…", callback_data: "noop" }]] } }).catch(() => {});
       let r: { ok: boolean; msg?: string; error?: string };
       if (da === "rf") r = await dvRefund(ma);
-      else { const o = (await cusGet()).orders[ma]; r = o ? await dvFulfill(await cusCfg(undefined, false), ma, "DNC thử lại", (o.dv?.try || 0) + 1) : { ok: false, error: "không thấy đơn" }; }
+      else { const o = (await cusGet()).orders[ma]; r = o ? await dvFulfill(await cusCfg(undefined, false), ma, "DNC thử lại", (o.dv?.try || 0) + (o.dv?.keep ? 0 : 1)) : { ok: false, error: "không thấy đơn" }; }
       await tg("answerCallbackQuery", { callback_query_id: q.id, text: r.ok ? r.msg : r.error });
       await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: (r.ok ? "✅ " + (r.msg || "Xong") : "ℹ️ " + String(r.error || "")).slice(0, 60), callback_data: "noop" }]] } }).catch(() => {});
       return;

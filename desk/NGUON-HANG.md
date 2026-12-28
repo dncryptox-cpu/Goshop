@@ -3,6 +3,7 @@
 Thêm ở `godnc.com/gi/admin.html` › Nguồn hàng › + Thêm nguồn hàng. Không cần sửa code, không cần deploy.
 
 - **Giống Đức Vinh (canboso)**: chỉ cần tên + khoá API.
+- **STKBot (Agent API)**: tên + tài khoản + mật khẩu Agent (28/12/2026). Tự đăng nhập, chỉ hàng cấp sẵn. Mua có dò giá trước (giá nguồn cao hơn tiền khách trả thì dừng), mất mạng hoặc bị 429 thì cron hỏi lại đúng Idempotency-Key cũ. Lưu ở `dv.keep/q/rid` của đơn bot và `stk_keep` (đơn GI).
 - **API khác**: địa chỉ API (https) + khoá + đoạn cấu hình JSON (Claude viết từ tài liệu API của nguồn).
 
 Khoá lưu ở `desk_docs` key `sup_keys`, không bao giờ trả về trang. Cấu hình ở `dv_cfg.sups`. Mã món = `<nguồn>_<mã>`; Đức Vinh giữ mã gốc.
@@ -27,3 +28,6 @@ Hàng của nguồn mới **tắt sẵn**, tick món nào bán món đó.
 - `emailWhen`: món nào cần email khách (nâng chính chủ).
 - `order`: cần khi nguồn giao trễ. `status` khớp complete/deliver/success/done/finish = xong; cancel/refund/fail/reject = lỗi.
 - Chưa hỗ trợ: API phải ký (HMAC), đăng nhập lấy token tạm, gửi form thay vì JSON → cần thêm code trong desk-bot (`supProducts/supBuy/supStatus/supBalance`).
+
+## Chỉ bán lẻ
+Món API có lời CTV <= 0 mà giá lẻ có lời = chỉ bán lẻ: bot và kênh CTV không hiện, CTV vào bot khách lẻ thấy giá lẻ. Web CTV (quayhang) **chưa** theo luật này: giá sàn ở đó là giá lẻ trừ 10%, muốn chặn phải sửa database GI.

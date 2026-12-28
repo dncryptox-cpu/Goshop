@@ -573,11 +573,11 @@ function rows() {
   for (const it of (A.dv && A.dv.items) || []) { const s = supOf(it.sup || 'dv'), d = (x, k) => String(x ?? '') !== '' ? Number(x) : Number(s[k]) || 0;
     out.push({ key: 'd-' + it.id, it, g: words(it.group)[0] || it.group, gn: it.group, name: it.name, full: it.group + ' ' + it.name, sup: s.id, cost: it.cost, price: it.cost + d(it.m, 'markup'), ctv: it.cost + d(it.c, 'ctvMarkup'), stock: it.stock, on: !it.hide && !!s.on, supOff: !s.on }); }
   // np: khách lẻ không lời · nc: riêng CTV không lời · nv: hàng của mình chưa nhập vốn, không tính được lời
-  for (const r of out) { r.np = r.cost > 0 && r.price <= r.cost; r.nc = !r.np && r.cost > 0 && r.ctv != null && r.ctv <= r.cost; r.nv = r.own && !(r.cost > 0) && !/^test/i.test(r.gn); }
+  for (const r of out) { r.np = r.cost > 0 && r.price <= r.cost; r.ro = !r.own && r.price > r.cost && r.ctv <= r.cost; r.nc = !r.ro && !r.np && r.cost > 0 && r.ctv != null && r.ctv <= r.cost; r.nv = r.own && !(r.cost > 0) && !/^test/i.test(r.gn); }
   return out;
 }
 const noLai = r => r.on && (r.np || r.nc);
-const loiTag = r => !r.on ? '' : r.np ? `<span class="tag st-bad">${r.price < r.cost ? 'Đang lỗ' : 'Chưa có lời'}</span>` : r.nc ? '<span class="tag st-bad">CTV chưa có lời</span>' : r.nv ? '<span class="tag fixed">Chưa nhập vốn</span>' : '';
+const loiTag = r => !r.on ? '' : r.ro ? '<span class="tag">Chỉ bán lẻ</span>' : r.np ? `<span class="tag st-bad">${r.price < r.cost ? 'Đang lỗ' : 'Chưa có lời'}</span>` : r.nc ? '<span class="tag st-bad">CTV chưa có lời</span>' : r.nv ? '<span class="tag fixed">Chưa nhập vốn</span>' : '';
 // khung cảnh báo: hiện ở Việc cần làm và Sản phẩm & giá. Chưa mở được hàng API thì đọc tạm từ bản đồng bộ trên web
 function vLoi() {
   const all = A.dv && A.dv.items ? rows() : A.products.flatMap(p => (p.variants || []).map(v => ({ on: p.is_active && v.is_active, np: +v.cost > 0 && +v.price <= +v.cost, nv: !DVV[v.id] && !(+v.cost > 0) && !/^test/i.test(p.name), own: !DVV[v.id], cost: +v.cost, stock: DVV[v.id] ? DVV[v.id].stock : null, gn: p.name, name: v.label })));
@@ -608,19 +608,21 @@ function gCard(l) {
 const edOf = r => ({ cost: r.cost, price: r.price, ctv: r.ctv, ...((A.ed || {})[r.key] || {}) });
 const laiTxt = e => e.price == null ? '' : !(e.cost > 0) ? '<span style="color:var(--warn)">?</span>' : `<span style="color:var(--${e.price > e.cost ? 'ok' : 'bad'})">${vnd(e.price - e.cost)}</span>`;
 function pRow(r) {
-  const e = edOf(r), ch = (A.ed || {})[r.key] || {}, inp = (k, ph) => `<input class="inp mono ${k in ch ? 'ch' : ''}" inputmode="numeric" aria-label="${{ cost: 'Giá vốn', price: 'Giá bán', ctv: 'Giá CTV' }[k]} ${esc(r.name)}" value="${e[k] == null ? '' : Number(e[k]).toLocaleString('vi-VN')}" placeholder="${ph || ''}" oninput="edit('${r.key}','${k}',this)" onkeydown="if(event.key==='Enter')saveAll()">`;
+  const e = edOf(r), ch = (A.ed || {})[r.key] || {}, inp = (k, ph) => `<input class="inp mono ${k in ch ? 'ch' : ''}" inputmode="numeric" aria-label="${{ cost: 'Giá vốn', price: 'Giá bán', ctv: 'Giá CTV' }[k]} ${esc(r.name)}" value="${e[k] == null || (k === 'ctv' && r.ro && !(k in ch)) ? '' : Number(e[k]).toLocaleString('vi-VN')}" placeholder="${k === 'ctv' && r.ro ? 'chỉ bán lẻ' : ph || ''}" oninput="edit('${r.key}','${k}',this)" onkeydown="if(event.key==='Enter')saveAll()">`;
   if (mob()) {   // điện thoại: 1 dòng gọn, chạm để mở ô sửa giá
     const op = A.pOpen === r.key, k = r.stock == null ? '' : r.stock ? ' · kho ' + r.stock : ' · <span style="color:var(--warn)">hết hàng</span>';
     return `<div class="mr ${noLai(r) ? 'nl' : ''} ${r.on ? '' : 'off'} ${op ? 'op' : ''}"><button class="mt" aria-expanded="${op}" onclick="A.pOpen=${op ? 'null' : `'${r.key}'`};render()"><b>${esc(r.name)} ${loiTag(r)}</b><span class="ms"><span class="mp mono ${Object.keys(ch).length ? 'chg' : ''}">${e.price == null ? '?' : vnd(e.price)}</span> <small>lãi <span id="l-${r.key}">${laiTxt(e)}</span>${k}${A.pS ? '' : ' · ' + (r.own ? 'của mình' : esc(supName(r.sup)))}</small></span></button>
       <button class="sw ${r.on ? 'on' : ''}" role="switch" aria-checked="${r.on}" aria-label="Bán ${esc(r.name)}" ${r.supOff ? 'disabled' : ''} onclick="toggleRow('${r.key}')"></button>
-      ${op ? `<div class="me"><label class="fl">Vốn${r.own ? inp('cost') : `<span class="inp ro mono">${vnd(r.cost)}</span>`}</label><label class="fl">Giá bán${inp('price')}</label><label class="fl">Giá CTV${inp('ctv', r.own ? 'như bán' : 'chung')}</label>${r.own ? `<button class="btn full" onclick="dlgVariant('${r.v.id}')">${r.v.kind === 'manual' ? 'Sửa gói' : 'Nhập kho, sửa gói'}</button>` : ''}</div>` : ''}</div>`;
+      ${op ? `<div class="me"><label class="fl">Vốn${r.own ? inp('cost') : `<span class="inp ro mono">${vnd(r.cost)}</span>`}</label><label class="fl">Giá bán${inp('price')}</label><label class="fl">Giá CTV${inp('ctv', r.own ? 'như bán' : 'chung')}</label>${r.own ? `<button class="btn full" onclick="dlgVariant('${r.v.id}')">${r.v.kind === 'manual' ? 'Sửa gói' : 'Nhập kho, sửa gói'}</button>` : roBtn(r, 'full')}</div>` : ''}</div>`;
   }
   const st = r.stock == null ? '<span title="Không giới hạn">∞</span>' : `<span style="${r.stock ? '' : 'color:var(--warn)'}">${r.stock}</span>`;
   return `<div class="pr ${noLai(r) ? 'nl' : ''} ${r.on ? '' : 'off'}"><button class="sw ${r.on ? 'on' : ''}" role="switch" aria-checked="${r.on}" aria-label="Bán ${esc(r.name)}" ${r.supOff ? 'disabled title="Nguồn này đang tắt"' : ''} onclick="toggleRow('${r.key}')"></button>
     <div class="nm"><b>${esc(r.name)}</b><div>${loiTag(r)}${r.own ? `<span class="tag">Của mình</span><span class="tag">${{ auto: 'giao từ kho', fixed: 'kho, hạn cố định', manual: r.v.require_email ? 'giao tay, cần email' : 'giao tay' }[r.v.kind]}</span>` : `<span class="tag api">${esc(supName(r.sup))}</span>${r.it.type === 'account' ? '' : '<span class="tag">chính chủ</span>'}`}</div></div>
     <div class="cell num"><span class="l">Vốn</span>${r.own ? inp('cost') : vnd(r.cost)}</div><div class="cell"><span class="l">Giá bán</span>${inp('price')}</div><div class="cell"><span class="l">Giá CTV</span>${inp('ctv', r.own ? 'như giá bán' : 'mức chung')}</div>
-    <div class="cell num"><span class="l">Lãi</span><span id="l-${r.key}">${laiTxt(e)}</span></div><div class="cell num"><span class="l">Kho</span>${st}</div><div class="pa">${r.own ? `<button class="btn sm" onclick="dlgVariant('${r.v.id}')">${r.v.kind === 'manual' ? 'Sửa' : 'Kho'}</button>` : ''}</div></div>`;
+    <div class="cell num"><span class="l">Lãi</span><span id="l-${r.key}">${laiTxt(e)}</span></div><div class="cell num"><span class="l">Kho</span>${st}</div><div class="pa">${r.own ? `<button class="btn sm" onclick="dlgVariant('${r.v.id}')">${r.v.kind === 'manual' ? 'Sửa' : 'Kho'}</button>` : roBtn(r, 'sm')}</div></div>`;
 }
+const roBtn = (r, c) => r.own || r.price <= r.cost ? '' : r.ro ? (r.it.c === 0 && Number(supOf(r.sup).ctvMarkup) > 0 ? `<button class="btn ${c}" onclick="roSet('${r.key}',null)">Mở cho CTV</button>` : '') : `<button class="btn ${c}" onclick="roSet('${r.key}',0)">Chỉ bán lẻ</button>`;
+function roSet(key, c) { const r = rowOf(key); if (r) { if (A.ed[key]) delete A.ed[key].ctv; dvDo('dv_items', { items: [{ id: r.it.id, c }] }, c === 0 ? 'Chỉ bán lẻ. Muốn mở cho CTV thì điền giá CTV' : 'Đã mở cho CTV theo mức chung'); } }
 const rowOf = key => rows().find(r => r.key === key);
 function edit(key, k, el) {
   const r = rowOf(key), v = numOf(el.value), o = A.ed[key] || {}; if (!r) return;
@@ -641,7 +643,7 @@ async function saveAll() {
     if (!r.own && (e.price < r.cost || (e.ctv != null && e.ctv < r.cost))) return toast(r.name + ': giá thấp hơn giá vốn ' + vnd(r.cost));
     if (r.own && r.v.wallet_price != null && +r.v.wallet_price > e.price) return toast(r.name + ': giá trả ví đang cao hơn giá bán mới, sửa giá ví trước');
   }
-  const eq = ch.filter(({ e }) => e.cost > 0 && (e.price <= e.cost || (e.ctv != null && e.ctv <= e.cost))); if (eq.length && !confirm(eq.length + ' món giá bán hoặc giá CTV không cao hơn giá vốn (không có lời):\n' + eq.slice(0, 6).map(x => x.r.name).join('\n') + '\nVẫn lưu?')) return;
+  const eq = ch.filter(({ r, e }) => e.cost > 0 && (e.price <= e.cost || (r.own && e.ctv != null && e.ctv <= e.cost))); if (eq.length && !confirm(eq.length + ' món giá bán hoặc giá CTV không cao hơn giá vốn (không có lời):\n' + eq.slice(0, 6).map(x => x.r.name).join('\n') + '\nVẫn lưu?')) return;
   const dv = ch.filter(x => !x.r.own), own = ch.filter(x => x.r.own);
   for (const { r, e } of own) { const { error } = await sb.rpc('admin_set_price', { p_variant: r.v.id, p_cost: e.cost || 0, p_price: e.price, p_wallet: r.v.wallet_price ?? null, p_ctv: e.ctv }); if (error) return toast(errText(error)); delete A.ed[r.key]; }
   if (dv.length) { const ok = await dvDo('dv_items', { items: dv.map(({ r }) => { const o = A.ed[r.key], x = { id: r.it.id }; if ('price' in o) x.m = o.price - r.cost; if ('ctv' in o) x.c = o.ctv == null ? null : o.ctv - r.cost; return x; }) }); if (!ok) { if (own.length) await loadProducts(); return render(); } }
@@ -703,21 +705,22 @@ function vSources() {
 function supNums(id) { dvDo('sup_save', { sup: { id, markup: numOf($('#sm-' + id).value) || 0, ctvMarkup: numOf($('#sc-' + id).value) || 0, low: numOf($('#sl-' + id).value) || 0 } }, 'Đã lưu. Món có giá riêng giữ nguyên giá riêng'); }
 function supForm(id) {
   const s = id ? supOf(id) : { name: '', type: 'canboso', base: '' };
-  dlg(`<h3>${id ? 'Sửa kết nối ' + esc(s.name) : 'Thêm nguồn hàng'}</h3><div class="f2">${cell('Tên nguồn (chỉ bạn thấy)', 'sf-n', s.name)}<label class="fl">Kiểu API<select class="inp" id="sf-t" onchange="supType()"><option value="canboso" ${s.type === 'canboso' ? 'selected' : ''}>Giống Đức Vinh (canboso)</option><option value="json" ${s.type === 'json' ? 'selected' : ''}>API khác</option></select></label>
-    <label class="fl full" id="sf-bw">Địa chỉ API<input class="inp mono" id="sf-b" value="${esc(s.base || '')}" placeholder="https://…"></label><label class="fl full">Khoá API<input class="inp mono" id="sf-k" type="password" autocomplete="new-password" placeholder="${id && s.key ? 'đã lưu, để trống nếu không đổi' : 'dán khoá của bạn bên nguồn'}"></label>
+  dlg(`<h3>${id ? 'Sửa kết nối ' + esc(s.name) : 'Thêm nguồn hàng'}</h3><div class="f2">${cell('Tên nguồn (chỉ bạn thấy)', 'sf-n', s.name)}<label class="fl">Kiểu API<select class="inp" id="sf-t" onchange="supType()"><option value="canboso" ${s.type === 'canboso' ? 'selected' : ''}>Giống Đức Vinh (canboso)</option><option value="stk" ${s.type === 'stk' ? 'selected' : ''}>STKBot (Agent API)</option><option value="json" ${s.type === 'json' ? 'selected' : ''}>API khác</option></select></label>
+    <label class="fl full" id="sf-bw">Địa chỉ API<input class="inp mono" id="sf-b" value="${esc(s.base || '')}" placeholder="https://…"></label>${cell('Tài khoản Agent (username hoặc email)', 'sf-u', '', 'autocomplete="off"')}<label class="fl" id="sf-pw">Mật khẩu Agent<input class="inp mono" id="sf-p" type="password" autocomplete="new-password" placeholder="${id && s.key ? 'đã lưu, để trống nếu không đổi' : ''}"></label><label class="fl full" id="sf-kw">Khoá API<input class="inp mono" id="sf-k" type="password" autocomplete="new-password" placeholder="${id && s.key ? 'đã lưu, để trống nếu không đổi' : 'dán khoá của bạn bên nguồn'}"></label>
     <label class="fl full" id="sf-sw">Cấu hình API<textarea class="inp mono" id="sf-s" style="min-height:150px;font-size:12.5px" spellcheck="false">${esc(s.spec ? JSON.stringify(s.spec, null, 1) : '')}</textarea><small>Gửi link tài liệu API của nguồn cho Claude, Claude viết đoạn này để bạn dán vào.</small></label></div>
     <div id="sf-r"></div><div class="row-act"><button class="btn ghost" onclick="supTest('${id || ''}')">Thử kết nối</button><button class="btn pri" onclick="supSave('${id || ''}')">Lưu nguồn</button><button class="btn ghost" onclick="dlg()">Đóng</button></div>`); supType();
 }
-function supType() { const j = $('#sf-t').value === 'json'; $('#sf-bw').style.display = $('#sf-sw').style.display = j ? '' : 'none'; }
+function supType() { const t = $('#sf-t').value, j = t === 'json', k = t === 'stk'; $('#sf-u').closest('label').style.display = $('#sf-pw').style.display = k ? '' : 'none'; $('#sf-kw').style.display = k ? 'none' : ''; $('#sf-bw').style.display = $('#sf-sw').style.display = j ? '' : 'none'; }
 function supRead(id) {
   const type = $('#sf-t').value, sup = { id, name: $('#sf-n').value.trim(), type, base: type === 'json' ? $('#sf-b').value.trim() : '' }; if (!sup.name) { toast('Nhập tên nguồn'); return null; }
   if (type === 'json') { try { sup.spec = JSON.parse($('#sf-s').value); } catch { toast('Cấu hình API không đúng định dạng JSON'); return null; } if (!/^https:\/\//.test(sup.base)) { toast('Địa chỉ API phải bắt đầu bằng https://'); return null; } }
+  if (type === 'stk') { const u = $('#sf-u').value.trim(), p = $('#sf-p').value; if (!u !== !p) { toast('Nhập đủ cả tài khoản và mật khẩu'); return null; } return { sup, key: u ? u + '\n' + p : '' }; }
   return { sup, key: $('#sf-k').value.trim() };
 }
 async function supTest(id) { const q = supRead(id); if (!q) return; const el = $('#sf-r'); el.innerHTML = '<small>Đang thử…</small>';
   try { const r = await api(DV_API, 'sup_test', q); el.innerHTML = `<div class="note ok">Kết nối được: ${r.n} món${r.bal != null ? ' · ví ' + vnd(r.bal) : r.balErr ? ' · chưa đọc được ví: ' + esc(r.balErr) : ''}</div>` + r.sample.map(x => `<div class="dvrow"><span class="grow">${esc(x.name)}</span><span class="mono">${vnd(x.cost)}</span><small>${x.stock == null ? 'không giới hạn' : 'còn ' + x.stock}</small></div>`).join(''); }
   catch (e) { el.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; } }
-async function supSave(id) { const q = supRead(id); if (!q) return; if (!id && !q.key) return toast('Dán khoá API'); if (!id) q.sup.on = true; if (await dvDo('sup_save', q, id ? 'Đã lưu nguồn' : 'Đã thêm nguồn. Giờ chọn món muốn bán')) { dlg(); if (!id) { A.pS = A.dv.sups[A.dv.sups.length - 1].id; A.pF = 'all'; tab('products'); } } }
+async function supSave(id) { const q = supRead(id); if (!q) return; if (!id && !q.key) return toast(q.sup.type === 'stk' ? 'Nhập tài khoản và mật khẩu Agent' : 'Dán khoá API'); if (!id) q.sup.on = true; if (await dvDo('sup_save', q, id ? 'Đã lưu nguồn' : 'Đã thêm nguồn. Giờ chọn món muốn bán')) { dlg(); if (!id) { A.pS = A.dv.sups[A.dv.sups.length - 1].id; A.pF = 'all'; tab('products'); } } }
 function supDel(id) { if (confirm(`Xoá nguồn ${supName(id)}?\nMọi món của nguồn này sẽ ngừng bán, giá riêng đã đặt cũng mất.`)) dvDo('sup_del', { id }, 'Đã xoá nguồn'); }
 function vDups() {
   const own = A.products.filter(p => !isDvP(p)), gs = {}, out = []; for (const it of A.dv.items) (gs[it.group] = gs[it.group] || []).push(it);
