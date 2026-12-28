@@ -969,6 +969,25 @@ const CTV_TOKEN = Deno.env.get("CTV_BOT_TOKEN") || "";
 const CTV_BASE = 1e15;
 const isCtvChat = (c: unknown) => Number(c) >= CTV_BASE;
 const realChat = (c: number | string) => isCtvChat(c) ? String(Number(c) - CTV_BASE) : String(c);
+const bg = (p: Promise<unknown>) => { const q = p.catch((e) => console.error("bg", (e as Error).message)); if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(q); return q; };   // việc làm sau, không bắt khách đợi
+/* Telegram gọi từ châu Âu nên Supabase hay chạy bot ở Đức, trong khi dữ liệu ở Singapore → mỗi lần đọc mất ~0,2s, khách đợi 5–10s.
+   forceFunctionRegion ép chạy cạnh database. */
+const CUS_HOOK = `${SB_URL}/functions/v1/desk-bot?cus=1&forceFunctionRegion=ap-southeast-1`;
+const cusHookSet = () => ctg("setWebhook", { url: CUS_HOOK, secret_token: SECRET, allowed_updates: ["message", "edited_message", "callback_query"], max_connections: 2 });
+async function cusHookFix() {   // cron: đổi địa chỉ webhook đúng 1 lần sau khi lên bản mới
+  if (!CUS_TOKEN || !SECRET || (await docGet<{ url?: string }>("cus_hook", {})).url === CUS_HOOK) return;
+  const r = await cusHookSet(); if (r.ok) await docPut("cus_hook", { url: CUS_HOOK, at: Date.now() });
+}
+/* bấm đúp link: cùng một lệnh /start trong 4 giây chỉ trả lời 1 lần. Sửa có điều kiện ngay trong database nên 2 tin tới cùng lúc vẫn chỉ 1 tin qua */
+async function tapOnce(chat: number, x: string): Promise<boolean> {
+  try {
+    const key = "tap_" + chat, now = new Date(), v = x.replace(/[^\w]/g, "").slice(0, 60), uid = await owner();
+    const { data, error } = await db.from("desk_docs").update({ data: { x: v }, updated_at: now.toISOString() }).eq("user_id", uid).eq("kind", "settings").eq("key", key).or(`updated_at.lt."${new Date(+now - 4000).toISOString()}",data->>x.neq.${v}`).select("key");
+    if (error) return true; if (data?.length) return true;
+    const ins = await db.from("desk_docs").insert({ user_id: uid, kind: "settings", key, data: { x: v }, updated_at: now.toISOString() });
+    return !ins.error;   // trùng khoá = vừa trả lời lệnh này rồi
+  } catch (_) { return true; }
+}
 const ctg = async (method: string, body: Record<string, unknown>) => {
   const viaCtv = isCtvChat(body.chat_id) || String(body.callback_query_id || "").startsWith("c");
   const out = !viaCtv ? body : body.chat_id != null ? { ...body, chat_id: Number(realChat(body.chat_id as number)) } : { ...body, callback_query_id: String(body.callback_query_id).slice(1) };
@@ -1094,30 +1113,36 @@ async function docGet<T>(key: string, def: T): Promise<T> {
 async function docPut(key: string, data: unknown) {
   await db.from("desk_docs").upsert({ user_id: await owner(), kind: "settings", key, data, updated_at: new Date().toISOString() }, { onConflict: "user_id,kind,key" });
 }
-async function cusCfg(chat?: number | string, withDv = true): Promise<CusCfg> {
-  const c = await docGet<CusCfg>("cus_cfg", CUS_DEFAULT);
+/* quick = khách đang xem: dùng ngay danh mục đã lưu (cron làm mới mỗi 10 phút), cũ thì làm mới sau lưng. Lúc bấm mua thì không quick */
+async function cusCfg(chat?: number | string, withDv = true, quick = false): Promise<CusCfg> {
+  await owner();
+  const [c, gc, icons, dv0] = await Promise.all([docGet<CusCfg>("cus_cfg", CUS_DEFAULT), giCatalog(quick), docGet<Record<string, string>>("cus_icons", {}), withDv ? dvCfg() : Promise.resolve(null)]);
   const cfg: CusCfg = { texts: c.texts || {}, sell: { ...CUS_DEFAULT.sell, ...(c.sell || {}), bank: { ...CUS_DEFAULT.sell.bank, ...(c.sell?.bank || {}) } } };
   // danh mục SP tự bán + kho: lấy từ admin GI (gốc chung cho web & bot); GI lỗi mà chưa từng đọc được → danh mục cũ trong cus_cfg
-  const gc = await giCatalog();
   if (gc) cfg.sell.catalog = gc;
   else if (!Array.isArray(cfg.sell.catalog)) cfg.sell.catalog = JSON.parse(JSON.stringify(CATALOG_SEED));
   cfg.sell.packs = flatten(cfg.sell.catalog!);
   // gói cũ (không có trong GI): tồn = kho cũ của bot
   if (cfg.sell.packs.some((p) => p.auto && !p.gv)) { const kho = await khoGet(); for (const p of cfg.sell.packs) if (p.auto && !p.gv) p.stock = (kho[p.id] || []).length; }
-  cfg.icons = await docGet<Record<string, string>>("cus_icons", {});
+  cfg.icons = icons;
   // CTV (danh sách ở dv_cfg): sản phẩm tự bán có giá CTV thì dùng giá đó
-  if (withDv && chat != null && dvIsCtv(await dvCfg(), chat)) {
+  if (dv0 && chat != null && dvIsCtv(dv0, chat)) {
     cfg.ctv = true;
     for (const pr of cfg.sell.catalog || []) for (const v of pr.vars || []) { const pk = cfg.sell.packs.find((p) => p.id === `${pr.id}.${v.id}`); if (pk && +v.ctv! > 0) pk.price = +v.ctv!; }
   }   // icon menu do DNC tự đặt (Thay Fam)
   // hàng Đức Vinh (giá theo người xem); tab Bot khách gọi withDv=false để không lưu nhầm vào danh mục
-  if (withDv) { try { await dvAdd(cfg, chat); } catch (e) { console.error("dv add", (e as Error).message); } }
+  if (dv0) { try { await dvAdd(cfg, chat, dv0, quick); } catch (e) { console.error("dv add", (e as Error).message); } }
   return cfg;
 }
 /* danh mục SP tự bán từ admin GI — cache 60s; GI không trả lời thì dùng bản đọc được gần nhất (desk_docs gi_cat) */
 let giCatMem: { at: number; cat: CusProd[] } | null = null;
-async function giCatalog(): Promise<CusProd[] | null> {
+let giBg: Promise<unknown> | null = null;
+async function giCatalog(quick = false): Promise<CusProd[] | null> {
   if (giCatMem && Date.now() - giCatMem.at < 60e3) return giCatMem.cat;
+  if (quick) {
+    const c = await docGet<{ at: number; cat: CusProd[] } | null>("gi_cat", null), age = c?.cat ? Date.now() - c.at : Infinity;
+    if (age < 20 * 60e3) { if (age > 60e3) giBg ||= bg(giCatalog()).finally(() => { giBg = null; }); return c!.cat; }
+  }
   try {
     const list: any[] = await giRpc("bot_catalog", {});
     const sh = (u: string) => String(u).replace(/-/g, "").slice(-8);   // đuôi uuid (đầu có thể trùng)
@@ -1267,10 +1292,12 @@ async function dvBuy(pid: string, q: { type?: string; qty: number; email: string
 const UNSURE = "\n⚠️ Mất kết nối giữa chừng: có thể nguồn ĐÃ trừ tiền. Kiểm tra bên nguồn trước khi bấm Thử lại, kẻo mua 2 lần.";
 let dvMem: { at: number; list: DvProd[] } | null = null;
 let supErr: Record<string, string> = {};
-async function dvProducts(): Promise<DvProd[]> {
+let dvBg: Promise<unknown> | null = null;
+async function dvProducts(quick = false): Promise<DvProd[]> {
   if (dvMem && Date.now() - dvMem.at < 60e3) return dvMem.list;
   const c = await docGet<{ at: number; list: DvProd[]; err?: Record<string, string> }>("dv_cache", { at: 0, list: [] });
   if (Date.now() - c.at < 120e3) { dvMem = c; supErr = c.err || {}; return c.list; }
+  if (quick && c.list.length && Date.now() - c.at < 20 * 60e3) { dvBg ||= bg(dvProducts()).finally(() => { dvBg = null; }); return c.list; }   // không bắt khách đợi API nguồn hàng
   const dv = await dvCfg(), keys = await supKeys(), sups = supAll(dv), err: Record<string, string> = {}; let good = 0;
   const parts = await Promise.all(sups.map(async (s) => {
     const r = await supProducts(s, s.id === "dv" ? DV_KEY : keys[s.id] || "").catch((e) => ({ err: (e as Error).message, list: undefined }));
@@ -1317,11 +1344,11 @@ async function ctvTry(chat: number, name = ""): Promise<{ on: boolean; fresh: bo
 }
 const ctvNote = async (chat: number) => { const t = await ctvTry(chat); return t.on ? "👑 Bạn đang xem <b>giá CTV</b>." : t.left < 0 ? "" : `Bạn đang xem giá lẻ. Nạp ví thêm <b>${money(t.left)}</b> là tự mở giá CTV, không cần chờ duyệt. Tiền nạp dùng để mua hàng.`; };
 /* thêm hàng ĐV vào danh mục bot (giá theo người xem: khách lẻ / CTV) */
-async function dvAdd(cfg: CusCfg, chat?: number | string) {
-  const dv = await dvCfg(); if (!supAll(dv).some((x) => x.on)) return;
+async function dvAdd(cfg: CusCfg, chat: number | string | undefined, dv: DvCfg, quick = false) {
+  if (!supAll(dv).some((x) => x.on)) return;
   const isCtv = dvIsCtv(dv, chat), groups = new Map<string, CusProd>();
   cfg.ctv = isCtv;
-  for (const p of await dvProducts()) {
+  for (const p of await dvProducts(quick)) {
     if (!dvSells(dv, p.productId)) continue;
     if (isCtvChat(chat) && dvAddOf(dv, p.productId, isCtv) <= 0) continue;   // bot CTV: món chưa đặt lời thì không bán
     const g = dvGroup(p.name), gid = dvGid(g), cap = p.productType === "account", price = Math.round(p.price.amount + dvAddOf(dv, p.productId, isCtv)), stock = p.availability?.available ?? null;
@@ -1710,9 +1737,9 @@ async function cusOrderEmail(cfg: CusCfg, doc: CusDoc, chat: number, from: any, 
 async function cusCallback(q: any) {
   const chat = q.message?.chat?.id; if (!chat) return;
   const [a, x, y] = String(q.data || "").split(":");
-  const cfg = await cusCfg(chat), doc = await cusGet();
+  bg(ctg("answerCallbackQuery", { callback_query_id: q.id }));   // tắt vòng xoay trên nút ngay
+  const [cfg, doc] = await Promise.all([cusCfg(chat, true, ["g", "buy", "km", "w"].includes(a)), cusGet()]);
   { const u0 = touchUser(doc, chat, q.from); u0.n = (u0.n || 0) + 1; u0.last = `[bấm] ${String(q.data || "").slice(0, 30)}`; await cusPut(doc); }
-  await ctg("answerCallbackQuery", { callback_query_id: q.id });
   // sửa ngay tin đang bấm (menu ↔ chi tiết) thay vì gửi tin mới
   const show = async (text: string, kb: any) => { const mid = q.message?.message_id; if (mid && q.message?.text) { const r = await ctg("editMessageText", { chat_id: chat, message_id: mid, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: kb }); if (r.ok || /not modified/i.test(r.description || "")) return r; } return csay(chat, text, { reply_markup: kb }); };
   if (a === "rn") {   // nút "Gia hạn" trong tin nhắc đến hạn
@@ -1739,7 +1766,7 @@ async function cusCallback(q: any) {
     return;
   }
   if (a === "km") return promoToggle(cfg, chat, x !== "off");
-  if (a === "buy") { if (x === "i") await prCount("shop"); if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu") + (isCtvChat(chat) ? "\n" + await ctvNote(chat) : cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), prodKb(cfg)); }
+  if (a === "buy") { if (x === "i") bg(prCount("shop")); if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu") + (isCtvChat(chat) ? "\n" + await ctvNote(chat) : cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), prodKb(cfg)); }
   if (a === "g") { const d = cusProd(cfg, x); if (!d) return csay(chat, "Sản phẩm này không còn bán."); return show(d.text, d.kb); }
   if (a === "p") {
     if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.");
@@ -2615,9 +2642,24 @@ async function cusHandle(u: any) {
   if (u.callback_query) return cusCallback(u.callback_query);
   const m = u.message || u.edited_message; if (!m || m.chat?.type !== "private") return;
   const chat = m.chat.id, text = String(m.text || m.caption || "").trim();
-  const cfg = await cusCfg(chat);
+  const start = /^\/start\b/i.test(text);
+  if (start && !(await tapOnce(chat, text))) return;
+  bg(ctg("sendChatAction", { chat_id: chat, action: "typing" }));   // khách thấy "đang nhập…" ngay
+  const [cfg, dFirst] = await Promise.all([cusCfg(chat, true, true), cusGet()]);
+  // nút ở kênh Go Shop (function shop-group): t.me/<bot>?start=p_<sp>_<goi> → gửi thẳng món đó trước, ghi chép làm sau
+  { const pm = text.match(/^\/start p_([\w-]+)$/);
+    if (pm && sellReady(cfg)) {
+      const pk = cfg.sell.packs.find((p) => p.price > 0 && p.id === pm[1].replace("_", ".")), known = !!dFirst.users[String(chat)];
+      const note = bg((async () => { const u0 = touchUser(dFirst, chat, m.from); u0.n = (u0.n || 0) + 1; u0.last = text.slice(0, 80); delete dFirst.state[String(chat)]; await cusPut(dFirst); await prCount("channel"); })());
+      if (!pk) await csay(chat, "Món này không còn bán, bạn bấm 🛒 Mua hàng để xem món khác nhé.", cusMenu(cfg));
+      else {
+        if (!known) await csay(chat, "👇 Món bạn vừa chọn:", cusMenu(cfg));   // khách mới: kèm bàn phím menu; khách cũ đã có sẵn
+        const d = cusDetail(cfg, pk); await csay(chat, d.text, { reply_markup: d.kb });
+      }
+      return note;
+    } }
   // lưu mọi người dùng bot (tên, @, lần đầu, gần nhất, số tin, tin cuối)
-  try { const d0 = await cusGet(); const u0 = touchUser(d0, chat, m.from); u0.n = (u0.n || 0) + 1; u0.last = (text || (m.contact ? "[gửi SĐT]" : "[ảnh/tệp]")).slice(0, 80); await cusPut(d0); } catch (_) { /* bỏ qua */ }
+  try { const d0 = dFirst; const u0 = touchUser(d0, chat, m.from); u0.n = (u0.n || 0) + 1; u0.last = (text || (m.contact ? "[gửi SĐT]" : "[ảnh/tệp]")).slice(0, 80); await cusPut(d0); } catch (_) { /* bỏ qua */ }
   // đang chờ số Zalo (hoặc khách gõ /zalo để đổi)
   { const d0 = await cusGet(), st0 = d0.state[String(chat)];
     if (/^\/zalo\b/i.test(text)) { d0.state[String(chat)] = { step: "zalo", at: Date.now() }; await cusPut(d0); return csay(chat, T(cfg, "ask_zalo"), askZaloKb); }
@@ -2632,17 +2674,8 @@ async function cusHandle(u: any) {
     }
   }
   const startKb = cusMenu(cfg);
-  if (/^\/start shop_f$/.test(text) && sellReady(cfg)) { await prCount("foot_click"); return csay(chat, T(cfg, "sell_menu"), { reply_markup: prodKb(cfg) }); }   // link "xem giá" ở dòng giới thiệu
+  if (/^\/start shop_f$/.test(text) && sellReady(cfg)) { bg(prCount("foot_click")); return csay(chat, T(cfg, "sell_menu"), { reply_markup: prodKb(cfg) }); }   // link "xem giá" ở dòng giới thiệu
   if (/^\/khuyenmai\b/i.test(text)) return promoToggle(cfg, chat, !(await prGet()).sub[String(chat)]);
-  // nút "Mua ngay" ở nhóm Go Shop (function shop-group): t.me/<bot>?start=p_<sp>_<goi> → mở thẳng món đó
-  { const pm = text.match(/^\/start p_([\w-]+)$/);
-    if (pm && sellReady(cfg)) {
-      const pk = cfg.sell.packs.find((p) => p.price > 0 && p.id === pm[1].replace("_", "."));
-      const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0);
-      if (!pk) return csay(chat, "Món này không còn bán, bạn bấm 🛒 Mua hàng để xem món khác nhé.", startKb);
-      await csay(chat, "👇 Món bạn vừa chọn:", startKb); await prCount("channel");
-      const d = cusDetail(cfg, pk); return csay(chat, d.text, { reply_markup: d.kb });
-    } }
   if ((!text && !m.photo?.length) || /^\/(start|help)\b/i.test(text)) return cusIntro(cfg, chat);
   if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu") + (isCtvChat(chat) ? "\n" + await ctvNote(chat) : cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), { reply_markup: prodKb(cfg) }); }
   if (/^\/don\b/i.test(text) || text === "📋 Đơn của tôi") return cusOrders(cfg, await cusGet(), chat);
@@ -3104,7 +3137,7 @@ async function ctvBot(arg: string) {
   const mm = arg.match(/^min\s+(.+)$/);
   if (mm) { const v = /^0\D*$/.test(mm[1]) ? 0 : parseMoney(mm[1]); if (v == null || !(v >= 0) || (v === 0 && !/^0/.test(mm[1]))) return say("Gõ vd: /ctvbot min 200k (0 = vào là thấy giá CTV ngay)."); await docPut("ctv_cfg", { ...(await docGet<Record<string, unknown>>("ctv_cfg", {})), min: v }); }
   const me = await tg("getMe", {}, CTV_TOKEN); if (!me.ok) return say("⚠️ Token bot CTV không dùng được: " + esc(me.description || "lỗi"));
-  const self = `${SB_URL}/functions/v1/desk-bot?ctv=1`, u = "@" + me.result.username;
+  const self = `${SB_URL}/functions/v1/desk-bot?ctv=1&forceFunctionRegion=ap-southeast-1`, u = "@" + me.result.username;
   let url = String((await tg("getWebhookInfo", {}, CTV_TOKEN)).result?.url || "");
   if (url && url !== self) return say(`⚠️ ${esc(u)} đang chạy cho hệ thống khác, mình không đụng vào.\nTạo bot mới ở @BotFather rồi thay <code>CTV_BOT_TOKEN</code>.`);
   if (arg === "bat") {
@@ -3296,14 +3329,13 @@ async function cusAdmin(b: any) {
   if (op === "setup") {
     if (!CUS_TOKEN) return { ok: false, error: "chưa có secret CUS_BOT_TOKEN trên Supabase" };
     if (CUS_TOKEN === TOKEN) return { ok: false, error: "CUS_BOT_TOKEN phải là bot khác @goshopassistantbot" };
-    const self = `${SB_URL}/functions/v1/desk-bot?cus=1`;
-    const set = await ctg("setWebhook", { url: self, secret_token: SECRET, allowed_updates: ["message", "edited_message", "callback_query"], max_connections: 2 });
+    const set = await cusHookSet();
     await ctg("setMyCommands", { commands: CUS_CMDS });
     if (!set.ok) return { ok: false, error: set.description || "setWebhook lỗi" };
   }
   const cfg = await cusCfg(undefined, false), doc = await cusGet();
   let bot: any = null, hook: any = null;
-  if (CUS_TOKEN) { const [me, wh] = await Promise.all([ctg("getMe", {}), ctg("getWebhookInfo", {})]); bot = me.result?.username || null; hook = wh.result ? { url: wh.result.url, ok: wh.result.url === `${SB_URL}/functions/v1/desk-bot?cus=1`, err: wh.result.last_error_message || "", pending: wh.result.pending_update_count || 0 } : null; }
+  if (CUS_TOKEN) { const [me, wh] = await Promise.all([ctg("getMe", {}), ctg("getWebhookInfo", {})]); bot = me.result?.username || null; hook = wh.result ? { url: wh.result.url, ok: wh.result.url === CUS_HOOK, err: wh.result.last_error_message || "", pending: wh.result.pending_update_count || 0 } : null; }
   const texts: Record<string, { label: string; def: string; val: string }> = {};
   for (const [k, [label, def]] of Object.entries(CUS_TEXTS)) texts[k] = { label, def, val: cfg.texts[k] ?? def };
   const orders = Object.entries(doc.orders).map(([ma, o]) => ({ ma, email: o.email, pack: o.pack, price: o.price, kind: o.kind, ytb: o.ytb !== false, st: o.st, at: o.at, name: o.name, note: o.note || "", got: o.got || 0, auto: !!o.auto, zalo: o.zalo || doc.users[String(o.chat)]?.zalo || "", user: o.user || doc.users[String(o.chat)]?.user || "" })).sort((a, b) => b.at - a.at).slice(0, 40);
@@ -4377,7 +4409,6 @@ Deno.serve(async (req) => {
       if (k !== SECRET && !(tfp && k === tfp)) return ok({ ok: false, error: "sai mã (dùng mật khẩu admin Thay Fam)" });
       if (!CUS_TOKEN) return ok({ ok: false, error: "thiếu secret CUS_BOT_TOKEN" });
       if (CUS_TOKEN === TOKEN) return ok({ ok: false, error: "CUS_BOT_TOKEN phải là bot khác @goshopassistantbot" });
-      const self = `${SB_URL}/functions/v1/desk-bot?cus=1`;
       const r = await cusAdmin({ op: "setup" });
       return ok({ ok: r.ok, bot: (r as any).bot, error: (r as any).error });
     }
@@ -4524,6 +4555,7 @@ Deno.serve(async (req) => {
     if (url.searchParams.has("retry")) {
       // cron gọi: trả lời ngay, thử lại chạy nền (mỗi mục có thể mất tới ~60s khi Gemini bận)
       const p = retryPending().catch((e) => console.error("retry", e));
+      bg(cusHookFix());
       const p2 = dvPoll().then(() => giRun()).then(() => giSync()).catch((e) => console.error("dv poll", e)).then(() => promoPush()).catch((e) => console.error("promo push", e));   // đơn ĐV chờ kích hoạt (bot + GI)
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) { EdgeRuntime.waitUntil(p); EdgeRuntime.waitUntil(p2); return ok({ started: true }); }
       await p2;
