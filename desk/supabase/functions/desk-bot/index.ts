@@ -970,13 +970,24 @@ const CTV_BASE = 1e15;
 const isCtvChat = (c: unknown) => Number(c) >= CTV_BASE;
 const realChat = (c: number | string) => isCtvChat(c) ? String(Number(c) - CTV_BASE) : String(c);
 const bg = (p: Promise<unknown>) => { const q = p.catch((e) => console.error("bg", (e as Error).message)); if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(q); return q; };   // việc làm sau, không bắt khách đợi
-/* Telegram gọi từ châu Âu nên Supabase hay chạy bot ở Đức, trong khi dữ liệu ở Singapore → mỗi lần đọc mất ~0,2s, khách đợi 5–10s.
-   forceFunctionRegion ép chạy cạnh database. */
-const CUS_HOOK = `${SB_URL}/functions/v1/desk-bot?cus=1&forceFunctionRegion=ap-southeast-1`;
-const cusHookSet = () => ctg("setWebhook", { url: CUS_HOOK, secret_token: SECRET, allowed_updates: ["message", "edited_message", "callback_query"], max_connections: 2 });
-async function cusHookFix() {   // cron: đổi địa chỉ webhook đúng 1 lần sau khi lên bản mới
-  if (!CUS_TOKEN || !SECRET || (await docGet<{ url?: string }>("cus_hook", {})).url === CUS_HOOK) return;
-  const r = await cusHookSet(); if (r.ok) await docPut("cus_hook", { url: CUS_HOOK, at: Date.now() });
+/* ĐỊA CHỈ WEBHOOK — MỌI BOT PHẢI LẤY TỪ hookUrl(), KHÔNG tự ghép URL.
+   Telegram gọi từ châu Âu nên Supabase chạy bot ở Đức, trong khi dữ liệu ở Singapore → mỗi lần đọc mất ~0,2s, khách đợi 3–13s.
+   forceFunctionRegion ép chạy cạnh database. Thêm bot mới: thêm 1 dòng vào BOTS, cron tự sửa webhook đang trỏ sai vùng (đã quên một lần với bot CTV 28/12/2026). */
+const HOOK_BASE = `${SB_URL}/functions/v1/desk-bot`;
+const hookUrl = (q = "") => `${HOOK_BASE}?${q ? q + "&" : ""}forceFunctionRegion=ap-southeast-1`;
+const BOTS: { k: string; token: string; q: string; max: number }[] = [{ k: "desk", token: TOKEN, q: "", max: 1 }, { k: "cus", token: CUS_TOKEN, q: "cus=1", max: 2 }, { k: "ctv", token: CTV_TOKEN, q: "ctv=1", max: 2 }];
+const hookOwn = (url: string, q: string) => { const [b, p = ""] = url.split("?"); return b === HOOK_BASE && p.split("&").filter((x) => x && !x.startsWith("forceFunctionRegion")).join("&") === q; };
+const hookSet = (b: { token: string; q: string; max: number }) => tg("setWebhook", { url: hookUrl(b.q), secret_token: SECRET, allowed_updates: ["message", "edited_message", "callback_query"], max_connections: b.max }, b.token);
+async function hookFix() {   // cron: bot nào đang bật mà webhook sai vùng thì đổi 1 lần; bot chưa bật hoặc gắn chỗ khác thì không đụng
+  if (!SECRET) return;
+  const done = await docGet<Record<string, string>>("bot_hooks", {}), now = { ...done };
+  for (const b of BOTS) {
+    const want = hookUrl(b.q); if (!b.token || done[b.k] === want) continue;
+    const cur = String((await tg("getWebhookInfo", {}, b.token)).result?.url || "");
+    if (cur !== want && (!hookOwn(cur, b.q) || !(await hookSet(b)).ok)) continue;
+    now[b.k] = want;
+  }
+  if (JSON.stringify(now) !== JSON.stringify(done)) await docPut("bot_hooks", now);
 }
 /* bấm đúp link: cùng một lệnh /start trong 4 giây chỉ trả lời 1 lần. Sửa có điều kiện ngay trong database nên 2 tin tới cùng lúc vẫn chỉ 1 tin qua */
 async function tapOnce(chat: number, x: string): Promise<boolean> {
@@ -1342,7 +1353,7 @@ async function ctvTry(chat: number, name = ""): Promise<{ on: boolean; fresh: bo
   await say(`👑 <b>CTV mới (tự động)</b>: ${esc(name || id)} · đã nạp ${money(sum)}\nXem trò chuyện: /lich_${chat}`).catch(() => {});
   return { on: true, fresh: true, left: 0 };
 }
-const ctvNote = async (chat: number) => { const t = await ctvTry(chat); return t.on ? "👑 Bạn đang xem <b>giá CTV</b>." : t.left < 0 ? "" : `Bạn đang xem giá lẻ. Nạp ví thêm <b>${money(t.left)}</b> là tự mở giá CTV, không cần chờ duyệt. Tiền nạp dùng để mua hàng.`; };
+const ctvNote = async (chat: number, t0?: { on: boolean; left: number }) => { const t = t0 || await ctvTry(chat); return t.on ? "👑 Bạn đang xem <b>giá CTV</b>." : t.left < 0 ? "" : `Bạn đang xem giá lẻ. Nạp ví thêm <b>${money(t.left)}</b> là tự mở giá CTV, không cần chờ duyệt. Tiền nạp dùng để mua hàng.`; };
 /* thêm hàng ĐV vào danh mục bot (giá theo người xem: khách lẻ / CTV) */
 async function dvAdd(cfg: CusCfg, chat: number | string | undefined, dv: DvCfg, quick = false) {
   if (!supAll(dv).some((x) => x.on)) return;
@@ -1766,7 +1777,7 @@ async function cusCallback(q: any) {
     return;
   }
   if (a === "km") return promoToggle(cfg, chat, x !== "off");
-  if (a === "buy") { if (x === "i") bg(prCount("shop")); if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu") + (isCtvChat(chat) ? "\n" + await ctvNote(chat) : cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), prodKb(cfg)); }
+  if (a === "buy") { if (x === "i") bg(prCount("shop")); if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu") + (isCtvChat(chat) ? "\n" + await ctvNote(chat, cfg.ctv ? { on: true, left: 0 } : undefined) : cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), prodKb(cfg)); }
   if (a === "g") { const d = cusProd(cfg, x); if (!d) return csay(chat, "Sản phẩm này không còn bán."); return show(d.text, d.kb); }
   if (a === "p") {
     if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.");
@@ -2677,7 +2688,7 @@ async function cusHandle(u: any) {
   if (/^\/start shop_f$/.test(text) && sellReady(cfg)) { bg(prCount("foot_click")); return csay(chat, T(cfg, "sell_menu"), { reply_markup: prodKb(cfg) }); }   // link "xem giá" ở dòng giới thiệu
   if (/^\/khuyenmai\b/i.test(text)) return promoToggle(cfg, chat, !(await prGet()).sub[String(chat)]);
   if ((!text && !m.photo?.length) || /^\/(start|help)\b/i.test(text)) return cusIntro(cfg, chat);
-  if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu") + (isCtvChat(chat) ? "\n" + await ctvNote(chat) : cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), { reply_markup: prodKb(cfg) }); }
+  if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu") + (isCtvChat(chat) ? "\n" + await ctvNote(chat, cfg.ctv ? { on: true, left: 0 } : undefined) : cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), { reply_markup: prodKb(cfg) }); }
   if (/^\/don\b/i.test(text) || text === "📋 Đơn của tôi") return cusOrders(cfg, await cusGet(), chat);
   if (text === "💬 Hỗ trợ") return csay(chat, T(cfg, "support"), startKb);
   if (text === "💰 Ví" || /^\/vi\b/i.test(text)) { if (!sellReady(cfg)) return csay(chat, T(cfg, "support"), startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return walShow(cfg, chat); }
@@ -3033,9 +3044,9 @@ async function cusIntro(cfg: CusCfg, chat: number) {
   const names = (cfg.sell.catalog || []).filter((pr) => pr.on !== false && cfg.sell.packs.some((p) => p.prod === pr.id && p.price > 0 && inStock(p))).map((pr) => pr.name.replace(/\s+(premium|plus|pro)$/i, "")).sort((a, b) => pickRank(a) - pickRank(b));
   const uniq = names.filter((n, i) => names.findIndex((x) => x.toLowerCase() === n.toLowerCase()) === i);
   if (isCtvChat(chat)) {
-    await ctvTry(chat);
-    const c2 = await cusCfg(chat);   // vừa đủ điều kiện → đọc lại theo giá CTV
-    const note = await ctvNote(chat), cap = `<b>Chào bạn, đây là bot giá CTV của Go Shop.</b>\n\n<blockquote>Nạp ví một lần ở nút Ví\nBấm Mua hàng, chọn món\nTrả bằng ví, hàng có sẵn giao ngay</blockquote>\n${note}`;
+    const t = cfg.ctv ? { on: true, fresh: false, left: 0 } : await ctvTry(chat);
+    const c2 = t.fresh ? await cusCfg(chat, true, true) : cfg;   // vừa đủ điều kiện → đọc lại theo giá CTV
+    const note = await ctvNote(chat, t), cap = `<b>Chào bạn, đây là bot giá CTV của Go Shop.</b>\n\n<blockquote>Nạp ví một lần ở nút Ví\nBấm Mua hàng, chọn món\nTrả bằng ví, hàng có sẵn giao ngay</blockquote>\n${note}`;
     const ph = await ctg("sendPhoto", { chat_id: chat, photo: "https://godnc.com/gi/kenh/bot-chao.png", caption: cap, parse_mode: "HTML", ...cusMenu(c2) });
     if (!ph.ok) await csay(chat, cap, cusMenu(c2));
     if (sellReady(c2)) await csay(chat, T(c2, "sell_menu"), { reply_markup: prodKb(c2) });
@@ -3139,17 +3150,17 @@ async function ctvBot(arg: string) {
   const mm = arg.match(/^min\s+(.+)$/);
   if (mm) { const v = /^0\D*$/.test(mm[1]) ? 0 : parseMoney(mm[1]); if (v == null || !(v >= 0) || (v === 0 && !/^0/.test(mm[1]))) return say("Gõ vd: /ctvbot min 200k (0 = vào là thấy giá CTV ngay)."); await docPut("ctv_cfg", { ...(await docGet<Record<string, unknown>>("ctv_cfg", {})), min: v }); }
   const me = await tg("getMe", {}, CTV_TOKEN); if (!me.ok) return say("⚠️ Token bot CTV không dùng được: " + esc(me.description || "lỗi"));
-  const self = `${SB_URL}/functions/v1/desk-bot?ctv=1&forceFunctionRegion=ap-southeast-1`, u = "@" + me.result.username;
+  const self = hookUrl("ctv=1"), u = "@" + me.result.username;
   let url = String((await tg("getWebhookInfo", {}, CTV_TOKEN)).result?.url || "");
-  if (url && url !== self) return say(`⚠️ ${esc(u)} đang chạy cho hệ thống khác, mình không đụng vào.\nTạo bot mới ở @BotFather rồi thay <code>CTV_BOT_TOKEN</code>.`);
+  if (url && !hookOwn(url, "ctv=1")) return say(`⚠️ ${esc(u)} đang chạy cho hệ thống khác, mình không đụng vào.\nTạo bot mới ở @BotFather rồi thay <code>CTV_BOT_TOKEN</code>.`);
   if (arg === "bat") {
-    const set = await tg("setWebhook", { url: self, secret_token: SECRET, allowed_updates: ["message", "edited_message", "callback_query"], max_connections: 2 }, CTV_TOKEN);
+    const set = await hookSet(BOTS[2]);
     if (!set.ok) return say("⚠️ Chưa bật được: " + esc(set.description || "lỗi"));
     await tg("setMyCommands", { commands: CUS_CMDS.filter((c) => c.command !== "khuyenmai") }, CTV_TOKEN); url = self;
   }
   if (arg === "tat") { await tg("deleteWebhook", {}, CTV_TOKEN); url = ""; }
   const dv = await dvCfg(), min = await ctvMin(), n = Object.keys((await cusGet()).users).filter(isCtvChat).length;
-  return say(`👑 <b>Bot CTV</b> ${esc(u)}: <b>${url === self ? "ĐANG CHẠY" : "CHƯA BẬT"}</b>\nMở giá CTV: ${min > 0 ? `nạp ví từ <b>${money(min)}</b>` : "<b>ngay khi vào</b>"}\n${n} người đã vào · ${dv.ctv.length} CTV\nTiền vào: ${SEPAY_KEY ? "tự xác nhận (SePay)" : "bạn bấm xác nhận tay"}\n\n${url === self ? "/ctvbot tat — tắt" : `Đúng là bot mới tạo thì gõ /ctvbot bat. Nếu ${esc(u)} là bot cũ thì đừng bật, thay token trước.`}\n/ctvbot min 200k — đổi mức nạp`);
+  return say(`👑 <b>Bot CTV</b> ${esc(u)}: <b>${url ? "ĐANG CHẠY" : "CHƯA BẬT"}</b>\nMở giá CTV: ${min > 0 ? `nạp ví từ <b>${money(min)}</b>` : "<b>ngay khi vào</b>"}\n${n} người đã vào · ${dv.ctv.length} CTV\nTiền vào: ${SEPAY_KEY ? "tự xác nhận (SePay)" : "bạn bấm xác nhận tay"}\n\n${url ? "/ctvbot tat — tắt" : `Đúng là bot mới tạo thì gõ /ctvbot bat. Nếu ${esc(u)} là bot cũ thì đừng bật, thay token trước.`}\n/ctvbot min 200k — đổi mức nạp`);
 }
 
 /* tab "📮 Bot khách" trên Thay Fam */
@@ -3331,13 +3342,13 @@ async function cusAdmin(b: any) {
   if (op === "setup") {
     if (!CUS_TOKEN) return { ok: false, error: "chưa có secret CUS_BOT_TOKEN trên Supabase" };
     if (CUS_TOKEN === TOKEN) return { ok: false, error: "CUS_BOT_TOKEN phải là bot khác @goshopassistantbot" };
-    const set = await cusHookSet();
+    const set = await hookSet(BOTS[1]);
     await ctg("setMyCommands", { commands: CUS_CMDS });
     if (!set.ok) return { ok: false, error: set.description || "setWebhook lỗi" };
   }
   const cfg = await cusCfg(undefined, false), doc = await cusGet();
   let bot: any = null, hook: any = null;
-  if (CUS_TOKEN) { const [me, wh] = await Promise.all([ctg("getMe", {}), ctg("getWebhookInfo", {})]); bot = me.result?.username || null; hook = wh.result ? { url: wh.result.url, ok: wh.result.url === CUS_HOOK, err: wh.result.last_error_message || "", pending: wh.result.pending_update_count || 0 } : null; }
+  if (CUS_TOKEN) { const [me, wh] = await Promise.all([ctg("getMe", {}), ctg("getWebhookInfo", {})]); bot = me.result?.username || null; hook = wh.result ? { url: wh.result.url, ok: wh.result.url === hookUrl("cus=1"), err: wh.result.last_error_message || "", pending: wh.result.pending_update_count || 0 } : null; }
   const texts: Record<string, { label: string; def: string; val: string }> = {};
   for (const [k, [label, def]] of Object.entries(CUS_TEXTS)) texts[k] = { label, def, val: cfg.texts[k] ?? def };
   const orders = Object.entries(doc.orders).map(([ma, o]) => ({ ma, email: o.email, pack: o.pack, price: o.price, kind: o.kind, ytb: o.ytb !== false, st: o.st, at: o.at, name: o.name, note: o.note || "", got: o.got || 0, auto: !!o.auto, zalo: o.zalo || doc.users[String(o.chat)]?.zalo || "", user: o.user || doc.users[String(o.chat)]?.user || "" })).sort((a, b) => b.at - a.at).slice(0, 40);
@@ -4393,11 +4404,11 @@ Deno.serve(async (req) => {
     if (url.searchParams.has("setup")) {
       if (!SECRET || url.searchParams.get("setup") !== SECRET) return ok({ ok: false, error: "sai TG_SECRET" });
       if (!TOKEN) return ok({ ok: false, error: "thiếu TG_BOT_TOKEN" });
-      const self = `${SB_URL}/functions/v1/desk-bot`;
+      const self = hookUrl();
       const info = await tg("getWebhookInfo", {});
-      if (info.result?.url && info.result.url !== self && url.searchParams.get("force") !== "1")
+      if (info.result?.url && !hookOwn(info.result.url, "") && url.searchParams.get("force") !== "1")
         return ok({ ok: false, error: "Bot đang gắn webhook khác, không gỡ", current: info.result.url });
-      const set = await tg("setWebhook", { url: self, secret_token: SECRET, allowed_updates: ["message", "edited_message", "callback_query"], max_connections: 1 });
+      const set = await hookSet(BOTS[0]);
       await tg("setMyCommands", { commands: [{ command: "homnay", description: "Việc shop sáng nay" }, { command: "viec", description: "Việc cần xử lý" }, { command: "xong", description: "Đánh dấu xong: /xong 12" }, { command: "don", description: "Ghi đơn vào Tài chính: /don capcut a@b.com 60k cost 40k" }, { command: "tf", description: "Lệnh Thay Fam: /tf + tin của Tuấn" }, { command: "hoi", description: "Hỏi trợ lý Thay Fam" }, { command: "tuan", description: "Công nợ Tuấn (/tuan tt 500k)" }, { command: "help", description: "Cách dùng" }] });
       let who = ""; try { who = await owner(); } catch (e) { who = "LỖI: " + (e as Error).message; }
       if (set.ok) await say("✅ Desk Inbox đã bật. Từ giờ nhắn gì cho bot cũng được lưu vào godnc.com/desk. Gõ /help xem cách dùng.");
@@ -4557,7 +4568,7 @@ Deno.serve(async (req) => {
     if (url.searchParams.has("retry")) {
       // cron gọi: trả lời ngay, thử lại chạy nền (mỗi mục có thể mất tới ~60s khi Gemini bận)
       const p = retryPending().catch((e) => console.error("retry", e));
-      bg(cusHookFix());
+      bg(hookFix());
       const p2 = dvPoll().then(() => giRun()).then(() => giSync()).catch((e) => console.error("dv poll", e)).then(() => promoPush()).catch((e) => console.error("promo push", e));   // đơn ĐV chờ kích hoạt (bot + GI)
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) { EdgeRuntime.waitUntil(p); EdgeRuntime.waitUntil(p2); return ok({ started: true }); }
       await p2;
