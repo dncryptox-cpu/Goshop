@@ -64,9 +64,9 @@ const money = (n: number) => n.toLocaleString("vi-VN") + "đ";
 const dm = (t: number) => { const d = new Date(t + 7 * 36e5); return `${d.getUTCDate()}/${d.getUTCMonth() + 1}`; };
 
 /* tên nguồn hàng viết hoa hết → tên dễ đọc (DNC sửa lại được trước khi đăng) */
-const WORD: Record<string, string> = { chatgpt: "ChatGPT", capcut: "CapCut", youtube: "YouTube", netflix: "Netflix", canva: "Canva", grok: "Grok", zoom: "Zoom", duolingo: "Duolingo", scribd: "Scribd", microsoft: "Microsoft", copilot: "Copilot", office: "Office", window: "Windows", windows: "Windows", surfshark: "Surfshark", express: "Express", hotspot: "Hotspot", shield: "Shield", adguard: "AdGuard", autodesk: "Autodesk", kaspersky: "Kaspersky", discord: "Discord", nito: "Nitro", nitro: "Nitro", notion: "Notion", youku: "Youku", claude: "Claude", gemini: "Gemini", google: "Google", apple: "Apple", fpt: "FPT Play", vip: "VIP", "v.vip1": "VIP1", vpn: "VPN", hma: "HMA", ai: "AI", muse: "Muse", otp: "OTP", "4k": "4K", "1pc": "1 máy", "thánh": "tháng", pro: "Pro", plus: "Plus", premium: "Premium", super: "Super", family: "Family", business: "Business", go: "Go" };
+const WORD: Record<string, string> = { chatgpt: "ChatGPT", capcut: "CapCut", youtube: "YouTube", netflix: "Netflix", canva: "Canva", grok: "Grok", zoom: "Zoom", duolingo: "Duolingo", scribd: "Scribd", microsoft: "Microsoft", copilot: "Copilot", office: "Office", window: "Windows", windows: "Windows", surfshark: "Surfshark", express: "Express", hotspot: "Hotspot", shield: "Shield", adguard: "AdGuard", autodesk: "Autodesk", kaspersky: "Kaspersky", discord: "Discord", nito: "Nitro", nitro: "Nitro", notion: "Notion", education: "Education", app: "app", youku: "Youku", claude: "Claude", gemini: "Gemini", google: "Google", apple: "Apple", fpt: "FPT Play", vip: "VIP", "v.vip1": "VIP1", vpn: "VPN", hma: "HMA", ai: "AI", muse: "Muse", otp: "OTP", "4k": "4K", "1pc": "1 máy", "thánh": "tháng", pro: "Pro", plus: "Plus", premium: "Premium", super: "Super", family: "Family", business: "Business", go: "Go" };
 function nice(n: string) {
-  const s = n.replace(/\[[^\]]*\]/g, " ").replace(/[“”"]/g, "").replace(/(\d)>(\d)/g, "$1–$2").replace(/(?:bảo|bào) hành full|\bbh full/gi, " ").replace(/\s+/g, " ").trim();
+  const s = n.replace(/\[[^\]]*\]/g, " ").replace(/[“”"]/g, "").replace(/(\d)>(\d)/g, "$1–$2").replace(/\bvv\b/gi, "vĩnh viễn").replace(/\bbh\b(?! full)/gi, "bảo hành").replace(/(\d+)d\b/gi, "$1 ngày").replace(/sẳn/gi, "sẵn").replace(/ - /g, ", ").replace(/(?:bảo|bào) hành full|\bbh full/gi, " ").replace(/\s+/g, " ").trim();
   const t = s.split(" ").map((w) => { const k = w.toLowerCase().normalize("NFC"), m = k.match(/^(\(?)(.*?)(\)?)$/)!; return m[1] + (WORD[m[2]] || m[2]) + m[3]; }).join(" ");
   return (t.charAt(0).toUpperCase() + t.slice(1)).slice(0, 60);
 }
@@ -234,28 +234,33 @@ async function brand() {
 type CtvCh = { chat: string; msg?: number; txt?: string; err?: string };
 const ctvCh = async (): Promise<CtvCh> => ({ chat: "@khohanggoshop", ...(await get<Partial<CtvCh>>("ctv_ch", {})) });
 const kd = (n: number) => n % 1000 ? money(n) : `${(n / 1000).toLocaleString("vi-VN")}k`;
-/* đúng món + đúng giá mà CTV thấy trong bot: hàng nguồn chưa đặt lời CTV thì không bán, hàng tự bán chưa có giá CTV thì theo giá lẻ */
+/* đúng món + đúng giá mà CTV thấy trong bot: hàng nguồn chưa đặt lời CTV thì không bán, hàng tự bán chưa có giá CTV thì theo giá lẻ.
+   Giá đứng đầu dòng và là link mở món, tên món chữ thường (dễ dò, đỡ rối màu). Hãng chỉ có 1 món gom vào "Phần mềm khác". Tồn chỉ ghi khi còn ít. */
 function ctvText(all: Item[], bot: string, min: number) {
   const l = all.map((i) => ({ ...i, c: i.ctv || i.price })).filter((i) => i.stock !== 0 && !(i.cost != null && i.c <= i.cost));
-  const k = (g: string) => (GROUP.findIndex((x) => x[1] === g) + 100) % 100, gs = [...new Set(l.map((i) => i.g))].sort((a, b) => k(a) - k(b));
-  const head = `📦 <b>Kho hàng CTV</b>\nBấm tên món để mua trong bot, có sẵn thì giao ngay.${min > 0 ? `\nGiá CTV tự mở khi nạp ví từ ${kd(min)}.` : ""}`, out = [head]; let len = 200, cut = 0;
-  for (const g of gs) {
+  const k = (g: string) => (GROUP.findIndex((x) => x[1] === g) + 100) % 100, cnt = (g: string) => l.filter((i) => i.g === g).length;
+  const gs = [...new Set(l.map((i) => i.g))].sort((a, b) => k(a) - k(b)), big = gs.filter((g) => k(g) < 6 || cnt(g) > 1), rest = gs.filter((g) => !big.includes(g));
+  const head = `<b>Bảng giá CTV</b>\nBấm vào giá để mua trong bot. Có sẵn thì giao ngay.${min > 0 ? `\nNạp ví từ ${kd(min)} là tự mở giá này.` : ""}`, out = [head]; let len = 220, cut = 0;
+  for (const [t, set] of [...big.map((g) => [g, [g]] as [string, string[]]), ["Phần mềm khác", rest] as [string, string[]]]) {
     const rows: string[] = [];
-    for (const i of l.filter((x) => x.g === g).sort((a, b) => a.c - b.c)) {
-      const tail = ` · <b>${kd(i.c)}</b>${i.stock != null ? ` · còn ${i.stock}` : ""}`; len += i.nm.length + tail.length + 3;
+    for (const i of l.filter((x) => set.includes(x.g)).sort((a, b) => k(a.g) - k(b.g) || a.c - b.c)) {
+      let nm = i.nm; if (set.length === 1 && set[0] === t && nm.toLowerCase().startsWith(t.toLowerCase() + " ")) { nm = nm.slice(t.length + 1); nm = nm.charAt(0).toUpperCase() + nm.slice(1); }
+      const low = i.stock != null && i.stock <= 3 ? `, còn ${i.stock}` : ""; len += nm.length + 12 + low.length;
       if (len > 3700) { cut++; continue; }
-      rows.push(`<a href="${link(bot, i.id)}">${esc(i.nm)}</a>${tail}`);
+      rows.push(`<a href="${link(bot, i.id)}"><b>${kd(i.c)}</b></a>  ${esc(nm)}${low}`);
     }
-    if (rows.length) { out.push(`<b>${esc(g)}</b>\n${rows.join("\n")}`); len += g.length + 2; }
+    if (rows.length) { out.push(`<b>${esc(t)}</b>\n<blockquote>${rows.join("\n")}</blockquote>`); len += t.length + 2; }
   }
   if (cut) out.push(`Còn ${cut} món nữa, xem trong bot.`);
-  return { text: out.join("\n\n"), n: l.length - cut };
+  const top = big.slice(0, 6).map((g) => ({ g, i: l.filter((x) => x.g === g).sort((a, b) => a.c - b.c)[0] }));
+  const kb = { inline_keyboard: [...rows2(top.map((x) => ({ text: x.g, url: link(bot, x.i.id) }))), [{ text: "Mở bot, xem tất cả", url: `https://t.me/${bot}?start=shop_f`, style: "success" }]] };
+  return { text: out.join("\n\n").replace(/<\/blockquote>\n\n/g, "</blockquote>\n"), n: l.length - cut, kb };
 }
 async function ctvInfo(all?: Item[]) {
   if (!CTV) throw new Say("thiếu CTV_BOT_TOKEN");
   const ch = await ctvCh(), me = await tg(CTV, "getMe", {}); if (!me.ok) throw new Say("bot CTV: " + me.description);
   const min = (await get<{ min?: number }>("ctv_cfg", {})).min ?? 200000, bot = me.result.username as string, t = ctvText(all || await items(), bot, min);
-  return { ch, bot, id: me.result.id as number, ...t, body: { text: t.text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mở bot CTV", url: `https://t.me/${bot}?start=shop_f`, style: "success" }]] } } };
+  return { ch, bot, id: me.result.id as number, ...t, body: { text: t.text, parse_mode: "HTML", link_preview_options: { url: SITE + "kho.png", prefer_large_media: true, show_above_text: true }, reply_markup: t.kb } };
 }
 async function ctvView() {
   const x = await ctvInfo(), m = await tg(CTV, "getChatMember", { chat_id: x.ch.chat, user_id: x.id });
@@ -269,6 +274,20 @@ async function ctvPost() {
   const pin = await tg(CTV, "pinChatMessage", { chat_id: x.ch.chat, message_id: r.result.message_id, disable_notification: true });
   if (old) await tg(CTV, "deleteMessage", { chat_id: x.ch.chat, message_id: old });   // chỉ xoá bảng giá cũ do chính chỗ này đăng
   return pin.ok ? "" : "Đã đăng nhưng chưa ghim được, cấp thêm quyền Sửa tin nhắn cho bot hoặc ghim tay";
+}
+/* ảnh, tên, mô tả cho kênh CTV + bot CTV (DNC bấm ở admin GI) */
+async function ctvBrand() {
+  const x = await ctvInfo(), chat = x.ch.chat, bad: string[] = [], ck = (t: string, r: any) => { if (!r.ok && !/not modified/i.test(r.description || "")) bad.push(`${t}: ${r.description}`); };
+  const img = async (f: string) => { const r = await fetch(SITE + f); if (!r.ok) throw new Say("chưa có ảnh " + f + " trên web, đợi 2 phút rồi bấm lại"); return await r.blob(); };
+  const [a, b] = await Promise.all([img("kho-avatar.jpg"), img("bot-avatar.jpg")]);
+  ck("ảnh kênh", await tgFile(CTV, "setChatPhoto", "photo", a, { chat_id: chat }));
+  ck("tên kênh", await tg(CTV, "setChatTitle", { chat_id: chat, title: "Go Shop | Kho CTV" }));
+  ck("mô tả kênh", await tg(CTV, "setChatDescription", { chat_id: chat, description: `Bảng giá sỉ cho CTV, tự cập nhật giá và hàng.\nMua, nạp ví, xem đơn: @${x.bot}` }));
+  ck("ảnh bot", await tgFile(CTV, "setMyProfilePhoto", "anh", b, { photo: { type: "static", photo: "attach://anh" } }));
+  ck("tên bot", await tg(CTV, "setMyName", { name: "Go Shop | Bot CTV" }));
+  ck("giới thiệu bot", await tg(CTV, "setMyDescription", { description: "Mua ChatGPT, YouTube, CapCut, Canva, Office… theo giá CTV.\n\nNạp ví một lần, chọn món, trả bằng ví. Hàng có sẵn giao ngay trong bot." }));
+  ck("dòng ngắn bot", await tg(CTV, "setMyShortDescription", { short_description: `Giá sỉ cho CTV, giao tự động. Bảng giá: ${chat}` }));
+  return bad.length ? "Chưa đổi được " + bad.join(" · ") : "";
 }
 async function ctvTick(all: Item[]) {
   if (!CTV || !all.length) return; const ch = await ctvCh(); if (!ch.msg) return;
@@ -329,6 +348,7 @@ Deno.serve(async (req) => {
     if (b.op === "promo") { await promoPost(b); return J(await view()); }
     if (b.op === "ctv_get") return J(await ctvView());
     if (b.op === "ctv_post") { const note = await ctvPost(); return J({ ...(await ctvView()), note }); }
+    if (b.op === "ctv_brand") { const note = await ctvBrand(); return J({ ...(await ctvView()), note }); }
     if (b.op === "end") { await promoEnd(String(b.id || "")); return J(await view()); }
     return J({ ok: false, error: "op?" });
   } catch (e) { if (e instanceof Say) return J({ ok: false, error: e.message }); console.error(e); return J({ ok: false, error: (e as Error).message }, 500); }

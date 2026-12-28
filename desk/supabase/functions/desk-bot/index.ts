@@ -3035,7 +3035,9 @@ async function cusIntro(cfg: CusCfg, chat: number) {
   if (isCtvChat(chat)) {
     await ctvTry(chat);
     const c2 = await cusCfg(chat);   // vừa đủ điều kiện → đọc lại theo giá CTV
-    await csay(chat, `👑 <b>Bot dành cho CTV</b>\n\n1. Nạp ví ở nút 💰 Ví\n2. Bấm 🛒 Mua hàng, chọn món, bấm <b>Trả bằng ví</b>\n3. Hàng có sẵn bot giao ngay tại đây; hàng nâng cấp thì gửi email, xong bot báo\n\n${await ctvNote(chat)}`, cusMenu(c2));
+    const note = await ctvNote(chat), cap = `<b>Chào bạn, đây là bot giá CTV của Go Shop.</b>\n\n<blockquote>Nạp ví một lần ở nút Ví\nBấm Mua hàng, chọn món\nTrả bằng ví, hàng có sẵn giao ngay</blockquote>\n${note}`;
+    const ph = await ctg("sendPhoto", { chat_id: chat, photo: "https://godnc.com/gi/kenh/bot-chao.png", caption: cap, parse_mode: "HTML", ...cusMenu(c2) });
+    if (!ph.ok) await csay(chat, cap, cusMenu(c2));
     if (sellReady(c2)) await csay(chat, T(c2, "sell_menu"), { reply_markup: prodKb(c2) });
     return;
   }
