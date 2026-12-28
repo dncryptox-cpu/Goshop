@@ -88,7 +88,8 @@
   .drop{padding:14px;margin-bottom:12px} .drop textarea{width:100%;resize:vertical;font-size:13.5px}
   .it{display:grid;grid-template-columns:20px minmax(170px,1.5fr) minmax(110px,.9fr) minmax(130px,1.2fr) 150px 110px;gap:6px 8px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
   .it input:not([type=checkbox]),.it select{width:100%;font-size:13px;padding:5px 7px}
-  .it .l2{grid-column:2/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.6fr);gap:8px;align-items:center}
+  .it .l2{grid-column:2/-1;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.2fr) 165px 180px;gap:8px;align-items:center}
+  .dl{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mute)}
   .it .msg{grid-column:2/-1;font-size:12.5px;display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center}
   .it.done{opacity:.6}
   .tk{padding:10px 14px;border-top:1px solid var(--line);display:grid;grid-template-columns:140px minmax(0,1fr) auto;gap:4px 12px;align-items:center}
@@ -178,7 +179,8 @@
                     <label>Mail khôi phục<input x-model="famForm.mkp" class="mono"></label>
                     <label>2FA secret<input x-model="famForm.twofa" class="mono"></label>
                     <label>Gói<select x-model="famForm.plan"><option>2TB</option><option>5TB</option><option>1TB</option><option>500GB</option></select></label>
-                    <label>Ngày renew<input type="date" x-model="famForm.renewIso"></label>
+                    <label>Ngày mua<input type="date" x-model="famForm.ngayIso"></label>
+                    <label>Ngày renew (nếu có)<input type="date" x-model="famForm.renewIso"></label>
                     <label>Trạng thái<select x-model="famForm.status"><option>Hoạt động</option><option>Bán full</option><option>Tạm dừng</option><option>Đã đóng</option></select></label>
                     <label>Lỗi ngày<input type="date" x-model="famForm.loiIso"></label>
                     <label>Mua từ ai<input x-model="famForm.mua" list="srcL"></label>
@@ -190,12 +192,40 @@
                 </div>
               </template>
 
+              <template x-for="w in (swap && !famForm ? [swap] : [])" :key="w.row">
+                <div>
+                  <div class="dh"><div class="row"><button class="btn xs back" @click="swap=null">← Quay lại</button><h3 x-text="'Đổi chủ ' + w.id"></h3></div><div class="sm mute" style="margin-top:4px" x-text="'Chủ đang lỗi: ' + w.oldEmail + '. Bản cũ chuyển sang Kho TK, khách giữ nguyên ngày mua và HSD.'"></div></div>
+                  <div class="ff" @paste="pasteSplit($event)">
+                    <label class="w">Dán nhanh chủ mới<input class="mono" placeholder="email  pass  2FA  mail khôi phục" @paste.prevent="quickFam($event.clipboardData.getData('text')); swapPick()" @change="quickFam($event.target.value); $event.target.value=''; swapPick()"></label>
+                    <label>Email chủ mới<input x-model="w.email" class="mono" list="tkL" @change="swapPick(true)"></label>
+                    <label>Pass<input x-model="w.pass" class="mono"></label>
+                    <label>2FA secret<input x-model="w.twofa" class="mono"></label>
+                    <label>Mail khôi phục<input x-model="w.mkp" class="mono"></label>
+                    <label>Ngày mua<input type="date" x-model="w.ngayIso"></label>
+                    <label>Ngày renew (nếu có)<input type="date" x-model="w.renewIso"></label>
+                    <label>Mua từ ai<input x-model="w.mua" list="srcL"></label>
+                    <label>Giá mua<input x-model="w.gia" class="mono" placeholder="300000"></label>
+                    <label>Chủ cũ lỗi ngày<input type="date" x-model="w.loiIso"></label>
+                    <label>Lỗi gì<input x-model="w.why" placeholder="mất gói, bị khoá…"></label>
+                    <label class="w">Ghi chú của fam (xoá nếu chỉ đúng với chủ cũ)<input x-model="w.txt"></label>
+                  </div>
+                  <div style="padding:12px 14px" x-show="w.cus.length">
+                    <b class="sm">Khách mời lại vào chủ mới</b>
+                    <template x-for="x in w.cus" :key="x.row"><label class="row" style="padding:7px 0"><input type="checkbox" x-model="x.on"><span class="mono grow cut" x-text="x.email"></span><span class="sm" :class="x.d !== null && x.d < 0 ? 'c-bad' : 'mute'" x-text="x.hsd ? 'HSD ' + x.hsd + (x.d < 0 ? ', đã hết hạn' : '') : 'chưa có HSD'"></span></label></template>
+                    <div class="sm mute">Khách bỏ tick sẽ chuyển sang Đã rời, vẫn giữ data.</div>
+                  </div>
+                  <div class="c-warn sm" style="padding:0 14px 10px" x-show="shopMem({ id: w.id, customers: [] }).length" x-text="'Nhớ mời lại cả TK của shop: ' + shopMem({ id: w.id, customers: [] }).map(t => t.email).join(', ')"></div>
+                  <div class="row" style="padding:0 14px 16px"><button class="btn pri" @click="doSwap()" :disabled="busy" x-text="busy ? 'Đang đổi…' : 'Đổi chủ, mời lại ' + w.cus.filter(x => x.on).length + ' khách'"></button><button class="btn" @click="swap=null">Huỷ</button></div>
+                </div>
+              </template>
+
               <template x-for="f in curArr()" :key="f.id">
                 <div>
                   <div class="dh">
-                    <div class="row"><button class="btn xs back" @click="mOpen=false">← Danh sách</button><h3 x-text="f.id"></h3><span class="mute" x-text="f.plan + ' · ' + used(f) + '/' + max + ' slot' + (f.renew ? ' · renew ' + f.renew : '') + (f.status !== 'Hoạt động' ? ' · ' + f.status : '')"></span><span class="grow"></span>
+                    <div class="row"><button class="btn xs back" @click="mOpen=false">← Danh sách</button><h3 x-text="f.id"></h3><span class="mute" x-text="f.plan + ' · ' + used(f) + '/' + max + ' slot' + (f.status !== 'Hoạt động' ? ' · ' + f.status : '')"></span><span class="grow"></span>
                       <button class="btn xs" x-show="f.status===FULL" @click="setFull(f, false)" :disabled="busy">Bỏ full</button>
                       <button class="btn xs" x-show="f.status==='Hoạt động' && !used(f)" @click="setFull(f, true)" :disabled="busy">Đánh dấu bán full</button>
+                      <button class="btn xs" x-show="f.status!=='Đã đóng'" @click="openSwap(f)">Đổi chủ fam</button>
                       <button class="btn xs" @click="famForm=editFam(f)">Sửa fam</button>
                       <a class="btn xs" href="https://one.google.com/family" target="_blank" rel="noopener">Mở Gia đình ↗</a></div>
                     <div class="login">
@@ -204,7 +234,9 @@
                       <div><span class="mute" x-text="'Mã 2FA' + (f.twofa ? ' · còn ' + otpLeft + 's' : '')"></span><button class="cp mono" :class="f.twofa && 'otp'" @click="copy(f.twofa && otp[f.email], 'Đã copy mã 2FA')" x-text="f.twofa ? (otp[f.email] || '······') : 'chưa có'"></button></div>
                       <div><span class="mute">Mail khôi phục</span><button class="cp mono" @click="copy(f.mkp, 'Đã copy mail khôi phục')" x-text="f.mkp || 'chưa có'"></button></div>
                     </div>
-                    <div class="sm" style="margin-top:8px" x-show="infoLine(f)" x-html="infoLine(f)"></div>
+                    <div class="row sm" style="margin-top:10px;gap:4px 16px"><span><span class="mute">Ngày mua</span> <b x-text="parseNote(f.note).ngay || 'chưa ghi'"></b></span><span><span class="mute">Renew</span> <b x-text="f.renew || 'không có'"></b> <span x-show="renewDue(f)" :class="f.renewDays < 0 ? 'c-bad' : 'c-warn'" x-text="renewTxt(f)"></span></span></div>
+                    <div class="sm mute" style="margin-top:4px" x-show="oldOwners(f).length">Chủ cũ: <template x-for="o in oldOwners(f)" :key="o.email"><button class="cp" style="margin-right:10px" @click="view='tk'; tkK=''; tkQ=o.email" x-text="o.email + (o.note ? ' (' + o.note + ')' : '')"></button></template></div>
+                    <div class="sm" style="margin-top:4px" x-show="infoLine(f)" x-html="infoLine(f)"></div>
                   </div>
 
                   <div class="row" style="padding:9px 14px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--wait) 7%,var(--card))" x-show="pending(f).length">
@@ -254,7 +286,7 @@
                   </template>
 
                   <template x-for="t in shopMem(f)" :key="'m' + t.email">
-                    <div class="cus"><div style="min-width:0"><button class="cp mono cut" style="max-width:100%;font-weight:600" @click="copy(t.email)" x-text="t.email"></button><div class="sm mute" x-text="['Tài khoản của shop', t.src && 'mua ' + t.src, t.note].filter(Boolean).join(' · ')"></div></div>
+                    <div class="cus"><div style="min-width:0"><button class="cp mono cut" style="max-width:100%;font-weight:600" @click="copy(t.email)" x-text="t.email"></button><div class="sm mute" x-text="['Tài khoản của shop', t.src && 'nguồn ' + t.src, t.note].filter(Boolean).join(' · ')"></div></div>
                       <div class="st mute">Thành viên</div><div class="a"><button class="btn xs" @click="view='tk'; tkQ=t.email">Xem TK</button></div></div>
                   </template>
 
@@ -273,7 +305,7 @@
                   </template>
                 </div>
               </template>
-              <div class="empty" x-show="!famForm && !cur() && !loading">Chọn một fam để xem.</div>
+              <div class="empty" x-show="!famForm && !swap && !cur() && !loading">Chọn một fam để xem.</div>
             </section>
           </div>
         </template>
@@ -309,7 +341,7 @@
                   <select class="f4" x-model="r.kind" @change="r.kset=true; if (r.kind===OWN || r.kind===MEM) { if (!/^GG/i.test(r.fam)) r.fam=''; } else if (/^GG/i.test(r.fam)) r.fam=''; inCheck()" :disabled="r.st==='ok'" aria-label="Loại"><template x-for="k in KINDS" :key="k"><option :value="k" :selected="k===r.kind" x-text="k"></option></template></select>
                   <template x-if="r.kind===OWN || r.kind===MEM"><select class="f5" x-model="r.fam" @change="r.fset=true; inCheck()" :disabled="r.st==='ok' || (r.kind===OWN && !!ownerOf(r.email))" aria-label="Fam GG1"><option value="" x-text="r.kind===OWN ? 'Tạo fam mới' : 'Chọn fam'"></option><template x-for="f in famOpts(r)" :key="f.id"><option :value="f.id" :selected="f.id===r.fam" x-text="f.id"></option></template></select></template>
                   <template x-if="r.kind!==OWN && r.kind!==MEM"><input class="f5" x-model="r.fam" placeholder="RN / mã" :disabled="r.st==='ok'" aria-label="Mã liên quan"></template>
-                  <div class="l2"><input class="mono" x-model="r.mkp" placeholder="mail khôi phục" :disabled="r.st==='ok'" aria-label="Mail khôi phục"><input x-model="r.src" list="srcL" placeholder="nguồn: mua của ai" :disabled="r.st==='ok'" aria-label="Nguồn"><input x-model="r.note" placeholder="ghi chú" :disabled="r.st==='ok'" aria-label="Ghi chú"></div>
+                  <div class="l2"><input class="mono" x-model="r.mkp" placeholder="mail khôi phục" :disabled="r.st==='ok'" aria-label="Mail khôi phục"><input x-model="r.src" list="srcL" placeholder="nguồn: mua của ai" :disabled="r.st==='ok'" aria-label="Nguồn"><input x-model="r.note" class="nt" placeholder="ghi chú" :disabled="r.st==='ok'" aria-label="Ghi chú"><label class="dl">Mua<input type="date" x-model="r.buyIso" :disabled="r.st==='ok'"></label><label class="dl">Renew<input type="date" x-model="r.renewIso" :disabled="r.st==='ok'"></label></div>
                   <div class="msg"><span class="c-wait" x-show="r.seen" x-text="r.seen"></span><span :class="r.st==='ok' ? 'c-ok' : (r.bad || r.st==='err') ? 'c-bad' : 'c-warn'" x-text="r.msg || r.bad || r.warn"></span>
                     <label class="row" style="gap:5px" x-show="r.diff && r.st!=='ok'"><input type="checkbox" x-model="r.over"> Thay bằng bản mới</label></div>
                 </div>
@@ -331,14 +363,14 @@
                   <div class="tk">
                     <div><div class="kind" x-text="t.kind"></div><button class="cp sm" style="cursor:pointer;color:var(--wait)" x-show="t.fam" @click="fams.some(f => f.id===t.fam) && goFam(t.fam)" x-text="t.fam"></button></div>
                     <div style="min-width:0"><button class="cp mono cut" style="max-width:100%;font-weight:600" @click="copy(t.email)" x-text="t.email"></button>
-                      <div class="kv"><span>pass <button class="cp mono" @click="copy(t.pass, 'Đã copy pass')" x-text="t.pass || '—'"></button></span><span>2FA <button class="cp mono c-ok" @click="copy(t.twofa && otp[t.email], 'Đã copy mã 2FA')" x-text="t.twofa ? (otp[t.email] || '······') : '—'"></button></span><span x-show="t.mkp">KP <button class="cp mono" @click="copy(t.mkp)" x-text="t.mkp"></button></span><span x-show="t.src" x-text="'nguồn ' + t.src"></span><span x-show="t.note" x-text="t.note"></span></div></div>
+                      <div class="kv"><span>pass <button class="cp mono" @click="copy(t.pass, 'Đã copy pass')" x-text="t.pass || '—'"></button></span><span>2FA <button class="cp mono c-ok" @click="copy(t.twofa && otp[t.email], 'Đã copy mã 2FA')" x-text="t.twofa ? (otp[t.email] || '······') : '—'"></button></span><span x-show="t.mkp">KP <button class="cp mono" @click="copy(t.mkp)" x-text="t.mkp"></button></span><span x-show="t.buy" x-text="'mua ' + t.buy"></span><span x-show="t.renew" x-text="'renew ' + t.renew"></span><span x-show="t.src" x-text="'nguồn ' + t.src"></span><span x-show="t.note" x-text="t.note"></span></div></div>
                     <div class="row"><button class="btn xs" @click="t.own ? (goFam(t.fam), famForm=editFam(t.own)) : tkEdit(t)">Sửa</button><button class="btn xs red" x-show="!t.own" @click="tkDel(t)" :disabled="busy" x-text="tkCf===t.email ? 'Bấm lần nữa' : 'Xoá'"></button></div>
                   </div>
                   <template x-if="tkEd.email0===t.email && !t.own">
                     <div class="ff" style="border-top:1px solid var(--line)">
                       <label>Loại<select x-model="tkEd.kind"><template x-for="k in KINDS.filter(k => k!==OWN)" :key="k"><option :value="k" :selected="k===tkEd.kind" x-text="k"></option></template></select></label>
                       <label>Fam / mã liên quan<input x-model="tkEd.fam" list="famL"></label>
-                      <label>Pass<input class="mono" x-model="tkEd.pass"></label><label>2FA secret<input class="mono" x-model="tkEd.twofa"></label><label>Mail khôi phục<input class="mono" x-model="tkEd.mkp"></label><label>Nguồn<input x-model="tkEd.src" list="srcL"></label>
+                      <label>Pass<input class="mono" x-model="tkEd.pass"></label><label>2FA secret<input class="mono" x-model="tkEd.twofa"></label><label>Mail khôi phục<input class="mono" x-model="tkEd.mkp"></label><label>Nguồn<input x-model="tkEd.src" list="srcL"></label><label>Ngày mua<input type="date" x-model="tkEd.buyIso"></label><label>Ngày renew (nếu có)<input type="date" x-model="tkEd.renewIso"></label>
                       <label class="w">Ghi chú<input x-model="tkEd.note"></label>
                       <div class="w row"><button class="btn pri" @click="tkSaveEd()" :disabled="busy">Lưu</button><button class="btn" @click="tkEd={ email0: '' }">Huỷ</button></div>
                     </div>
@@ -368,6 +400,7 @@
       </main>
       <datalist id="ctvs"><option>Dnc</option><option>Tuan</option><option>Vương</option><option>Lộc</option></datalist>
       <datalist id="srcL"><template x-for="n in srcNames()" :key="n"><option :value="n"></option></template></datalist>
+      <datalist id="tkL"><template x-for="t in tks.filter(t => t.kind !== 'Chủ fam GG1 cũ')" :key="t.email"><option :value="t.email" x-text="t.kind"></option></template></datalist>
       <datalist id="famL"><template x-for="f in fams" :key="f.id"><option :value="f.id"></option></template></datalist>
     </div>
   </template>
@@ -382,21 +415,24 @@ const iso = s => { const p = String(s || '').split('/'); return p.length === 3 ?
 const dmy = s => { const p = String(s || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : ''; };
 const todayIso = () => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
 // Ghi chú fam: lưu chung cột note dạng "text [Lỗi: dd/mm/yyyy] [Bán: …] [Mua: …] [Giá: …]"
-const INFO_KEYS = { loi: 'Lỗi', ban: 'Bán', mua: 'Mua', gia: 'Giá' };
+const INFO_KEYS = { ngay: 'Ngày mua', loi: 'Lỗi', ban: 'Bán', mua: 'Mua', gia: 'Giá' };
 function parseNote(n) {
-  const o = { loi: '', ban: '', mua: '', gia: '' }; let txt = String(n || '');
-  txt = txt.replace(/\[(Lỗi|Bán|Mua|Giá):\s*([^\]]*)\]/g, (m, k, v) => { const key = Object.keys(INFO_KEYS).find(x => INFO_KEYS[x] === k); o[key] = v.trim(); return ''; });
+  const o = { ngay: '', loi: '', ban: '', mua: '', gia: '' }; let txt = String(n || '');
+  txt = txt.replace(/\[(Ngày mua|Lỗi|Bán|Mua|Giá):\s*([^\]]*)\]/g, (m, k, v) => { const key = Object.keys(INFO_KEYS).find(x => INFO_KEYS[x] === k); o[key] = v.trim(); return ''; });
   o.txt = txt.replace(/\s+/g, ' ').trim(); return o;
 }
 function buildNote(f) {
   const clean = v => String(v || '').replace(/[\[\]]/g, '').trim();
-  const tags = Object.keys(INFO_KEYS).map(k => { const v = clean(k === 'loi' ? dmy(f.loiIso) : f[k]); return v ? '[' + INFO_KEYS[k] + ': ' + v + ']' : ''; }).filter(Boolean);
+  const tags = Object.keys(INFO_KEYS).map(k => { const v = clean(k === 'loi' ? dmy(f.loiIso) : k === 'ngay' ? dmy(f.ngayIso) : f[k]); return v ? '[' + INFO_KEYS[k] + ': ' + v + ']' : ''; }).filter(Boolean);
   return [clean(f.txt), ...tags].filter(Boolean).join(' ');
 }
+const noteForm = n => { const o = parseNote(n); return { txt: o.txt, ngayIso: iso(o.ngay), loiIso: iso(o.loi), ban: o.ban, mua: o.mua, gia: o.gia }; };
+const IS_DATE = x => /^\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4}$/.test(x);
+const dIso = x => { const p = String(x).split(/[\/.-]/); return p[2] + '-' + p[1].padStart(2, '0') + '-' + p[0].padStart(2, '0'); };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const money = v => /^\d{4,}$/.test(String(v).replace(/[.,\s]/g, '')) ? Number(String(v).replace(/[.,\s]/g, '')).toLocaleString('vi-VN') + 'đ' : v;
-const OWN = 'Chủ fam GG1', MEM = 'Thành viên GG1';
-const KINDS = ['Chưa rõ', OWN, MEM, 'Chủ fam YouTube', 'FR chưa dùng', 'Khách YouTube', 'TK cấp cho khách', 'ChatGPT', 'Netflix', 'Khác'];
+const OWN = 'Chủ fam GG1', MEM = 'Thành viên GG1', OLD = 'Chủ fam GG1 cũ';
+const KINDS = ['Chưa rõ', OWN, MEM, OLD, 'Chủ fam YouTube', 'FR chưa dùng', 'Khách YouTube', 'TK cấp cho khách', 'ChatGPT', 'Netflix', 'Khác'];
 const AI_URL = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/gg-assistant';
 const lc = x => String(x || '').trim().toLowerCase();
 const blankIn = () => ({ text: '', img: '', busy: false, saving: false, err: '', note: '', src: '', kind: '', rows: [] });
@@ -406,7 +442,7 @@ function gg() {
   return {
     FULL, todayIso, pass: lsGet('thayfam_pass') || '', passInput: '', fams: [], loose: [], skus: [], max: 5, sheetUrl: '',
     loading: false, busy: false, error: '', done: '', undo: null, q: '', view: 'fam', famForm: null, otp: {},
-    KINDS, OWN, MEM, sel: '', mOpen: false, flt: 'all', tks: [], tkErr: '', tkQ: '', tkK: '', tkEd: { email0: '' }, tkCf: '', tin: blankIn(), yt: null, ytState: '',
+    KINDS, OWN, MEM, parseNote, swap: null, sel: '', mOpen: false, flt: 'all', tks: [], tkErr: '', tkQ: '', tkK: '', tkEd: { email0: '' }, tkCf: '', tin: blankIn(), yt: null, ytState: '',
     addText: '', otpLeft: 30, def: { months: 12, ctv: '', sku: '', buyIso: todayIso() }, saving: 0, seq: 0, jobs: Promise.resolve(), needLoad: false,
     init() {
       try { Object.assign(this.def, JSON.parse(lsGet('gg1_def') || '{}')); } catch (e) {}
@@ -445,22 +481,26 @@ function gg() {
     used(f) { return f.customers.length + this.shopMem(f).length; },
     dots(f) { const a = f.customers.map(c => { const k = this.stCls(c); return k === 'mute' ? 'c-shop' : k; }).concat(this.shopMem(f).map(() => 'c-shop')); if (f.status === FULL) return Array(this.max).fill('c-shop'); while (a.length < this.max) a.push(''); return a; },
     isDue(c) { return !this.isWait(c) && c.daysLeft !== null && c.daysLeft <= 7; },
+    renewDue(f) { return f.status !== 'Đã đóng' && f.renewDays !== null && f.renewDays !== undefined && f.renewDays <= 7; },
+    renewTxt(f) { const d = f.renewDays; return d < 0 ? 'quá renew ' + (-d) + 'd' : d === 0 ? 'renew hôm nay' : 'renew còn ' + d + 'd'; },
     famTags(f) {
       const b = [], w = this.pending(f).length, o = f.customers.filter(c => !this.isWait(c) && c.daysLeft !== null && c.daysLeft < 0).length, s = f.customers.filter(c => this.isDue(c) && c.daysLeft >= 0).length;
       if (f.status !== 'Hoạt động') b.push({ t: f.status, c: '' });
+      if (parseNote(f.note).loi) b.push({ t: 'chủ fam lỗi', c: 'c-bad' });
+      if (this.renewDue(f)) b.push({ t: this.renewTxt(f), c: f.renewDays < 0 ? 'c-bad' : 'c-warn' });
       if (o) b.push({ t: o + ' quá hạn', c: 'c-bad' }); if (s) b.push({ t: s + ' sắp hết hạn', c: 'c-warn' }); if (w) b.push({ t: w + ' chờ vào', c: 'c-wait' });
       if (f.status === 'Hoạt động') b.push(this.used(f) < this.max ? { t: 'trống ' + (this.max - this.used(f)), c: 'c-ok' } : { t: 'đầy', c: '' });
       if (!f.pass || !f.twofa) b.push({ t: 'thiếu ' + [!f.pass && 'pass', !f.twofa && '2FA'].filter(Boolean).join(', '), c: 'c-bad' });
       return b;
     },
-    fltFn(k) { return { all: () => true, wait: f => this.pending(f).length, due: f => f.customers.some(c => this.isDue(c)), free: f => f.status === 'Hoạt động' && this.used(f) < this.max, full: f => f.status === FULL }[k]; },
-    filters() { return [['all', 'Tất cả'], ['wait', 'Chờ vào'], ['due', 'Đến hạn'], ['free', 'Còn slot'], ['full', 'Bán full']].map(([k, l]) => ({ k, l, n: this.fams.filter(this.fltFn(k)).length })).filter(x => x.n || x.k === 'all' || x.k === this.flt); },
+    fltFn(k) { return { all: () => true, wait: f => this.pending(f).length, due: f => this.renewDue(f) || f.customers.some(c => this.isDue(c)), bad: f => !!parseNote(f.note).loi, free: f => f.status === 'Hoạt động' && this.used(f) < this.max, full: f => f.status === FULL }[k]; },
+    filters() { return [['all', 'Tất cả'], ['wait', 'Chờ vào'], ['due', 'Đến hạn'], ['bad', 'Chủ lỗi'], ['free', 'Còn slot'], ['full', 'Bán full']].map(([k, l]) => ({ k, l, n: this.fams.filter(this.fltFn(k)).length })).filter(x => x.n || x.k === 'all' || x.k === this.flt); },
     listFams() { return this.shownFams().filter(this.fltFn(this.flt)); },
     cur() { return this.fams.find(f => f.id === this.sel); },
-    curArr() { const f = this.cur(); return f && !this.famForm ? [f] : []; },
-    pick(id) { this.sel = id; this.famForm = null; this.mOpen = true; this.addText = ''; },
+    curArr() { const f = this.cur(); return f && !this.famForm && !this.swap ? [f] : []; },
+    pick(id) { this.error = ''; this.sel = id; this.famForm = null; this.swap = null; this.mOpen = true; this.addText = ''; },
     goFam(id) { this.view = 'fam'; this.q = ''; this.flt = 'all'; this.pick(id); },
-    newFam() { this.famForm = this.blankFam(); this.mOpen = true; },
+    newFam() { this.swap = null; this.famForm = this.blankFam(); this.mOpen = true; },
     pillTxt(c) { if (this.isWait(c)) return c.status; const d = c.daysLeft; return d === null ? '—' : d < 0 ? 'Quá ' + (-d) + 'd' : 'Còn ' + d + 'd'; },
     pending(f) { return f.customers.filter(c => WAIT.includes(c.status)); },
     hit(c) { const q = this.q.trim().toLowerCase(); return q.length >= 3 && (c.email.toLowerCase().includes(q) || (c.mailPhu || '').toLowerCase().includes(q)); },
@@ -547,25 +587,25 @@ function gg() {
     tkOf(email) { return this.tks.find(t => lc(t.email) === lc(email)); },
     ownerOf(email) { return this.fams.find(f => lc(f.email) === lc(email)); },
     tkAll() {
-      return this.fams.map(f => { const n = parseNote(f.note); return { key: 'f' + f.id, own: f, email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa, kind: OWN, fam: f.id, src: n.mua, note: n.txt }; })
+      return this.fams.map(f => { const n = parseNote(f.note); return { key: 'f' + f.id, own: f, email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa, kind: OWN, fam: f.id, src: n.mua, note: n.txt, buy: n.ngay, renew: f.renew }; })
         .concat(this.tks.filter(t => !this.ownerOf(t.email)).map(t => ({ ...t, key: 't' + t.email })));
     },
     tkKinds() { const m = {}; this.tkAll().forEach(t => { m[t.kind] = (m[t.kind] || 0) + 1; }); return Object.keys(m).sort((a, b) => KINDS.indexOf(a) - KINDS.indexOf(b)).map(k => ({ k, n: m[k] })); },
     tkShown() { const q = lc(this.tkQ); return this.tkAll().filter(t => (!this.tkK || t.kind === this.tkK) && (!q || [t.email, t.fam, t.src, t.note, t.mkp, t.kind].some(x => lc(x).includes(q)))); },
     srcNames() { return [...new Set(this.tkAll().map(t => t.src).filter(Boolean))].sort(); },
-    tkEdit(t) { this.tkEd = this.tkEd.email0 === t.email ? { email0: '' } : { email0: t.email, email: t.email, pass: t.pass, mkp: t.mkp, twofa: t.twofa, kind: t.kind, fam: t.fam, src: t.src, note: t.note }; },
+    tkEdit(t) { this.tkEd = this.tkEd.email0 === t.email ? { email0: '' } : { email0: t.email, email: t.email, pass: t.pass, mkp: t.mkp, twofa: t.twofa, kind: t.kind, fam: t.fam, src: t.src, note: t.note, buyIso: iso(t.buy), renewIso: iso(t.renew) }; },
     async tkPut(items) { const r = await this.api({ action: 'gg_tk', items }); const bad = (r.results || []).find(x => !x.ok); if (bad) throw new Error(bad.error || 'Không lưu được'); return r; },
     tkSaveEd() {
-      const e = this.tkEd, old = { ...this.tkOf(e.email0), replace: true }, it = { email: e.email0, pass: e.pass, mkp: e.mkp, twofa: e.twofa, kind: e.kind, fam: e.fam, src: e.src, note: e.note, replace: true };
+      const e = this.tkEd, old = { ...this.tkOf(e.email0), replace: true }, it = { email: e.email0, pass: e.pass, mkp: e.mkp, twofa: e.twofa, kind: e.kind, fam: e.fam, src: e.src, note: e.note, buy: dmy(e.buyIso), renew: dmy(e.renewIso), replace: true };
       if (it.kind === MEM) { it.fam = String(it.fam || '').trim().toUpperCase(); if (!this.fams.some(f => f.id === it.fam)) { this.error = 'Thành viên GG1 cần mã fam có thật (vd ' + ((this.fams[0] || {}).id || 'GG1') + ')'; return; } }
       this.run(() => this.tkPut([it]), '✓ Đã sửa ' + it.email, { fn: () => this.tkPut([old]), msg: '↶ ' + it.email + ' về như cũ' }).then(() => { if (!this.error) this.tkEd = { email0: '' }; });
     },
     tkDel(t) {
       if (this.tkCf !== t.email) { this.tkCf = t.email; setTimeout(() => { if (this.tkCf === t.email) this.tkCf = ''; }, 4000); return; }
-      this.tkCf = ''; this.run(() => this.tkPut([{ email: t.email, del: true }]), '✓ Đã xoá ' + t.email + ' khỏi Kho TK', { fn: () => this.tkPut([{ email: t.email, pass: t.pass, mkp: t.mkp, twofa: t.twofa, kind: t.kind, fam: t.fam, src: t.src, note: t.note, replace: true }]), msg: '↶ Đã khôi phục ' + t.email });
+      this.tkCf = ''; this.run(() => this.tkPut([{ email: t.email, del: true }]), '✓ Đã xoá ' + t.email + ' khỏi Kho TK', { fn: () => this.tkPut([{ email: t.email, pass: t.pass, mkp: t.mkp, twofa: t.twofa, kind: t.kind, fam: t.fam, src: t.src, note: t.note, buy: t.buy, renew: t.renew, replace: true }]), msg: '↶ Đã khôi phục ' + t.email });
     },
     // ---- NHẬP TK: dán chữ / ảnh → tách → tự dò tài khoản đang nằm ở đâu → gợi ý loại ----
-    openIn() { this.view = 'tkin'; this.loadYt(); this.$nextTick(() => { const el = document.getElementById('tkInTxt'); if (el) el.focus(); }); },
+    openIn() { this.view = 'tkin'; this.error = ''; this.loadYt(); this.$nextTick(() => { const el = document.getElementById('tkInTxt'); if (el) el.focus(); }); },
     async loadYt() {
       if (this.ytState === 'busy' || (this.yt && Date.now() - this._ytAt < 3e5)) return;
       this.ytState = 'busy';
@@ -599,16 +639,17 @@ function gg() {
         if (cont) { last.twofa += g.join(''); if (a >= 0) last.mkp = tok[a]; continue; }
         if (only) { last.mkp = tok[0]; continue; }
         if (a < 0) continue;
-        const rest = tok.slice(a + 1), mi = rest.findIndex(isM), mkp = mi >= 0 ? rest.splice(mi, 1)[0] : '', pass = rest.shift() || '';
+        const rest = tok.slice(a + 1), mi = rest.findIndex(isM), mkp = mi >= 0 ? rest.splice(mi, 1)[0] : '';
+        const ds = rest.filter(IS_DATE).map(dIso).sort(); for (let k = rest.length - 1; k >= 0; k--) if (IS_DATE(rest[k])) rest.splice(k, 1);
         // 2FA = cụm nhóm 4 ký tự liền nhau, hoặc 1 chuỗi base32 dài; phần còn lại là ghi chú
-        let tw = ''; const other = [];
+        const pass = rest.shift() || ''; let tw = ''; const other = [];
         if (rest.filter(g4).length >= 4) rest.forEach(x => { g4(x) ? tw += x : other.push(x); });
         else rest.forEach(x => { !tw && x.length >= 16 ? tw = x : other.push(x); });
-        out.push({ email: tok[a], pass, twofa: tw, mkp, note: other.join(' ') });
+        out.push({ email: tok[a], pass, twofa: tw, mkp, note: other.join(' '), buyIso: ds[0] || '', renewIso: ds[1] || '' });
       }
       return out;
     },
-    inSet(list) { this.tin.rows = list.map(x => ({ email: lc(x.email), pass: String(x.pass || '').trim(), twofa: lc(x.twofa).replace(/\s+/g, ''), mkp: String(x.mkp || '').trim(), note: x.note || '', src: this.tin.src, kind: 'Chưa rõ', fam: '', on: true, st: '', msg: '', bad: '', warn: '', seen: '', diff: false, over: false, kset: false, fset: false })); this.inCheck(); },
+    inSet(list) { this.tin.rows = list.map(x => ({ email: lc(x.email), pass: String(x.pass || '').trim(), twofa: lc(x.twofa).replace(/\s+/g, ''), mkp: String(x.mkp || '').trim(), note: x.note || '', buyIso: x.buyIso || '', renewIso: x.renewIso || '', src: this.tin.src, kind: 'Chưa rõ', fam: '', on: true, st: '', msg: '', bad: '', warn: '', seen: '', diff: false, over: false, kset: false, fset: false })); this.inCheck(); },
     inParse() { if (this.tin.saving || this.tin.busy) return; if (this.tin.rows.some(r => r.st === 'ok')) this.tin.rows = []; this.tin.err = ''; this.tin.note = ''; this.inSet(this.inParseText(this.tin.text)); },
     inAll(k, v) { if (k === 'kind' && !v) return; this.tin.rows.forEach(r => { if (r.st === 'ok') return; r[k] = v; if (k === 'kind') { r.kset = true; if (!r.fset) r.fam = ''; } }); this.inCheck(); },
     famOpts(r) { return r.kind === OWN ? this.fams.filter(f => lc(f.email) === lc(r.email)) : this.fams; },
@@ -629,7 +670,7 @@ function gg() {
         else if (r.kind === MEM && !this.fams.some(f => f.id === r.fam)) r.bad = 'Chọn fam cho thành viên này';
         else if (r.kind === MEM) { const f = this.fams.find(x => x.id === r.fam), inn = f.customers.some(c => lc(c.email) === e) || this.shopMem(f).some(t => lc(t.email) === e); if (!inn && this.used(f) >= this.max) r.bad = f.id + ' đã đủ ' + this.max + ' người'; }
         seen[e] = 1; if (r.bad) return;
-        const df = cur ? [['pass', r.pass], ['2FA', tw], ['mail KP', r.mkp]].filter(([k, v]) => { const o = { pass: cur.pass, '2FA': lc(cur.twofa).replace(/\s+/g, ''), 'mail KP': cur.mkp }[k]; return v && o && lc(v) !== lc(o) || (k === 'pass' && v && o && v !== o); }).map(x => x[0]) : [];
+        const df = cur ? [['pass', r.pass], ['2FA', tw], ['mail KP', r.mkp], ['ngày mua', dmy(r.buyIso)], ['renew', dmy(r.renewIso)]].filter(([k, v]) => { const o = { pass: cur.pass, '2FA': lc(cur.twofa).replace(/\s+/g, ''), 'mail KP': cur.mkp, 'ngày mua': own && r.kind === OWN ? parseNote(cur.note).ngay : cur.buy, renew: cur.renew }[k]; return v && o && lc(v) !== lc(o) || (k === 'pass' && v && o && v !== o); }).map(x => x[0]) : [];
         r.diff = df.length > 0;
         r.warn = r.diff ? df.join(', ') + ' khác bản đang lưu.' : r.kind === 'Chưa rõ' ? 'Chưa biết loại gì, nên chọn trước khi lưu' : !r.pass ? 'Thiếu pass' : !tw ? 'Chưa có 2FA' : '';
       });
@@ -661,11 +702,11 @@ function gg() {
       const ok = (r, m) => { r.st = 'ok'; r.on = false; r.msg = m; }, no = (r, m) => { r.st = 'err'; r.msg = /không hợp lệ: gg_tk|không được dùng/i.test(m) ? 'Apps Script chưa triển khai bản mới, chưa lưu được loại này' : m; };
       const drop = [];
       for (const r of list.filter(x => x.kind === OWN)) {
-        const own = this.ownerOf(r.email), tw = lc(r.twofa).replace(/\s+/g, ''), n = parseNote(own ? own.note : ''), nx = { txt: n.txt, loiIso: iso(n.loi), ban: n.ban, mua: n.mua, gia: n.gia };
+        const own = this.ownerOf(r.email), tw = lc(r.twofa).replace(/\s+/g, ''), nx = noteForm(own ? own.note : '');
         const pk = (nw, od) => nw && (!od || r.over) ? nw : (od || nw || '');
-        if (r.src && (!nx.mua || r.over)) nx.mua = r.src; if (r.note && !nx.txt.includes(r.note)) nx.txt = (nx.txt + ' ' + r.note).trim();
-        const fam = own ? { ...this.famPayload(own, own.status), pass: pk(r.pass, own.pass), mkp: pk(r.mkp, own.mkp), twofa: pk(tw, own.twofa), note: buildNote(nx) }
-          : { row: 0, id: '', email: lc(r.email), pass: r.pass, mkp: r.mkp, twofa: tw, plan: '2TB', renew: '', status: 'Hoạt động', note: buildNote(nx) };
+        if (r.src && (!nx.mua || r.over)) nx.mua = r.src; if (r.buyIso && (!nx.ngayIso || r.over)) nx.ngayIso = r.buyIso; if (r.note && !nx.txt.includes(r.note)) nx.txt = (nx.txt + ' ' + r.note).trim();
+        const fam = own ? { ...this.famPayload(own, own.status), pass: pk(r.pass, own.pass), mkp: pk(r.mkp, own.mkp), twofa: pk(tw, own.twofa), renew: pk(dmy(r.renewIso), own.renew), note: buildNote(nx) }
+          : { row: 0, id: '', email: lc(r.email), pass: r.pass, mkp: r.mkp, twofa: tw, plan: '2TB', renew: dmy(r.renewIso), status: 'Hoạt động', note: buildNote(nx) };
         r.msg = 'Đang lưu…';
         try { const x = await this.api({ action: 'gg_fam', fam }); r.fam = x.id; ok(r, own ? '✓ Đã cập nhật ' + x.id : '✓ Đã tạo ' + x.id + ', gói đang để 2TB, sửa ở Fam nếu khác'); if (this.tkOf(r.email)) drop.push({ email: lc(r.email), del: true }); } catch (e) { no(r, e.message); }
       }
@@ -673,16 +714,44 @@ function gg() {
       if (rest.length) {
         rest.forEach(r => { r.msg = 'Đang lưu…'; });
         try {
-          const x = await this.api({ action: 'gg_tk', items: rest.map(r => ({ email: lc(r.email), pass: r.pass, mkp: r.mkp, twofa: lc(r.twofa).replace(/\s+/g, ''), kind: r.kind, fam: String(r.fam || '').trim(), src: r.src.trim(), note: r.note.trim(), over: r.over })) });
+          const x = await this.api({ action: 'gg_tk', items: rest.map(r => ({ email: lc(r.email), pass: r.pass, mkp: r.mkp, twofa: lc(r.twofa).replace(/\s+/g, ''), kind: r.kind, fam: String(r.fam || '').trim(), src: r.src.trim(), note: r.note.trim(), buy: dmy(r.buyIso), renew: dmy(r.renewIso), over: r.over })) });
           rest.forEach((r, i) => { const o = (x.results || [])[i]; o && o.ok ? ok(r, o.added ? '✓ Đã thêm vào Kho TK' : '✓ Đã cập nhật trong Kho TK') : no(r, (o && o.error) || 'Không lưu được'); });
         } catch (e) { rest.forEach(r => no(r, e.message)); }
       }
       if (drop.length) { try { await this.tkPut(drop); } catch (e) {} }
       F.saving = false; await this.load();
     },
+    // ---- ĐỔI CHỦ FAM khi chủ đang dùng bị lỗi (backend gg_swap làm gọn trong 1 lần) ----
+    oldOwners(f) { return this.tks.filter(t => t.kind === OLD && t.fam === f.id); },
+    openSwap(f) {
+      this.famForm = null; this.error = ''; const n = noteForm(f.note);
+      this.swap = { id: f.id, row: f.row, oldEmail: f.email, email: '', pass: '', twofa: '', mkp: '', ngayIso: todayIso(), renewIso: '', mua: '', gia: '', loiIso: n.loiIso || todayIso(), why: '', txt: n.txt,
+        cus: f.customers.filter(c => c.row).map(c => ({ row: c.row, email: c.email, hsd: c.hsd, d: c.daysLeft, on: c.daysLeft === null || c.daysLeft >= 0 })) };
+    },
+    // email chủ mới đã có trong Kho TK thì lấy luôn pass / 2FA / nguồn đã lưu
+    swapPick(all) { const w = this.swap, t = w && this.tkOf(w.email); if (!t) return; ['pass', 'twofa', 'mkp'].forEach(k => { if (t[k] && (all || !w[k])) w[k] = t[k]; }); if (!w.mua) w.mua = t.src || ''; if (t.buy) w.ngayIso = iso(t.buy); if (t.renew && !w.renewIso) w.renewIso = iso(t.renew); },
+    async doSwap() {
+      const w = this.swap, f = this.fams.find(x => x.row === w.row), em = lc(w.email), tw = lc(w.twofa).replace(/\s+/g, '');
+      const fail = m => { this.error = m; };
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return fail('Nhập email chủ mới.');
+      if (!w.pass.trim()) return fail('Nhập pass chủ mới.');
+      if (tw && !/^[a-z2-7]{16,}$/.test(tw)) return fail('2FA sai ký tự (chỉ a-z, 2-7, từ 16 ký tự).');
+      const own = this.ownerOf(em); if (own) return fail(em + ' đang là chủ ' + own.id + '.');
+      const kh = this.fams.find(x => x.customers.some(c => lc(c.email) === em)); if (kh) return fail(em + ' đang là khách trong ' + kh.id + '.');
+      if (this.saving) return fail('Đang lưu khách mới, chờ vài giây rồi bấm lại.');
+      const o = noteForm(f.note), note = buildNote({ ...o, txt: w.txt, loiIso: '', ngayIso: w.ngayIso, mua: w.mua, gia: w.gia });
+      const oldNote = ['lỗi ' + dmy(w.loiIso) + (w.why.trim() ? ': ' + w.why.trim() : ''), o.gia && 'giá ' + money(o.gia), o.txt].filter(Boolean).join(', ');
+      this.busy = true; this.error = ''; this.done = ''; this.undo = null;
+      try {
+        const r = await this.api({ action: 'gg_swap', row: w.row, oldEmail: w.oldEmail, oldNote, oldBuy: dmy(o.ngayIso), oldSrc: o.mua, invite: w.cus.filter(x => x.on).map(x => x.row), leave: w.cus.filter(x => !x.on).map(x => x.row),
+          fam: { email: em, pass: w.pass.trim(), mkp: w.mkp.trim(), twofa: tw, renew: dmy(w.renewIso), note } });
+        this.swap = null; await this.load(); this.done = '✓ ' + r.id + ' đã đổi sang ' + em + ' · bấm Copy email mời để mời lại ' + r.invited + ' khách';
+      } catch (e) { this.error = /không hợp lệ: gg_swap|không được dùng/i.test(e.message) ? 'Chưa đổi được: Apps Script chưa triển khai bản mới.' : e.message; }
+      this.busy = false;
+    },
     // ---- fam ----
-    blankFam() { return { row: 0, id: '', email: '', pass: '', mkp: '', twofa: '', plan: '2TB', renewIso: '', status: 'Hoạt động', txt: '', loiIso: '', ban: '', mua: '', gia: '' }; },
-    editFam(f) { const n = parseNote(f.note); return { row: f.row, id: f.id, email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa, plan: f.plan, renewIso: iso(f.renew), status: f.status, txt: n.txt, loiIso: iso(n.loi), ban: n.ban, mua: n.mua, gia: n.gia }; },
+    blankFam() { return { row: 0, id: '', email: '', pass: '', mkp: '', twofa: '', plan: '2TB', renewIso: '', status: 'Hoạt động', txt: '', ngayIso: todayIso(), loiIso: '', ban: '', mua: '', gia: '' }; },
+    editFam(f) { return { row: f.row, id: f.id, email: f.email, pass: f.pass, mkp: f.mkp, twofa: f.twofa, plan: f.plan, renewIso: iso(f.renew), status: f.status, ...noteForm(f.note) }; },
     infoLine(f) {
       const n = parseNote(f.note), b = [];
       if (n.loi) b.push('<b style="color:var(--r-ink)">Lỗi ' + esc(n.loi) + '</b>');
@@ -714,7 +783,7 @@ function gg() {
       if (!f) return { ...base, desc: 'Không thấy fam này trong danh sách' };
       base.title = f.id;
       if (c.type === 'fam_info') {
-        const n = parseNote(f.note), nx = { txt: n.txt, loiIso: iso(n.loi), ban: n.ban, mua: n.mua, gia: n.gia };
+        const nx = noteForm(f.note);
         if (c.loi && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(c.loi)) nx.loiIso = iso(c.loi.split('/').map(x => x.padStart(2, '0')).join('/'));
         ['ban', 'mua'].forEach(k => { if (c[k]) nx[k] = c[k]; });
         if (c.gia) nx.gia = String(c.gia).replace(/[^\d]/g, '') || c.gia;
@@ -742,10 +811,10 @@ function gg() {
     doUndo() { const u = this.undo; if (!u) return; this.run(u.fn, u.msg); },
     // Dán 1 dòng copy từ sheet → tự tách email chủ / pass / mail khôi phục / 2FA / ngày renew
     quickFam(txt) {
-      const f = this.famForm; if (!f || !txt) return;
+      const f = this.swap || this.famForm; if (!f || !txt) return;
       let parts = String(txt).split(/\t|\||\n/).map(x => x.trim()).filter(Boolean);
       if (parts.length < 2) parts = String(txt).trim().split(/\s+/);
-      const isMail = x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x), isDate = x => /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(x);
+      const isMail = x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x);
       const isB32 = x => /^[a-z2-7]{16,}$/i.test(x.replace(/\s+/g, ''));
       const out = []; let buf = [];
       parts.forEach(x => { if (/^[a-z2-7]{4}$/i.test(x)) buf.push(x); else { if (buf.length) { out.push(buf.join(' ')); buf = []; } out.push(x); } });
@@ -755,9 +824,9 @@ function gg() {
       if (mails[1]) f.mkp = mails[1];
       const tf = rest.find(x => isB32(x) && /\s/.test(x)) || rest.find(x => isB32(x) && x.length >= 26);
       if (tf) f.twofa = tf.toLowerCase();
-      const d = rest.find(isDate); if (d) { const p = d.split('/'); f.renewIso = p[2] + '-' + p[1].padStart(2, '0') + '-' + p[0].padStart(2, '0'); }
-      const pw = rest.find(x => x !== tf && x !== d); if (pw) f.pass = pw;
-      this.done = '✓ Đã tách: ' + [f.email, f.pass && 'pass', f.mkp && 'mail KP', f.twofa && '2FA', d && 'renew'].filter(Boolean).join(' · ') + '. Kiểm tra lại rồi bấm Lưu.';
+const ds = rest.filter(IS_DATE).map(dIso).sort(), d = ds.length; if (d) f.ngayIso = ds[0]; if (d > 1) f.renewIso = ds[1];
+      const pw = rest.find(x => x !== tf && !IS_DATE(x)); if (pw) f.pass = pw;
+      this.done = '✓ Đã tách: ' + [f.email, f.pass && 'pass', f.mkp && 'mail KP', f.twofa && '2FA', d && 'ngày mua', d > 1 && 'renew'].filter(Boolean).join(' · ') + '. Kiểm tra lại rồi bấm Lưu.';
     },
     pasteSplit(e) { const t = e.clipboardData.getData('text'); if (/\t|\|/.test(t)) { e.preventDefault(); this.quickFam(t); } },
     copy(t, msg) { if (!t) { this.error = 'Chưa có dữ liệu để copy'; return; } try { navigator.clipboard.writeText(String(t)); } catch (e) {} this.flash(msg || 'Đã copy'); },
