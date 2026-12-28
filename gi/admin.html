@@ -513,7 +513,7 @@ function tab(k, silent) {
   if (k !== 'products') A.ed = {};
   if (k === 'topups') A.tpAll = null; if (k === 'orders' || k === 'report') A.ordAll = null; if (k === 'report') A.rep = null; if (k === 'customers' && !A.custLoaded) loadCustList();
   if (!silent && k !== A.tab) history.pushState(null, '', '#' + k);
-  mMenu(false); A.tab = k; if (k === 'new' && !A.wz) wzReset(); if (k === 'tele') { grpDo('get'); proDo('promo_get'); } if ((k === 'products' || k === 'sources') && !A.dv) dvLoad(); render(); window.scrollTo(0, 0); return true;
+  mMenu(false); A.tab = k; if (k === 'new' && !A.wz) wzReset(); if (k === 'tele') { grpDo('get'); proDo('promo_get'); cchDo('ctv_get'); } if ((k === 'products' || k === 'sources') && !A.dv) dvLoad(); render(); window.scrollTo(0, 0); return true;
 }
 async function reloadAll() { toast('Đang tải lại…'); await Promise.all([refresh(), dvLoad()]); }
 
@@ -561,7 +561,7 @@ async function dvDo(op, extra, msg) {   // mọi lệnh nguồn hàng: gửi →
   finally { A.dvBusy = false; render(); }
 }
 const dvLoad = () => dvDo('dv_get');
-const passBox = () => A.needPass || !localStorage.getItem('gi_tf_pass') ? `<form class="form" style="max-width:420px" onsubmit="event.preventDefault();localStorage.setItem('gi_tf_pass',$('#tfp').value);A.needPass=false;dvLoad();if(A.tab==='tele')grpDo('get')"><label class="fl">Mật khẩu Thay Fam (chỉ hỏi 1 lần trên máy này)<input class="inp" id="tfp" type="password" autocomplete="current-password" required></label><button class="btn">Mở hàng API</button></form>`
+const passBox = () => A.needPass || !localStorage.getItem('gi_tf_pass') ? `<form class="form" style="max-width:420px" onsubmit="event.preventDefault();localStorage.setItem('gi_tf_pass',$('#tfp').value);A.needPass=false;dvLoad();if(A.tab==='tele'){grpDo('get');cchDo('ctv_get')}"><label class="fl">Mật khẩu Thay Fam (chỉ hỏi 1 lần trên máy này)<input class="inp" id="tfp" type="password" autocomplete="current-password" required></label><button class="btn">Mở hàng API</button></form>`
   : A.dvErr ? `<div class="note bad">${esc(A.dvErr)} <button class="btn sm" onclick="dvLoad()">Thử lại</button></div>` : !A.dv ? '<p class="sub">Đang tải hàng từ các nguồn…</p>' : '';
 
 // ================= SẢN PHẨM & GIÁ: 1 bảng cho hàng tự bán + mọi nguồn =================
@@ -733,6 +733,14 @@ async function dupPick(g, pick) {
 
 // ================= ĐĂNG TELEGRAM =================
 async function grpDo(op, extra, msg) { if (A.grpBusy) return false; A.grpBusy = true; let ok = false; try { A.grp = await api(GRP_API, op, extra); A.grpErr = ''; ok = true; if (msg) toast(A.grp.note || msg); } catch (e) { if (op === 'get') A.grpErr = e.message; else toast('Lỗi: ' + e.message); } A.grpBusy = false; if (A.tab === 'tele') render(); return ok; }
+// Kênh CTV: 1 tin bảng giá do bot CTV đăng và tự sửa khi giá / tồn đổi (shop-group ctv_get, ctv_post)
+async function cchDo(op) { try { A.cch = await api(GRP_API, op); A.cchErr = ''; if (op !== 'ctv_get') toast(A.cch.note || 'Đã đăng lên kênh CTV'); } catch (e) { if (op === 'ctv_get') A.cchErr = e.message === 'op?' ? 'Function shop-group chưa cập nhật, bấm Deploy updates trên Supabase.' : e.message; else toast('Lỗi: ' + e.message); } if (A.tab === 'tele') render(); }
+function cchSend() { const c = A.cch; if (confirm(`Đăng bảng giá CTV lên ${c.chat}?\nAi vào được kênh cũng thấy các giá này.`)) cchDo('ctv_post'); }
+function vCch() {
+  const c = A.cch; if (!c) return A.cchErr ? `<div class="note bad">Kênh CTV: ${esc(A.cchErr)} <button class="btn sm" onclick="cchDo('ctv_get')">Thử lại</button></div>` : '';
+  const st = !c.can ? `<span style="color:var(--bad)">${esc(c.bot)} chưa đăng được: ${esc(c.why)}</span>` : c.err ? `<span style="color:var(--bad)">${esc(c.err)}</span>` : c.live ? `Đang ghim ${c.n} món. Giá, tồn đổi thì tin tự sửa, không báo thêm.` : `Chưa đăng. ${c.n} món còn hàng và đã có lời.`;
+  return `<section class="acard"><div class="hd"><div><b>Kênh CTV: bảng giá</b> <a href="https://t.me/${esc(c.chat.slice(1))}" target="_blank" rel="noopener">${esc(c.chat)}</a><br><small>${st}</small></div><button class="btn sm ${c.live ? '' : 'pri'}" ${c.can && c.n ? '' : 'disabled'} onclick="cchSend()">${c.live || c.err ? 'Đăng lại' : 'Đăng'}</button></div><details style="margin-top:8px" ${A.cchO ? 'open' : ''} ontoggle="A.cchO=this.open"><summary>Xem trước</summary><div style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin-top:8px">${c.text}</div></details></section>`;
+}
 async function proDo(op, extra, msg) { try { A.pro = await api(DV_API, op, extra); if (msg) toast(msg); } catch (e) { if (op !== 'promo_get') toast('Lỗi: ' + e.message); } if (A.tab === 'tele') render(); }
 function vPro() {   // giới thiệu shop trên bot khách: 2 công tắc + số liệu 14 ngày
   const p = A.pro; if (!p || !p.sum) return ''; const s = p.sum, n = k => s[k] || 0;
@@ -797,6 +805,7 @@ function vTele() {
   const p = PM(); p.items = p.items.filter(x => pmIt(x.id)); setTimeout(pmPrev);
   const q = words2(A.gQ), on = id => p.items.some(x => x.id === id), l = g.items.filter(i => !q || words2(i.name + ' ' + i.nm).includes(q)), run = g.promos.filter(x => !x.done), old = g.promos.filter(x => x.done || !x.end), day = t => pmDm(new Date(t + 7 * 36e5).toISOString().slice(0, 10));
   return (g.bot ? '' : '<div class="note bad">Chưa có bot nào đăng được vào kênh</div>') + (g.err ? `<div class="note bad">${esc(g.err)}</div>` : '')
+    + vCch()
     + run.filter(x => x.end).map(x => `<section class="acard"><div class="hd"><div><b>${esc(x.title)}</b> <span class="tag st-ok">đang chạy, hết ${day(x.end)}</span></div><button class="btn sm" onclick="pmEnd('${x.id}')">Kết thúc sớm</button></div>${x.items.map(i => `<div class="hrow"><span>${esc(i.nm)}</span><span class="mono">${i.price < i.old ? `<s class="mute">${vnd(i.old)}</s> ` : ''}${vnd(i.price)}</span></div>`).join('')}</section>`).join('')
     + `<div class="split"><section class="pane"><div class="ph"><b>Bài mới</b></div>
       <div class="f2"><label class="fl">Tiêu đề<input class="inp" id="pm-ti" maxlength="40" value="${esc(p.title)}" oninput="pmSet('title',this.value)"></label><label class="fl">Hết ngày<input class="inp" type="date" min="${pmIso(0)}" max="${pmIso(90)}" value="${p.end}" oninput="pmSet('end',this.value)"></label></div>

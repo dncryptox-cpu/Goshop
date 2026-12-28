@@ -3,13 +3,14 @@
 // - Tin ghim "Shop có gì?": nút từng món mở bot bán hàng; cron tự đổi nút khi gói hết hàng / ngừng bán.
 // Tắt "Verify JWT". Secrets dùng chung: CUS_BOT_TOKEN, TG_BOT_TOKEN, TF_PASS. Đọc hàng từ desk_docs (dv_cache, dv_cfg, gi_cat) do desk-bot cập nhật mỗi 10 phút.
 // Gọi: cron {op:"tick"} kèm header x-key (desk_docs grp_key) · admin GI {pass, op}
-// desk_docs settings: grp_cfg {chat} · grp_state {pr, drops, menu} (desk-bot đọc drops để báo khách bấm 🔔) · grp_promo {list}
+// desk_docs settings: grp_cfg {chat} · grp_state {pr, drops, menu} (desk-bot đọc drops để báo khách bấm 🔔) · grp_promo {list} · ctv_ch {chat, msg, txt}
+// - Kênh CTV (@khohanggoshop): 1 tin ghim bảng giá CTV do bot CTV đăng khi DNC bấm; cron sửa chính tin đó khi giá / tồn đổi, không đăng bài mới.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default);
 const OWNER_EMAIL = (Deno.env.get("DESK_OWNER_EMAIL") || "dncryptox@gmail.com").toLowerCase();
 const CORS = { "Access-Control-Allow-Origin": "https://godnc.com", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "content-type" };
-const CUS = Deno.env.get("CUS_BOT_TOKEN") || "", DESK = Deno.env.get("TG_BOT_TOKEN") || "";
+const CUS = Deno.env.get("CUS_BOT_TOKEN") || "", DESK = Deno.env.get("TG_BOT_TOKEN") || "", CTV = Deno.env.get("CTV_BOT_TOKEN") || "";
 
 type State = { pr: Record<string, { p: number; a: number; np: boolean }>; drops: { t: number; id: string; old: number }[]; menu?: { id: number; to: string | number; kb: string }; err?: string; at?: number };
 type Item = { id: string; name: string; nm: string; g: string; price: number; cost: number | null; ctv: number | null; stock: number | null; gv?: string; pid?: string };
@@ -229,6 +230,54 @@ async function brand() {
   return out;
 }
 
+/* ---------- kênh CTV: 1 tin bảng giá, tự sửa ---------- */
+type CtvCh = { chat: string; msg?: number; txt?: string; err?: string };
+const ctvCh = async (): Promise<CtvCh> => ({ chat: "@khohanggoshop", ...(await get<Partial<CtvCh>>("ctv_ch", {})) });
+const kd = (n: number) => n % 1000 ? money(n) : `${(n / 1000).toLocaleString("vi-VN")}k`;
+/* đúng món + đúng giá mà CTV thấy trong bot: hàng nguồn chưa đặt lời CTV thì không bán, hàng tự bán chưa có giá CTV thì theo giá lẻ */
+function ctvText(all: Item[], bot: string, min: number) {
+  const l = all.map((i) => ({ ...i, c: i.ctv || i.price })).filter((i) => i.stock !== 0 && !(i.cost != null && i.c <= i.cost));
+  const k = (g: string) => (GROUP.findIndex((x) => x[1] === g) + 100) % 100, gs = [...new Set(l.map((i) => i.g))].sort((a, b) => k(a) - k(b));
+  const head = `📦 <b>Kho hàng CTV</b>\nBấm tên món để mua trong bot, có sẵn thì giao ngay.${min > 0 ? `\nGiá CTV tự mở khi nạp ví từ ${kd(min)}.` : ""}`, out = [head]; let len = 200, cut = 0;
+  for (const g of gs) {
+    const rows: string[] = [];
+    for (const i of l.filter((x) => x.g === g).sort((a, b) => a.c - b.c)) {
+      const tail = ` · <b>${kd(i.c)}</b>${i.stock != null ? ` · còn ${i.stock}` : ""}`; len += i.nm.length + tail.length + 3;
+      if (len > 3700) { cut++; continue; }
+      rows.push(`<a href="${link(bot, i.id)}">${esc(i.nm)}</a>${tail}`);
+    }
+    if (rows.length) { out.push(`<b>${esc(g)}</b>\n${rows.join("\n")}`); len += g.length + 2; }
+  }
+  if (cut) out.push(`Còn ${cut} món nữa, xem trong bot.`);
+  return { text: out.join("\n\n"), n: l.length - cut };
+}
+async function ctvInfo(all?: Item[]) {
+  if (!CTV) throw new Say("thiếu CTV_BOT_TOKEN");
+  const ch = await ctvCh(), me = await tg(CTV, "getMe", {}); if (!me.ok) throw new Say("bot CTV: " + me.description);
+  const min = (await get<{ min?: number }>("ctv_cfg", {})).min ?? 200000, bot = me.result.username as string, t = ctvText(all || await items(), bot, min);
+  return { ch, bot, id: me.result.id as number, ...t, body: { text: t.text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: "🛒 Mở bot CTV", url: `https://t.me/${bot}?start=shop_f`, style: "success" }]] } } };
+}
+async function ctvView() {
+  const x = await ctvInfo(), m = await tg(CTV, "getChatMember", { chat_id: x.ch.chat, user_id: x.id });
+  const can = m.ok && m.result.status === "administrator" && !!m.result.can_post_messages;
+  return { ok: true, chat: x.ch.chat, bot: "@" + x.bot, can, why: can ? "" : m.ok ? "bot chưa là admin có quyền đăng bài" : String(m.description), pin: !!m.result?.can_edit_messages, live: !!x.ch.msg, err: x.ch.err || "", n: x.n, text: x.text };
+}
+async function ctvPost() {
+  const x = await ctvInfo(); if (!x.n) throw new Say("không có món nào để đăng");
+  const r = await tg(CTV, "sendMessage", { chat_id: x.ch.chat, ...x.body }); if (!r.ok) throw new Say("Telegram: " + r.description);
+  const old = x.ch.msg; await put("ctv_ch", { chat: x.ch.chat, msg: r.result.message_id, txt: x.text });
+  const pin = await tg(CTV, "pinChatMessage", { chat_id: x.ch.chat, message_id: r.result.message_id, disable_notification: true });
+  if (old) await tg(CTV, "deleteMessage", { chat_id: x.ch.chat, message_id: old });   // chỉ xoá bảng giá cũ do chính chỗ này đăng
+  return pin.ok ? "" : "Đã đăng nhưng chưa ghim được, cấp thêm quyền Sửa tin nhắn cho bot hoặc ghim tay";
+}
+async function ctvTick(all: Item[]) {
+  if (!CTV || !all.length) return; const ch = await ctvCh(); if (!ch.msg) return;
+  const x = await ctvInfo(all); if (!x.n || x.text === ch.txt) return;
+  const r = await tg(CTV, "editMessageText", { chat_id: ch.chat, message_id: ch.msg, ...x.body });
+  if (r.ok || /not modified/i.test(r.description)) await put("ctv_ch", { chat: ch.chat, msg: ch.msg, txt: x.text });
+  else if (/not found|can't be edited/i.test(r.description)) await put("ctv_ch", { chat: ch.chat, err: "bảng giá trên kênh đã bị xoá, bấm Đăng lại" });
+}
+
 /* cron 10 phút: hết hạn thì trả giá · giữ đúng giá đã hứa khi nguồn đổi giá · ghi món giảm giá cho desk-bot · đổi nút tin ghim */
 async function tick() {
   const errs: string[] = [];
@@ -253,6 +302,7 @@ async function tick() {
     const b = await bots(await chatOf()), kb = menuKb(list, b.shop), j = JSON.stringify(kb);
     if (j !== s.menu.kb) { const r = b.token ? await tg(b.token, "editMessageReplyMarkup", { chat_id: s.menu.to, message_id: s.menu.id, reply_markup: kb }) : { ok: false, description: "không có bot" }; if (r.ok || /not modified/.test(r.description)) s.menu.kb = j; else if (/not found|can't be edited/i.test(r.description)) s.menu = undefined; }
   }
+  try { await ctvTick(list); } catch (e) { errs.push("kênh CTV: " + (e as Error).message); }
   s.err = errs.join(" · "); s.at = Date.now(); await put("grp_state", s);
   return { ok: true, err: s.err };
 }
@@ -277,6 +327,8 @@ Deno.serve(async (req) => {
     if (b.op === "redraw") { await redraw(b); return J({ ok: true }); }
     if (!admin) return J({ ok: false, error: "Chỉ admin" }, 403);
     if (b.op === "promo") { await promoPost(b); return J(await view()); }
+    if (b.op === "ctv_get") return J(await ctvView());
+    if (b.op === "ctv_post") { const note = await ctvPost(); return J({ ...(await ctvView()), note }); }
     if (b.op === "end") { await promoEnd(String(b.id || "")); return J(await view()); }
     return J({ ok: false, error: "op?" });
   } catch (e) { if (e instanceof Say) return J({ ok: false, error: e.message }); console.error(e); return J({ ok: false, error: (e as Error).message }, 500); }
