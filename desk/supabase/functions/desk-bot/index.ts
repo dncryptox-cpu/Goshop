@@ -1,6 +1,6 @@
 // DNC Desk — Edge Function "desk-bot": nhận MỌI tin nhắn của @goshopassistantbot và lưu vào bảng desk_inbox.
 // Webhook Telegram trỏ thẳng vào đây (luôn trả 200 → Telegram không bao giờ kẹt hàng đợi).
-// Tắt "Verify JWT" cho function này. Secrets: TG_BOT_TOKEN, TG_SECRET, GEMINI_API_KEY (tuỳ chọn: TG_CHAT_ID, DESK_USER_ID, GEMINI_MODEL, TF_PASS, ANTHROPIC_API_KEY, ANTHROPIC_MODEL, CUS_AI_MODEL)
+// Tắt "Verify JWT" cho function này. Secrets: TG_BOT_TOKEN, TG_SECRET, GEMINI_API_KEY (tuỳ chọn: CUS_BOT_TOKEN, CTV_BOT_TOKEN, TG_CHAT_ID, DESK_USER_ID, GEMINI_MODEL, TF_PASS, ANTHROPIC_API_KEY, ANTHROPIC_MODEL, CUS_AI_MODEL)
 // Cài webhook 1 lần: mở  https://<project>.supabase.co/functions/v1/desk-bot?setup=<TG_SECRET>
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
@@ -962,8 +962,17 @@ async function ghCallback(q: any, bid: string, i: number, a: string) {
    Không lộ RN, mail fam, CTV, tên shop. Chỉ phục vụ khách CTV Dnc. */
 const CUS_TOKEN = Deno.env.get("CUS_BOT_TOKEN") || "";
 const CUS_FROM = "Khách lẻ";
+/* BOT CTV (bot thứ 2, token CTV_BOT_TOKEN, webhook ?ctv=1): chạy chung toàn bộ luồng bot khách, chung kho, chung ví.
+   Chat bên bot CTV được ghi là 1e15 + Telegram ID → đơn, tin nhắn, báo giao tự đi đúng bot; ví + quyền CTV tính theo ID thật (realChat).
+   Vào bot CTV là tự thành CTV khi tổng tiền nạp ví đạt mức tối thiểu (ctv_cfg.min, 0 = mở giá ngay). DNC chỉnh bằng /ctvbot trên @goshopassistantbot. */
+const CTV_TOKEN = Deno.env.get("CTV_BOT_TOKEN") || "";
+const CTV_BASE = 1e15;
+const isCtvChat = (c: unknown) => Number(c) >= CTV_BASE;
+const realChat = (c: number | string) => isCtvChat(c) ? String(Number(c) - CTV_BASE) : String(c);
 const ctg = async (method: string, body: Record<string, unknown>) => {
-  const r = await tg(method, body, CUS_TOKEN);
+  const viaCtv = isCtvChat(body.chat_id) || String(body.callback_query_id || "").startsWith("c");
+  const out = !viaCtv ? body : body.chat_id != null ? { ...body, chat_id: Number(realChat(body.chat_id as number)) } : { ...body, callback_query_id: String(body.callback_query_id).slice(1) };
+  const r = await tg(method, out, viaCtv ? CTV_TOKEN : CUS_TOKEN);
   if (r?.ok && (method === "sendMessage" || method === "sendPhoto") && body.chat_id) clog(body.chat_id as number, "out", String(body.text || body.caption || "[ảnh]")).catch(() => {});
   return r;
 };
@@ -1148,7 +1157,7 @@ const DV_API = "https://canboso.com/api/v2/telegram-buyer";
    Mã SP trong hệ thống (productId): nguồn dv giữ mã gốc; nguồn khác = "<nguồn>_<mã>"; mã gốc bên nguồn nằm ở rid.
    Mỗi nguồn 1 kiểu API: "canboso" (cùng nền tảng với Đức Vinh, chỉ cần khoá) hoặc "json" (API bất kỳ, khai báo bằng spec — xem desk/NGUON-HANG.md). */
 type Sup = { id: string; name: string; type: "canboso" | "json"; base?: string; on: boolean; markup: number; ctvMarkup: number; low: number; spec?: any };
-type DvCfg = { on: boolean; markup: number; ctvMarkup: number; low: number; ctv: { chat: string; name: string }[]; hide: string[]; show: string[]; sups: Sup[]; over: Record<string, { m?: number; c?: number }>; pick?: Record<string, string>; supN?: number };   // pick: nhóm trùng chọn bên bán; over: cộng thêm riêng từng SP (m = khách lẻ, c = CTV); hide: món dv đã ẩn; show: món nguồn khác đã bật bán
+type DvCfg = { on: boolean; markup: number; ctvMarkup: number; low: number; ctv: { chat: string; name: string }[]; hide: string[]; show: string[]; sups: Sup[]; over: Record<string, { m?: number; c?: number }>; pick?: Record<string, string>; supN?: number; ctvNo?: string[] };   // ctvNo: người DNC đã bỏ CTV bằng tay; pick: nhóm trùng chọn bên bán; over: cộng thêm riêng từng SP (m = khách lẻ, c = CTV); hide: món dv đã ẩn; show: món nguồn khác đã bật bán
 const DV_DEF: DvCfg = { on: false, markup: 0, ctvMarkup: 0, low: 300000, ctv: [], hide: [], show: [], sups: [], over: {} };
 type DvProd = { productId: string; rid?: string; sup?: string; name: string; description?: string; productType: string; price: { amount: number }; availability?: { available: number | null } };
 type DvAcc = { user?: string; password?: string; verifyEmail?: string; expiryText?: string; otherInfo?: string };
@@ -1293,7 +1302,20 @@ const dvGid = (g: string) => "dv" + (noAcc(g).replace(/[^a-z0-9]/g, "").slice(0,
 const dvLabel = (n: string) => n.replace(/bảo hành/gi, "BH").replace(/\s+/g, " ").trim().slice(0, 48);
 // mô tả của ĐV: bỏ dòng có tên / liên hệ bên cung cấp
 const dvDesc = (d = "") => (supRe ? d.replace(supRe, "") : d).split("\n").filter((l) => !/đức vinh|duc vinh|canboso|t\.me|@\w|zalo|liên hệ|lien he|hotline|admin|inbox/i.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 900);
-const dvIsCtv = (dv: DvCfg, chat?: number | string) => chat != null && dv.ctv.some((c) => c.chat === String(chat));
+const dvIsCtv = (dv: DvCfg, chat?: number | string) => chat != null && dv.ctv.some((c) => c.chat === realChat(chat));
+/* bot CTV: nạp ví đủ mức thì tự mở giá CTV. Người DNC đã bỏ CTV bằng tay (ctvNo) thì không tự mở lại */
+const ctvMin = async () => { const m = (await docGet<{ min?: number }>("ctv_cfg", {})).min; return m == null ? 200000 : m; };
+async function ctvTry(chat: number, name = ""): Promise<{ on: boolean; fresh: boolean; left: number }> {
+  const id = realChat(chat), dv0 = await dvCfg();
+  if (dvIsCtv(dv0, id)) return { on: true, fresh: false, left: 0 };
+  const min = await ctvMin(), sum = (await walGet(id)).log.reduce((a, l) => a + (l.a > 0 && !/^Hoàn/.test(l.why) ? l.a : 0), 0);
+  if ((dv0.ctvNo || []).includes(id)) return { on: false, fresh: false, left: -1 };
+  if (sum < min) return { on: false, fresh: false, left: min - sum };
+  dv0.ctv.push({ chat: id, name: name.slice(0, 60) }); await docPut("dv_cfg", dv0);
+  await say(`👑 <b>CTV mới (tự động)</b>: ${esc(name || id)} · đã nạp ${money(sum)}\nXem trò chuyện: /lich_${chat}`).catch(() => {});
+  return { on: true, fresh: true, left: 0 };
+}
+const ctvNote = async (chat: number) => { const t = await ctvTry(chat); return t.on ? "👑 Bạn đang xem <b>giá CTV</b>." : t.left < 0 ? "" : `Bạn đang xem giá lẻ. Nạp ví thêm <b>${money(t.left)}</b> là tự mở giá CTV, không cần chờ duyệt. Tiền nạp dùng để mua hàng.`; };
 /* thêm hàng ĐV vào danh mục bot (giá theo người xem: khách lẻ / CTV) */
 async function dvAdd(cfg: CusCfg, chat?: number | string) {
   const dv = await dvCfg(); if (!supAll(dv).some((x) => x.on)) return;
@@ -1301,6 +1323,7 @@ async function dvAdd(cfg: CusCfg, chat?: number | string) {
   cfg.ctv = isCtv;
   for (const p of await dvProducts()) {
     if (!dvSells(dv, p.productId)) continue;
+    if (isCtvChat(chat) && dvAddOf(dv, p.productId, isCtv) <= 0) continue;   // bot CTV: món chưa đặt lời thì không bán
     const g = dvGroup(p.name), gid = dvGid(g), cap = p.productType === "account", price = Math.round(p.price.amount + dvAddOf(dv, p.productId, isCtv)), stock = p.availability?.available ?? null;
     if (!groups.has(gid)) groups.set(gid, { id: gid, name: g, vars: [], dv: true });
     groups.get(gid)!.vars.push({ id: p.productId, label: dvLabel(p.name), months: 0, type: cap ? "cap" : "cc", price, stock });
@@ -1495,9 +1518,9 @@ async function giRun(): Promise<{ n: number; err?: string }> {
    Mỗi khách 1 bản ghi cuswal_<chat>; tổng hợp số dư ở cus_walsum để tab Bot khách hiện. */
 type Wal = { bal: number; log: { t: number; a: number; why: string }[] };
 const walQ: Record<string, Promise<unknown>> = {};
-async function walGet(chat: number | string): Promise<Wal> { const w = await docGet<Wal>("cuswal_" + chat, { bal: 0, log: [] }); w.log ||= []; w.bal = +w.bal || 0; return w; }
+async function walGet(chat: number | string): Promise<Wal> { const w = await docGet<Wal>("cuswal_" + realChat(chat), { bal: 0, log: [] }); w.log ||= []; w.bal = +w.bal || 0; return w; }
 function walAdd(chat: number | string, amt: number, why: string): Promise<{ ok: boolean; bal: number }> {
-  const key = String(chat);
+  const key = realChat(chat);   // ví theo người: bot khách và bot CTV chung 1 ví
   const run = async () => {
     const w = await walGet(key);
     if (amt < 0 && w.bal + amt < 0) return { ok: false, bal: w.bal };
@@ -1550,7 +1573,7 @@ function normPhone(s: string) {
   if (d.startsWith("+84")) d = "0" + d.slice(3); else if (d.startsWith("84") && d.length === 11) d = "0" + d.slice(2);
   return /^0[35789]\d{8}$/.test(d) ? d : "";
 }
-const whoOf = (o: CusOrder) => `${esc(o.name || "Telegram")}${o.user && !String(o.name || "").includes("@" + o.user) ? ` (@${esc(o.user)})` : ""} · Zalo <b>${esc(o.zalo || "chưa có")}</b>`;
+const whoOf = (o: CusOrder) => `${esc(o.name || "Telegram")}${o.user && !String(o.name || "").includes("@" + o.user) ? ` (@${esc(o.user)})` : ""} · Zalo <b>${esc(o.zalo || "chưa có")}</b>${isCtvChat(o.chat) ? " · 👑 bot CTV" : ""}`;
 function touchUser(doc: CusDoc, chat: number, from: any) {
   const u = doc.users[String(chat)] ||= { name: "", at: Date.now(), first: Date.now() };
   u.name = nameOf(from) || u.name; u.user = from?.username || u.user; u.at = Date.now();
@@ -1716,7 +1739,7 @@ async function cusCallback(q: any) {
     return;
   }
   if (a === "km") return promoToggle(cfg, chat, x !== "off");
-  if (a === "buy") { if (x === "i") await prCount("shop"); if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu") + (cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), prodKb(cfg)); }
+  if (a === "buy") { if (x === "i") await prCount("shop"); if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé."); return show(T(cfg, "sell_menu") + (isCtvChat(chat) ? "\n" + await ctvNote(chat) : cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), prodKb(cfg)); }
   if (a === "g") { const d = cusProd(cfg, x); if (!d) return csay(chat, "Sản phẩm này không còn bán."); return show(d.text, d.kb); }
   if (a === "p") {
     if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.");
@@ -1794,6 +1817,7 @@ async function cusMarkPaid(cfg: CusCfg, doc: CusDoc, x: string, auto: boolean, v
     const amt = o.got || o.price, w = await walAdd(o.chat, amt, "Nạp " + x);
     o.st = "done"; await cusPut(doc);
     await csay(chat, `✅ Đã nạp <b>${money(amt)}</b> vào ví (đơn ${esc(x)}).\n💰 Số dư: <b>${money(w.bal)}</b>\n\nGiờ mua hàng bấm <b>Trả bằng ví</b> là nhận ngay.`, cusMenu(cfg));
+    if (isCtvChat(chat)) { const t = await ctvTry(chat, o.name); if (t.fresh) await csay(chat, "👑 <b>Đã mở giá CTV</b> cho bạn. Bấm 🛒 Mua hàng để xem giá mới."); else if (t.left > 0) await csay(chat, await ctvNote(chat)); }
     await say(`💰 <b>Nạp ví</b> +${money(amt)} · đơn ${esc(x)} (${esc(how)})\nKhách: ${whoOf(o)} · số dư ${money(w.bal)}`);
     return;
   }
@@ -2620,7 +2644,7 @@ async function cusHandle(u: any) {
       const d = cusDetail(cfg, pk); return csay(chat, d.text, { reply_markup: d.kb });
     } }
   if ((!text && !m.photo?.length) || /^\/(start|help)\b/i.test(text)) return cusIntro(cfg, chat);
-  if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu") + (cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), { reply_markup: prodKb(cfg) }); }
+  if (/^\/?(mua|buy)\b/i.test(text) || text === "🛒 Mua hàng") { if (!sellReady(cfg)) return csay(chat, "Hiện chưa mở bán qua bot, bạn nhắn người bán nhé.", startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return csay(chat, T(cfg, "sell_menu") + (isCtvChat(chat) ? "\n" + await ctvNote(chat) : cfg.ctv ? "\n<i>👑 Bạn đang xem giá CTV.</i>" : ""), { reply_markup: prodKb(cfg) }); }
   if (/^\/don\b/i.test(text) || text === "📋 Đơn của tôi") return cusOrders(cfg, await cusGet(), chat);
   if (text === "💬 Hỗ trợ") return csay(chat, T(cfg, "support"), startKb);
   if (text === "💰 Ví" || /^\/vi\b/i.test(text)) { if (!sellReady(cfg)) return csay(chat, T(cfg, "support"), startKb); const d0 = await cusGet(); delete d0.state[String(chat)]; await cusPut(d0); return walShow(cfg, chat); }
@@ -2732,8 +2756,8 @@ Hôm nay: ${d}.`;
   const msgs: { role: string; content: string }[] = log.slice(-12).map((l) => ({ role: l.d === "in" ? "user" : "assistant", content: l.x.split("\n").filter((ln) => !ln.trim().startsWith("🤖")).join("\n").trim() || "…" }));
   let img: any = null;
   if (photo) try {
-    const f = await ctg("getFile", { file_id: photo.file_id });
-    if (f.ok) { const b = new Uint8Array(await (await fetch(`https://api.telegram.org/file/bot${CUS_TOKEN}/${f.result.file_path}`)).arrayBuffer()); if (b.length < 4.5e6) img = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: encodeBase64(b) } }; }
+    const tk = isCtvChat(chat) ? CTV_TOKEN : CUS_TOKEN, f = await tg("getFile", { file_id: photo.file_id }, tk);
+    if (f.ok) { const b = new Uint8Array(await (await fetch(`https://api.telegram.org/file/bot${tk}/${f.result.file_path}`)).arrayBuffer()); if (b.length < 4.5e6) img = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: encodeBase64(b) } }; }
   } catch (e) { console.error("cus ai img", (e as Error).message); }
   msgs.push({ role: "user", content: (text || "(khách gửi ảnh)").slice(0, 1500) });
   for (let i = msgs.length - 1; i > 0; i--) if (msgs[i].role === msgs[i - 1].role) { msgs[i - 1].content += "\n" + msgs[i].content; msgs.splice(i, 1); }
@@ -2975,6 +2999,13 @@ const promoRow = async () => [{ text: "📣 Kênh khuyến mãi", url: await chU
 async function cusIntro(cfg: CusCfg, chat: number) {
   const names = (cfg.sell.catalog || []).filter((pr) => pr.on !== false && cfg.sell.packs.some((p) => p.prod === pr.id && p.price > 0 && inStock(p))).map((pr) => pr.name.replace(/\s+(premium|plus|pro)$/i, "")).sort((a, b) => pickRank(a) - pickRank(b));
   const uniq = names.filter((n, i) => names.findIndex((x) => x.toLowerCase() === n.toLowerCase()) === i);
+  if (isCtvChat(chat)) {
+    await ctvTry(chat);
+    const c2 = await cusCfg(chat);   // vừa đủ điều kiện → đọc lại theo giá CTV
+    await csay(chat, `👑 <b>Bot dành cho CTV</b>\n\n1. Nạp ví ở nút 💰 Ví\n2. Bấm 🛒 Mua hàng, chọn món, bấm <b>Trả bằng ví</b>\n3. Hàng có sẵn bot giao ngay tại đây; hàng nâng cấp thì gửi email, xong bot báo\n\n${await ctvNote(chat)}`, cusMenu(c2));
+    if (sellReady(c2)) await csay(chat, T(c2, "sell_menu"), { reply_markup: prodKb(c2) });
+    return;
+  }
   if (!sellReady(cfg) || !uniq.length) return csay(chat, T(cfg, "intro", { hang: "YouTube Premium, ChatGPT, CapCut" }), cusMenu(cfg));
   await csay(chat, T(cfg, "intro", { hang: uniq.slice(0, 7).join(", ") + (uniq.length > 7 ? "…" : "") }), cusMenu(cfg));
   await csay(chat, T(cfg, "intro_pick"), { reply_markup: { inline_keyboard: [...pickRows(cfg), [{ text: "🛒 Xem tất cả hàng & giá", callback_data: "buy:i" }], await promoRow()] } });
@@ -2985,7 +3016,7 @@ async function gsay(cfg: CusCfg, chat: number, text: string, extra: Record<strin
   let foot = "";
   try {
     const d = await prGet();
-    if (d.foot && sellReady(cfg) && Date.now() - (d.seen[String(chat)] || 0) >= FOOT_GAP) {
+    if (d.foot && !isCtvChat(chat) && sellReady(cfg) && Date.now() - (d.seen[String(chat)] || 0) >= FOOT_GAP) {
       const busy = Object.entries((await cusGet()).subs).some(([e, x]) => e !== email && x.chat === chat && x.pending && (x.kind || "report") === "report");
       if (!busy) foot = `\n\n<i>${T(cfg, "promo_foot").replace("{xem}", `<a href="https://t.me/${CUS_USER}?start=shop_f">xem giá</a>`).replace("{kenh}", `<a href="${await chUrl()}">kênh Goshop</a>`)}</i>`;
     }
@@ -3011,7 +3042,7 @@ async function promoPush() {
   const drops = ((await docGet<{ drops?: { t: number; id: string; old: number }[] }>("grp_state", {})).drops || []).filter((x) => Date.now() - x.t < 14 * 864e5);
   if (!drops.length || Date.now() - Math.max(...drops.map((x) => x.t)) < 3600e3) return;
   const cfg = await cusCfg(), dv = await dvCfg(); if (!sellReady(cfg)) return;
-  for (const [k, u] of Object.entries(d.sub).filter(([k, u]) => Date.now() - (u.sent || 0) >= PUSH_GAP && !dvIsCtv(dv, k)).slice(0, 40)) {
+  for (const [k, u] of Object.entries(d.sub).filter(([k, u]) => Date.now() - (u.sent || 0) >= PUSH_GAP && !dvIsCtv(dv, k) && !isCtvChat(k)).slice(0, 40)) {
     const best = new Map<string, { p: CusPack; old: number }>();   // giá phải còn thấp hơn giá cũ và còn hàng lúc gửi
     for (const x of drops) if (x.t > (u.sent || u.at)) { const p = cfg.sell.packs.find((z) => z.id === x.id); if (p && p.price > 0 && p.price < x.old && inStock(p)) best.set(x.id, { p, old: Math.max(x.old, best.get(x.id)?.old || 0) }); }
     const l = [...best.values()].sort((a, b) => (b.old - b.p.price) / b.old - (a.old - a.p.price) / a.old).slice(0, 5); if (!l.length) continue;
@@ -3031,10 +3062,15 @@ function restockText(cfg: CusCfg, p: CusPack, added: number | null, extra = "") 
   const v: Record<string, string> = { goi: p.name, them: String(added ?? ""), ton: String(p.stock ?? ""), gia: money(p.price) };
   return esc(raw).replace(/\{(\w+)\}/g, (m, k) => (k in v ? `<b>${esc(v[k])}</b>` : m)) + (extra.trim() ? `\n\n${esc(extra.trim()).slice(0, 1500)}` : "");
 }
+/* giá trong tin gửi hàng loạt phải theo người nhận: CTV thấy giá CTV. null = bot CTV không bán món này */
+async function packFor(p: CusPack, chat: number, dv: DvCfg): Promise<CusPack | null> {
+  if (!isCtvChat(chat) && !dvIsCtv(dv, chat)) return p;
+  const q = (await cusCfg(chat)).sell.packs.find((x) => x.id === p.id); return q ? { ...p, price: q.price } : isCtvChat(chat) ? null : p;
+}
 async function cusRestock(cfg: CusCfg, p: CusPack, added: number) {
   const doc = await cusGet(), list = doc.wait[p.id] || []; let n = 0;
-  const text = restockText(cfg, p, added);
-  for (const chat of list) { const r = await csay(chat, text, { reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", callback_data: `p:${p.id}:n` }]] } }); if (r.ok) n++; }
+  const dv = await dvCfg();
+  for (const chat of list) { const pp = await packFor(p, chat, dv); if (!pp) continue; const text = restockText(cfg, pp, added), r = await csay(chat, text, { reply_markup: { inline_keyboard: [[{ text: "🛒 Mua ngay", callback_data: `p:${p.id}:n` }]] } }); if (r.ok) n++; }
   delete doc.wait[p.id]; await cusPut(doc);
   return n;
 }
@@ -3045,9 +3081,11 @@ async function cusBroadcast(id: string, to: string, added: number | null, extra:
   const doc = await cusGet();
   const wait = doc.wait[p.id] || [];
   const list = to === "all" ? [...new Set([...Object.keys(doc.users).map(Number), ...wait])] : wait;
-  const text = restockText(cfg, p, added, extra);
+  const dv = await dvCfg();
   let n = 0, fail = 0;
   for (const chat of list.slice(0, 1000)) {
+    const pp = await packFor(p, chat, dv); if (!pp) continue;
+    const text = restockText(cfg, pp, added, extra);
     const r = await csay(chat, text, { reply_markup: { inline_keyboard: [[{ text: inStock(p) ? "🛒 Mua ngay" : "🔔 Báo khi có hàng", callback_data: inStock(p) ? `p:${p.id}:n` : `w:${p.id}` }]] } });
     if (r.ok) n++; else fail++;
     if (n % 25 === 0) await new Promise((res) => setTimeout(res, 1100)); // giới hạn Telegram ~30 tin/giây
@@ -3059,6 +3097,26 @@ async function cusBroadcast(id: string, to: string, added: number | null, extra:
 const supClean = (t: any, cur?: Sup): Omit<Sup, "id"> => { const num = (v: unknown, d = 0) => v == null || v === "" ? d : Math.max(0, Math.round(+v || 0));
   return { name: String(t.name ?? cur?.name ?? "").trim().slice(0, 40), type: (t.type ?? cur?.type) === "json" ? "json" : "canboso", base: String(t.base ?? cur?.base ?? "").trim().slice(0, 200) || undefined, on: t.on == null ? cur?.on ?? false : !!t.on,
     markup: num(t.markup, cur?.markup), ctvMarkup: num(t.ctvMarkup, cur?.ctvMarkup), low: num(t.low, cur?.low ?? 200000), spec: t.spec ?? cur?.spec }; };
+/* /ctvbot trên bot DNC: xem trạng thái · bat · tat · min 200k. Không bao giờ gỡ webhook của bot đang dùng chỗ khác */
+async function ctvBot(arg: string) {
+  if (!CTV_TOKEN) return say("⚠️ Chưa có secret <code>CTV_BOT_TOKEN</code> trên Supabase.");
+  if (CTV_TOKEN === TOKEN || CTV_TOKEN === CUS_TOKEN) return say("⚠️ <code>CTV_BOT_TOKEN</code> đang trùng token bot khác. Tạo bot mới ở @BotFather rồi dán lại token.");
+  const mm = arg.match(/^min\s+(.+)$/);
+  if (mm) { const v = /^0\D*$/.test(mm[1]) ? 0 : parseMoney(mm[1]); if (v == null || !(v >= 0) || (v === 0 && !/^0/.test(mm[1]))) return say("Gõ vd: /ctvbot min 200k (0 = vào là thấy giá CTV ngay)."); await docPut("ctv_cfg", { ...(await docGet<Record<string, unknown>>("ctv_cfg", {})), min: v }); }
+  const me = await tg("getMe", {}, CTV_TOKEN); if (!me.ok) return say("⚠️ Token bot CTV không dùng được: " + esc(me.description || "lỗi"));
+  const self = `${SB_URL}/functions/v1/desk-bot?ctv=1`, u = "@" + me.result.username;
+  let url = String((await tg("getWebhookInfo", {}, CTV_TOKEN)).result?.url || "");
+  if (url && url !== self) return say(`⚠️ ${esc(u)} đang chạy cho hệ thống khác, mình không đụng vào.\nTạo bot mới ở @BotFather rồi thay <code>CTV_BOT_TOKEN</code>.`);
+  if (arg === "bat") {
+    const set = await tg("setWebhook", { url: self, secret_token: SECRET, allowed_updates: ["message", "edited_message", "callback_query"], max_connections: 2 }, CTV_TOKEN);
+    if (!set.ok) return say("⚠️ Chưa bật được: " + esc(set.description || "lỗi"));
+    await tg("setMyCommands", { commands: CUS_CMDS.filter((c) => c.command !== "khuyenmai") }, CTV_TOKEN); url = self;
+  }
+  if (arg === "tat") { await tg("deleteWebhook", {}, CTV_TOKEN); url = ""; }
+  const dv = await dvCfg(), min = await ctvMin(), n = Object.keys((await cusGet()).users).filter(isCtvChat).length;
+  return say(`👑 <b>Bot CTV</b> ${esc(u)}: <b>${url === self ? "ĐANG CHẠY" : "CHƯA BẬT"}</b>\nMở giá CTV: ${min > 0 ? `nạp ví từ <b>${money(min)}</b>` : "<b>ngay khi vào</b>"}\n${n} người đã vào · ${dv.ctv.length} CTV\nTiền vào: ${SEPAY_KEY ? "tự xác nhận (SePay)" : "bạn bấm xác nhận tay"}\n\n${url === self ? "/ctvbot tat — tắt" : `Đúng là bot mới tạo thì gõ /ctvbot bat. Nếu ${esc(u)} là bot cũ thì đừng bật, thay token trước.`}\n/ctvbot min 200k — đổi mức nạp`);
+}
+
 /* tab "📮 Bot khách" trên Thay Fam */
 async function cusAdmin(b: any) {
   const op = String(b.op || "get");
@@ -3134,8 +3192,8 @@ async function cusAdmin(b: any) {
     if (op === "dv_set") {
       const c = b.dv || {}, old = await dvCfg(), num = (v: unknown) => Math.max(0, Math.round(+String(v ?? "").replace(/[^\d]/g, "") || 0));
       const next: DvCfg = { on: !!c.on, markup: num(c.markup), ctvMarkup: num(c.ctvMarkup), low: num(c.low),
-        show: old.show, sups: old.sups, ctv: Array.isArray(c.ctv) ? c.ctv.map((x: any) => ({ chat: String(x?.chat || "").replace(/[^\d-]/g, ""), name: String(x?.name || "").slice(0, 60) })).filter((x: { chat: string }) => x.chat).slice(0, 200) : old.ctv,
-        hide: Array.isArray(c.hide) ? c.hide.map(String).filter((x: string) => supIdOf(x) === "dv").slice(0, 500) : old.hide, over: old.over, ...(old.supN ? { supN: old.supN } : {}), ...(old.pick ? { pick: old.pick } : {}) };
+        show: old.show, sups: old.sups, ctv: Array.isArray(c.ctv) ? c.ctv.map((x: any) => ({ chat: String(x?.chat || "").replace(/[^\d-]/g, ""), name: String(x?.name || "").slice(0, 60) })).filter((x: { chat: string }) => x.chat).slice(0, 2000) : old.ctv,
+        hide: Array.isArray(c.hide) ? c.hide.map(String).filter((x: string) => supIdOf(x) === "dv").slice(0, 500) : old.hide, over: old.over, ...(old.supN ? { supN: old.supN } : {}), ...(old.pick ? { pick: old.pick } : {}), ...(old.ctvNo ? { ctvNo: old.ctvNo } : {}) };
       if (c.over && typeof c.over === "object") {
         const ov: DvCfg["over"] = {}, n2 = (v: unknown) => v === "" || v == null ? undefined : num(v);
         for (const [k, v] of Object.entries(c.over as Record<string, any>).slice(0, 500)) { const m = n2(v?.m), cc = n2(v?.c); if (m != null || cc != null) ov[String(k)] = { ...(m != null ? { m } : {}), ...(cc != null ? { c: cc } : {}) }; }
@@ -3179,9 +3237,10 @@ async function cusAdmin(b: any) {
     await docPut("cus_icons", ic); note = "Đã lưu icon ✓";
   }
   if (op === "ctv_toggle") {
-    const dv = await dvCfg(), ch = String(b.chat || "").replace(/[^\d-]/g, ""), i = dv.ctv.findIndex((c) => c.chat === ch);
+    const dv = await dvCfg(), ch = realChat(String(b.chat || "").replace(/[^\d-]/g, "")), i = dv.ctv.findIndex((c) => c.chat === ch);
     if (!ch) return { ok: false, error: "thiếu chat id" };
     if (i >= 0) dv.ctv.splice(i, 1); else dv.ctv.push({ chat: ch, name: String(b.name || "").slice(0, 60) });
+    dv.ctvNo = (dv.ctvNo || []).filter((x) => x !== ch); if (i >= 0) dv.ctvNo.push(ch);
     await docPut("dv_cfg", dv); note = i >= 0 ? "Đã bỏ CTV" : "Đã đặt làm CTV (thấy giá CTV)";
   }
   if (op === "wal_adj") {   // shop cộng / trừ ví khách bằng tay
@@ -3257,7 +3316,7 @@ async function cusAdmin(b: any) {
   const walsum = await docGet<Record<string, number>>("cus_walsum", {}), dvc = await dvCfg();
   const buyers = Object.entries(doc.users).map(([chat, u]) => {
     const os = Object.values(doc.orders).filter((o) => String(o.chat) === chat && (o.st === "paid" || o.st === "done"));
-    return { chat, bal: walsum[chat] || 0, ctv: dvc.ctv.some((c) => c.chat === chat), name: u.name, user: u.user || "", zalo: u.zalo || "", n: os.length, spent: os.reduce((a, o) => a + (o.price || 0), 0), first: u.first || u.at || 0, last: Math.max(u.at || 0, ...os.map((o) => o.at)), msgs: u.n || 0, lastText: u.last || "",
+    return { chat, bal: walsum[realChat(chat)] || 0, ctv: dvIsCtv(dvc, chat), name: u.name + (isCtvChat(chat) ? " · bot CTV" : ""), user: u.user || "", zalo: u.zalo || "", n: os.length, spent: os.reduce((a, o) => a + (o.price || 0), 0), first: u.first || u.at || 0, last: Math.max(u.at || 0, ...os.map((o) => o.at)), msgs: u.n || 0, lastText: u.last || "",
       emails: [...new Set([...os.map((o) => o.email), ...(u.emails || [])].filter((e) => /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(e)))].join(", ") };
   }).sort((a, b) => b.last - a.last).slice(0, 1000);
   // danh sách nút menu (SP tự bán + nhóm ĐV) để đặt icon
@@ -4235,6 +4294,8 @@ async function handle(u: any) {
   if (tm) return tuanCmd(tm[2] || "", /^v/i.test(tm[1]) ? CTVS.vuong : TU);
   const am = text.match(/^\/aikhach\b\s*(\S*)/i);
   if (am) return aiCmd(am[1] || "");
+  const vm = text.match(/^\/ctvbot\b\s*(.*)$/i);
+  if (vm) return ctvBot(vm[1].trim().toLowerCase());
   const lm = text.match(/^\/lich_?(\d+)/i);
   if (lm) return say(await chatHistory(lm[1]));
   if (/^\/nhac\b/i.test(text)) { const dry = !/\b(gui|gửi|send)\b/i.test(text), r = await cusRemind(dry); if (!dry && !r.sent.length && !(r.skip || []).length) await say("🔔 Không có khách nào cần nhắc (đã nhắc rồi hoặc chưa tới hạn)."); return; }
@@ -4324,6 +4385,15 @@ Deno.serve(async (req) => {
       if (req.method !== "POST" || req.headers.get("x-telegram-bot-api-secret-token") !== SECRET || !CUS_TOKEN) return new Response("forbidden", { status: 403 });
       const u = await req.json();
       const job = cusHandle(u).catch((e) => console.error("cus", e));
+      if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(job); else await job;
+      return ok();
+    }
+    if (url.searchParams.has("ctv")) {   // bot CTV: đổi chat sang vùng 1e15 rồi chạy chung luồng bot khách
+      if (req.method !== "POST" || !SECRET || req.headers.get("x-telegram-bot-api-secret-token") !== SECRET || !CTV_TOKEN) return new Response("forbidden", { status: 403 });
+      const u = await req.json(), q = u.callback_query;
+      for (const m of [u.message, u.edited_message, q?.message]) if (m?.chat?.id > 0 && m.chat.type === "private") m.chat.id += CTV_BASE;
+      if (q) { if (!isCtvChat(q.message?.chat?.id)) return ok(); q.id = "c" + q.id; }
+      const job = cusHandle(u).catch((e) => console.error("ctv", e));
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(job); else await job;
       return ok();
     }
