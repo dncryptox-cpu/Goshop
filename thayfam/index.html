@@ -3941,11 +3941,21 @@ function app() {
           if (this.isHuy(k.mailPhu)) { x.kind = 'bad'; x.why = 'Đã ghi hủy'; return; }
           if (k.daysLeft != null && k.daysLeft < 0) { x.kind = 'bad'; x.why = 'Hết hạn ' + (-k.daysLeft) + ' ngày → gia hạn trước'; return; }
           const L = this.inviteLock(k);
-          if (L) { x.kind = 'lock'; x.lock = L; x.why = this.lockText(L); }
+          if (L) { x.kind = 'lock'; x.lock = L; x.why = this.lockText(L); return; }
+          const cw = this.gmCcWait(k);
+          if (cw) { x.kind = 'lock'; x.lock = { rn: cw }; x.why = '🐭 Đang chờ Cậu Chuột mời ở ' + cw; }
         });
         g.items = items; this.gmPlan();
       } catch (e) { g.err = e.message; }
       g.busy = false;
+    },
+    // khách đã chuyển vào fam nhờ Cậu Chuột, chưa mời, fam còn sống → RN đang chờ
+    gmCcWait(k) {
+      if (!k || k.arch || k.invited || k.invitedAt || this.gmUnlocked[String(k.email || '').toLowerCase()]) return '';
+      const f = (this.allFams || []).find(x => x.rn === k.rn);
+      if (!f || f.famState || ['Banned', 'Lỗi'].includes(f.status)) return '';
+      const e = String(k.email || '').toLowerCase();
+      return this.gm.groups.some(o => o.done && o.cc && o.rn === k.rn && o.members.some(m => m.sent && String(m.email).toLowerCase() === e)) ? k.rn : '';
     },
     gmUnlock(x) {
       if (!x.cf) { x.cf = true; setTimeout(() => { x.cf = false; }, 5000); return; }
@@ -3982,7 +3992,8 @@ function app() {
     },
     gmPlan() {
       const g = this.gm, keep = g.groups.filter(o => o.done || o.busy || o.ccSent);
-      const taken = new Set(keep.flatMap(o => o.members.map(m => m.email.toLowerCase())));
+      // chỉ lô ĐANG làm mới giữ khách. Lô đã xong không giữ: fam đó chết thì khách phải mời lại được (khách còn chờ join / chờ Cậu Chuột đã bị khoá lúc soát)
+      const taken = new Set(keep.filter(o => !o.done).flatMap(o => o.members.map(m => m.email.toLowerCase())));
       const ready = g.items.filter(x => x.kind === 'ok' && !taken.has(String(x.cus.email).toLowerCase()));
       g.groups = keep;
       for (let i = 0; i < ready.length; i += 5) {
