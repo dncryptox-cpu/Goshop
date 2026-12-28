@@ -2964,6 +2964,7 @@
             <option value="">Đổi FR ▾</option>
             <template x-for="x in frsAll" :key="x.row"><option :value="x.row" :disabled="swap.fr && x.row === swap.fr.row" x-text="x.fr + ' · ' + x.email + (x.twofa || x.ccTwofa ? ' · có 2FA' : ' · chưa 2FA') + (srcOf(x.email) ? ' · ' + srcOf(x.email) : '') + (x.renew ? ' · renew ' + x.renew : '')"></option></template>
           </select>
+          <button class="btn sm" x-show="!swap.noFr" :disabled="saving || frsLoading" @click="loadFrs(true)" title="Lấy FR mới nhất từ sheet" x-text="frsLoading ? '…' : '↻'"></button>
           <button class="btn sm" @click="skipFr()" x-show="swap.fr && !swap.noFr" :disabled="saving">Bỏ qua FR này</button>
           <button class="btn sm" :class="swap.noFr && 'pri'" @click="swap.noFr = !swap.noFr; confirming = false; pick = { row: null, list: [] }; if (swap.noFr) loadSlots()" title="Không lấy FR mới: chuyển từng khách sang fam đang dư slot, xong thì đóng fam cũ" x-text="swap.noFr ? 'Đang chuyển sang fam dư slot ✓' : 'Không dùng FR'"></button>
         </h3>
@@ -3220,7 +3221,7 @@
 const RENEW_API = 'https://script.google.com/macros/s/AKfycbwWQkopYjL131FKXIN1A_UU5VykUaj8YRL_rP0ZVVmqeqYo_hVyi7JdpmcCIX1eJzd1/exec'; // hệ thống báo lỗi (renew)
 // cột Mail phụ có đúng email này không (so nguyên email)
 const hasPhu = (v, e) => (String(v || '').toLowerCase().match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).includes(e);
-const READS = ['dashboard', 'log', 'review', 'search', 'slots', 'week', 'mailLog', 'all', 'users', 'notes', 'blocks', 'mailPhu', 'queue', 'nguon'];
+const READS = ['dashboard', 'frs', 'log', 'review', 'search', 'slots', 'week', 'mailLog', 'all', 'users', 'notes', 'blocks', 'mailPhu', 'queue', 'nguon'];
 // "dính 12 tháng", "12t ko vô", "không vào được 1 năm", "limit 12"… (đã bỏ email khỏi chuỗi)
 const K12_RE = /dính\s*(?:12|1\s*năm)|(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b.{0,40}(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join)|(?:không|ko|k|kh|chưa|hong)\s*(?:vô|vào|vao|join).{0,40}(?:12\s*(?:th|tháng|thang|t)|1\s*năm)\b|(?:giới hạn|limit)\s*12|12\s*month/i;
 const API_URL = 'https://script.google.com/macros/s/AKfycby2lwu9UYCAsbYMZtXnGTLMWlRE2aaO_FaBG312jiBEEjZdf5NotZsJ06I39TgG3Zjg/exec';
@@ -3264,7 +3265,7 @@ function app() {
       'Trống': ['', ''],
     }, sideMin: lsGet('tf_sidemin') === '1', helpOpen: false,
     blocks: [], blocksLoading: false, blocksBusy: '', blocksOpen: 0, blocksDue: 0, blockWait: 5,
-    today: '', due: [], reported: [], renewals: [], frs: [], frsAll: [], skipped: [],
+    today: '', due: [], reported: [], renewals: [], frs: [], frsAll: [], frsLoading: false, skipped: [],
     ctvFilter: '', log: [], logLoading: false, actions: [],
     lastActionId: '', undoConfirm: '', undoBusy: '', undoConflict: null,
     review: [], reviewLoading: false, syncConfirm: '', openRows: [],
@@ -3293,7 +3294,10 @@ function app() {
       this.wqRestore();
       if (this.pass) { this.snapRestore(); this.wqReapply(); this.load().then(() => { if (this.allFams) this.warmSearch(); this.wqRunLoop(); }); }
       // Quay lại tab sau ≥60s (iPhone treo tab khi chuyển app): tự tải lại
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { this._hid = Date.now(); return; } if (this.pass && this._hid && Date.now() - this._hid > 300000) this.refreshAll(); }); setInterval(() => this.tickOtp(), 1000);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { this._hid = Date.now(); return; } if (this.pass && this._hid && Date.now() - this._hid > 300000) this.refreshAll(); else this.loadFrs(); });
+      // Kho FR: sheet đổi là web thấy ngay — nạp lại khi quay về cửa sổ này, và mỗi 20 giây khi đang mở hộp thay fam
+      window.addEventListener('focus', () => this.loadFrs());
+      setInterval(() => { if (this.swap && document.visibilityState === 'visible') this.loadFrs(); }, 20000); setInterval(() => this.tickOtp(), 1000);
       // Dùng như app: cache trang (mở ngay không chờ mạng) + nút cài
       if ('serviceWorker' in navigator && location.protocol === 'https:') {
         navigator.serviceWorker.register('/thayfam/sw.js', { scope: '/thayfam/' }).catch(() => {});
@@ -3677,11 +3681,32 @@ function app() {
         this.bg(() => this.loadSrc());
         this.frsAll = d.frs || [];
         this.frs = d.frs.filter(x => !this.skipped.includes(x.row));
+        this.loadFrs(true);   // dashboard có thể là bản lưu 2 phút trên server → lấy kho FR mới nhất
       } catch (e) {
         this.error = e.message;
         if (/mật khẩu/i.test(e.message)) { this.pass = ''; lsSet('thayfam_pass', ''); }
       }
       this.loading = false;
+    },
+    // Chỉ nạp kho FR (đọc thẳng FamRenew, không cache) — nhẹ hơn tải cả trang
+    async loadFrs(now) {
+      if (!this.pass || !this.me.role || this.me.role === 'ctv' || this.frsLoading || this.wPending || (this.wq && this.wq.length) || this.saving) return;
+      if (!now && Date.now() - (this._frsAt || 0) < 5000) return;
+      this.frsLoading = true; this._frsAt = Date.now();
+      const chain = this._wchain;
+      try {
+        const d = await this.api({ action: 'frs' });
+        // có lệnh ghi chen giữa lúc đang đọc → bỏ kết quả này, tránh hiện lại FR vừa dùng
+        if (chain === this._wchain && !this.wPending && !this.saving && Array.isArray(d.frs) && JSON.stringify(d.frs) !== JSON.stringify(this.frsAll)) {
+          this.frsAll = d.frs;
+          this.frs = d.frs.filter(x => !this.skipped.includes(x.row));
+          const s = this.swap;
+          if (s && s.fr) { const same = d.frs.find(x => x.email.toLowerCase() === String(s.fr.email).toLowerCase()); if (same) { s.fr = same; if (!s.newTwofa && same.ccTwofa) s.newTwofa = same.ccTwofa; } }
+          else if (s && this.frs[0]) { s.fr = this.frs[0]; s.newTwofa = s.fr.ccTwofa || ''; }
+          this.tickOtp();
+        }
+      } catch (e) { /* giữ danh sách đang có */ }
+      this.frsLoading = false;
     },
     async loadLog() {
       this.logLoading = true;
@@ -5489,6 +5514,7 @@ function app() {
         sel: f.customers.filter(c => c.daysLeft === null || c.daysLeft >= 0).map(c => c.email),
       };
       this.tickOtp();
+      this.loadFrs();
     },
     // Hết FR: nhập tay FR mới → thêm 1 dòng vào FamRenew (KHO_RENEW) rồi dùng luôn cho lần thay này
     // ---- Nhập kho FR: dán chữ / ảnh → tách email · pass · 2FA → ccFr (manual) vào FamRenew ----
