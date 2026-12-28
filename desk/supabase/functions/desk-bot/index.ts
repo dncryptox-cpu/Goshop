@@ -1281,6 +1281,11 @@ async function stkCall(s: Sup, key: string, path: string, body?: unknown, idem?:
 const stkOk = (r: { status: number; j: any }) => r.status >= 200 && r.status < 300 && r.j?.success === true;
 const stkNum = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const stkAccs = (o: any): DvAcc[] => (Array.isArray(o?.items) ? o.items : []).map((x: any) => x?.account).filter((a: any) => a && (a.key || a.email || a.password)).map((a: any) => ({ user: a.email || "", password: a.password || "", key: a.key || "", code2fa: a.code_2fa || "", expiryText: a.expiration && !isNaN(+new Date(a.expiration)) ? new Date(a.expiration).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "" }));
+/* tên món bên STK chỉ ghi "1 tháng BHF", hãng nằm ở category_name → ghép lại; viết rõ chữ tắt cho khách hiểu */
+function stkName(p: any) {
+  const n = String(p.name || "").trim(), c = String(p.category_name || "").replace(/[^\p{L}\p{N}\s.+&/()-]/gu, " ").replace(/\s+/g, " ").trim(), w = noAcc(c).split(/[^a-z0-9]+/).find((x) => x.length > 2 && !["tai", "khoan", "goi", "san", "pham", "nang", "cap"].includes(x)) || "";
+  return (c && !(w && noAcc(n).replace(/\s/g, "").includes(w)) ? c + " " : "") + n.replace(/\bBHF\b/g, "BH full").replace(/\bKBH\b/g, "không BH").replace(/\b(?:BH|W)\s?(\d+)\s?D\b/gi, "BH $1 ngày");
+}
 async function stkProducts(s: Sup, key: string): Promise<{ list?: DvProd[]; err?: string }> {
   const all: any[] = [];
   for (let off = 0; off < 2000; off += 200) {
@@ -1288,7 +1293,7 @@ async function stkProducts(s: Sup, key: string): Promise<{ list?: DvProd[]; err?
     if (!stkOk(r) || !Array.isArray(it)) return { err: stkErr(r) };
     all.push(...it); if (it.length < 200) break;
   }
-  return { list: all.map((p) => ({ productId: String(p.product_code || ""), name: String(p.name || ""), description: String(p.description || ""), productType: "account", price: { amount: Math.ceil(stkNum(p.price)) }, availability: { available: p.stock_status === "out_of_stock" ? 0 : Math.max(0, stkNum(p.available_quantity)) } })) };
+  return { list: all.map((p) => ({ productId: String(p.product_code || ""), name: stkName(p), description: String(p.description || "").split("\n").filter((l) => !/stk\s*vn|stkbot|shoptaikhoan|_spbot|notion\.com\/p\/|youtu\.?be/i.test(l)).join("\n"), productType: "account", price: { amount: Math.ceil(stkNum(p.price)) }, availability: { available: p.stock_status === "out_of_stock" ? 0 : Math.max(0, stkNum(p.available_quantity)) } })) };
 }
 /* later = chưa biết chắc / phải chờ: gọi lại CÙNG idem là an toàn. replay = lần trước có thể đã mua → bỏ qua bước dò giá, hỏi thẳng lại đơn cũ */
 async function stkBuy(s: Sup, key: string, q: { rid: string; qty: number; idem: string; max?: number; replay?: boolean }): Promise<DvBuy> {
