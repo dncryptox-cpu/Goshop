@@ -125,14 +125,14 @@ const rows2 = <T>(l: T[]) => { const r: T[][] = []; for (let i = 0; i < l.length
 
 /* ---------- bài khuyến mãi ---------- */
 const off = (i: PItem) => i.price < i.old;
-function caption(p: Promo) {
-  const sale = p.items.some(off), t = esc(p.title);
-  const h = p.done ? `<b>${t}</b>\nĐã kết thúc ${dm(p.done)}. Bấm nút để xem giá hiện tại.` : sale ? `🔥 <b>${t}, đến hết ${dm(p.end)}</b>` : `<b>${t}</b>`;
-  return [h, ...p.items.filter((i) => !p.done || off(i)).map((i) => p.done ? `<s>${esc(i.nm)}: ${money(i.price)}</s>` : `<b>${esc(i.nm)}</b>\n${off(i) ? `<s>${money(i.old)}</s> → ` : ""}<b>${money(i.price)}</b>`)].join("\n\n");
+function caption(p: Promo) {   // giá nằm trong ảnh, chữ chỉ 2 dòng cho gọn
+  const t = `<b>${esc(p.title)}</b>`;
+  if (p.done) return `${t}\nĐã kết thúc ${dm(p.done)}, giá trong ảnh không còn áp dụng. Bấm tên món để xem giá hiện tại.`;
+  return p.items.some(off) ? `🔥 ${t}\nGiá giảm đến hết ${dm(p.end)}. Bấm tên món để mua.` : `${t}\nBấm tên món để mua.`;
 }
-function buyKb(p: Promo, shop: string) {
-  const one = (i: PItem) => p.items.filter((x) => x.g === i.g).length === 1;
-  return { inline_keyboard: rows2(p.items.map((i) => ({ text: `${p.done ? "Xem" : "🛒"} ${one(i) ? i.g : i.nm.slice(0, 30)}`, url: link(shop, i.id), ...(p.done ? {} : { style: "success" }) }))) };
+function buyKb(p: Promo, shop: string) {   // mỗi hãng 1 nút, mở gói đầu tiên của hãng (trong bot bấm Quay lại là thấy các gói khác)
+  const k = (g: string) => (GROUP.findIndex((x) => x[1] === g) + 100) % 100, l = p.items.filter((x, n) => p.items.findIndex((y) => y.g === x.g) === n).sort((a, b) => k(a.g) - k(b.g));
+  return { inline_keyboard: [...rows2(l.map((i) => ({ text: i.g, url: link(shop, i.id) }))), [{ text: "🛒 Xem tất cả", url: `https://t.me/${shop}?start=shop_f`, style: "success" }]] };
 }
 /* đổi mức cộng thêm của hàng nguồn API trong dv_cfg (bot đọc trực tiếp, web nhận qua dv_sync) */
 async function dvSet(f: (over: Record<string, { m?: number; c?: number }>) => boolean) {
@@ -194,6 +194,15 @@ async function promoEnd(id: string) {
   const list = await promos(), p = list.find((x) => x.id === id && !x.done); if (!p) throw new Say("khuyến mãi này đã kết thúc");
   await restore(p.items); p.done = Date.now(); await put("grp_promo", { list });
   if (p.msg) { const b = await bots(await chatOf()); if (b.token) await tg(b.token, "editMessageCaption", { chat_id: p.to, message_id: p.msg, caption: caption(p), parse_mode: "HTML", reply_markup: buyKb(p, b.shop) }); }
+}
+
+/* thay ảnh + chữ + nút của bài đã đăng, ảnh lấy từ godnc.com/gi/kenh/ */
+async function redraw(b: any) {
+  const list = await promos(), p = list.find((x) => x.id === b.id); if (!p?.msg || !/^[\w-]+\.png$/.test(String(b.file))) throw new Say("không thấy bài");
+  if (b.title) p.title = String(b.title).slice(0, 60);
+  const bt = await place(), r = await tg(bt.token, "editMessageMedia", { chat_id: p.to, message_id: p.msg, media: { type: "photo", media: SITE + b.file, caption: caption(p), parse_mode: "HTML" }, reply_markup: buyKb(p, bt.shop) });
+  if (!r.ok) throw new Say("Telegram: " + r.description);
+  await put("grp_promo", { list });
 }
 
 /* ---------- tin ghim ---------- */
@@ -265,6 +274,7 @@ Deno.serve(async (req) => {
     if (b.op === "get") return J(await view());
     if (b.op === "brand") return J({ ok: true, out: await brand() });
     if (b.op === "menu") { const note = await menuPost(); return J({ ...(await view()), note }); }
+    if (b.op === "redraw") { await redraw(b); return J({ ok: true }); }
     if (!admin) return J({ ok: false, error: "Chỉ admin" }, 403);
     if (b.op === "promo") { await promoPost(b); return J(await view()); }
     if (b.op === "end") { await promoEnd(String(b.id || "")); return J(await view()); }
