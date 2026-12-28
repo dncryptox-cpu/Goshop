@@ -874,13 +874,14 @@
               <span class="mono" x-text="x.email"></span>
               <span x-show="x.mailPhu" class="mute" x-text="'· phụ ' + x.mailPhu"></span>
               <span class="mute" x-text="'· ' + (x.arch ? 'vùng lưu (chưa có slot)' : x.rn) + ' · ' + (x.le ? 'Khách lẻ' : 'CTV ' + (x.ctv || '—'))"></span>
+              <span class="mute" style="font-size:12px" :style="x.ts && Date.now() + 7 * 3600e3 - x.ts >= 2 * 86400e3 ? 'color:var(--bad, #c0392b);font-weight:600' : ''" x-text="'· ' + dlWait(x)"></span>
               <span x-show="dlCopied[x.email.toLowerCase()]" style="background:#fff3cd;border-radius:6px;padding:1px 8px;font-size:12px" x-text="(/^gửi/.test(dlCopied[x.email.toLowerCase()] || '') ? '🐭 ' : 'đã copy ') + (dlCopied[x.email.toLowerCase()] || '')"></span>
               <span class="grow"></span>
               <button class="btn xs" @click.prevent="dlCopy([x])">Copy</button>
               <button class="btn xs" x-show="x.mailPhu" @click.prevent="dlCopy([x], true)">Copy + phụ</button>
             </label>
           </template>
-          <div class="mute" style="font-size:12px;margin-top:6px">"Đã copy" chỉ là ghi chú. Khách chỉ rời khung khi thẻ bên dưới được xử lý (Chuyển fam khác + mời · Tìm fam mời lại · Xong).</div>
+          <div class="mute" style="font-size:12px;margin-top:6px">Báo lâu nhất ở trên cùng → mời từ trên xuống. Mail đã copy tự xuống cuối. "Đã copy" chỉ là ghi chú. Khách chỉ rời khung khi thẻ bên dưới được xử lý (Chuyển fam khác + mời · Tìm fam mời lại · Xong).</div>
         </div>
         <!-- Phân loại thẻ đang chờ: bấm chip để lọc, thẻ cùng loại xếp cạnh nhau -->
         <div class="cat-bar" x-show="cmdCards.length">
@@ -3742,7 +3743,7 @@ function app() {
     cmdGroups() {
       const gs = [], idx = {}, byMail = {};
       // mới nhất lên trước để thẻ gộp hiện tin mới nhất
-      const cards = [...this.cmdCards].sort((a, b) => this.cmdTs(b) - this.cmdTs(a));
+      const cards = [...this.cmdCards].sort((a, b) => (this.cmdTs(b.at) || 0) - (this.cmdTs(a.at) || 0));
       cards.forEach(c => {
         // báo trùng (cùng mail, cùng đang chờ) → gộp vào 1 khung
         const open = !['done', 'skip'].includes(c.st), em = c.type === 'loi' && open && c.emails[0];
@@ -3820,14 +3821,23 @@ function app() {
     },
     // khách (lẻ + CTV) đang báo lỗi mà fam đã đánh dấu "Đã xoá nhóm" — gom để copy mời 1 lần
     cmdDeleted() {
-      const seen = new Set(), out = [];
+      const seen = {}, out = [];
       for (const c of this.cmdCards) {
         const k = c.st === 'ready' && c.type === 'loi' && c.cus;
         if (!k || !(k.arch || k.famState === 'Đã xoá nhóm')) continue;
-        const e = String(k.email || '').toLowerCase(); if (!e || seen.has(e)) continue; seen.add(e);
-        out.push({ email: k.email, mailPhu: k.mailPhu || '', rn: k.rn, arch: !!k.arch, ctv: k.ctv || '', le: ['', 'dnc'].includes(String(k.ctv || '').trim().toLowerCase()) });
+        const e = String(k.email || '').toLowerCase(); if (!e) continue;
+        const ts = this.cmdTs(c.at) || 0;
+        if (seen[e]) { const o = seen[e]; o.n++; if (ts && (!o.ts || ts < o.ts)) { o.ts = ts; o.at = c.at; } continue; }   // báo nhiều lần → tính từ lần đầu
+        out.push(seen[e] = { ts, at: c.at || '', n: 1, email: k.email, mailPhu: k.mailPhu || '', rn: k.rn, arch: !!k.arch, ctv: k.ctv || '', le: ['', 'dnc'].includes(String(k.ctv || '').trim().toLowerCase()) });
       }
-      return out.sort((a, b) => (a.arch ? 1 : 0) - (b.arch ? 1 : 0) || String(a.rn).localeCompare(String(b.rn)));
+      // chưa copy lên trước → báo lâu nhất lên đầu (không có giờ báo = vừa dán tay → sau cùng)
+      const cp = x => this.dlCopied[x.email.toLowerCase()] ? 1 : 0;
+      return out.sort((a, b) => cp(a) - cp(b) || (a.ts || Infinity) - (b.ts || Infinity) || 0);
+    },
+    dlWait(x) {
+      if (!x.ts) return 'không có giờ báo';
+      const h = Math.max(0, Math.floor((Date.now() + 7 * 3600e3 - x.ts) / 3600e3));
+      return 'báo ' + x.at + ' · chờ ' + (h < 1 ? 'dưới 1 giờ' : h < 24 ? h + ' giờ' : Math.floor(h / 24) + ' ngày') + (x.n > 1 ? ' · báo ' + x.n + ' lần' : '');
     },
     dlSelList() { return this.cmdDeleted().filter(x => this.dlSel[x.email.toLowerCase()]); },
     dlPick(xs) { const m = {}; xs.forEach(x => m[x.email.toLowerCase()] = true); this.dlSel = m; },
@@ -4171,7 +4181,6 @@ function app() {
       }
       this.allStale = true; this.bg(() => this.loadAll()); this.bg(() => this.loadSlots());
     },
-    cmdTs(c) { const m = /(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\s+(\d{1,2}):(\d{2})/.exec(c.at || ''); if (!m) return 0; const y = +(m[3] || new Date().getFullYear()); return Date.UTC(y, +m[2] - 1, +m[1], +m[4], +m[5]); },
     // thẻ báo lỗi khác đang chờ cùng mail (báo trùng)
     cmdDups(c) { const e = c.emails[0]; return e && c.type === 'loi' ? this.cmdCards.filter(d => d !== c && d.type === 'loi' && d.emails[0] === e && !['done', 'skip'].includes(d.st)) : []; },
     async loadQueue() {
@@ -4351,7 +4360,9 @@ function app() {
       const t = String(s || ''), d = /(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/.exec(t), h = /(\d{1,2}):(\d{2})/.exec(t);
       if (!d) { const iso = Date.parse(t); return isNaN(iso) ? null : iso; }
       let y = d[3] ? +d[3] : new Date(Date.now() + 7 * 3600e3).getUTCFullYear(); if (y < 100) y += 2000;
-      return Date.UTC(y, +d[2] - 1, +d[1], h ? +h[1] : 0, h ? +h[2] : 0);
+      const at = Y => Date.UTC(Y, +d[2] - 1, +d[1], h ? +h[1] : 0, h ? +h[2] : 0), v = at(y);
+      // ngày không ghi năm mà rơi vào tương lai (tháng 1 đọc tin tháng 12) → là của năm trước
+      return !d[3] && v > Date.now() + 31 * 3600e3 ? at(y - 1) : v;
     },
     cmdDate(s) { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s || '')); return m ? Date.UTC(+m[3], +m[2] - 1, +m[1]) : null; },
     cmdEdate(v, n) { const d = new Date(v), day = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n); d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate())); return d; },
