@@ -35,3 +35,5 @@ Món API có lời CTV <= 0 mà giá lẻ có lời = chỉ bán lẻ: bot và k
 ## Trùng giữa các nguồn (`dv_cfg.same`)
 Mỗi nhóm luôn chỉ bán 1 mã. `samePlan` chạy mỗi lần đọc lại hàng (tối đa 2 phút 1 lần): mode `auto` chọn bên còn hàng, vốn thấp nhất (rẻ hơn từ 1.000đ, đổi tối đa 30 phút 1 lần; hết hàng thì đổi ngay). Giá bán giữ cố định, vốn vượt giá bán thì giữ mức lời cũ và nâng giá.
 Web GI và web CTV: cả nhóm dùng chung 1 gói mang mã đầu tiên (`ids[0]`), đổi nguồn không mất giá riêng của CTV. Đơn web đang chờ nhớ nguồn đã đặt ở `gi_src`.
+
+**Tự tìm món trùng chưa ghép** (`twinFind`, chạy sau mỗi lần đọc lại hàng): cùng hãng, loại gói, số lượng, thời hạn xấp xỉ, bảo hành không kém hẳn; bên kia rẻ hơn từ 1.000đ hoặc bên đang bán hết hàng. Nhắn DNC kèm nút Ghép / Bỏ qua, mỗi cặp chỉ 1 lần (`same_seen`), tối đa 3 tin 1 lượt. Không tự ghép.

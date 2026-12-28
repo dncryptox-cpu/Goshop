@@ -1400,7 +1400,7 @@ async function dvProducts(quick = false): Promise<DvProd[]> {
   const list = parts.flat();
   dvMem = { at: Date.now(), list };
   await docPut("dv_cache", { ...dvMem, err });
-  await sameRun(list, err).catch((e) => console.error("same", (e as Error).message));   // món trùng giữa các nguồn: chọn lại bên bán
+  await sameRun(list, err).then(() => twinRun(list, err)).catch((e) => console.error("same", (e as Error).message));   // món trùng giữa các nguồn: chọn lại bên bán
   // hàng về: tồn cũ 0 → mới > 0 → báo khách đã bấm 🔔
   try {
     const old = new Map(c.list.map((p) => [p.productId, p.availability?.available])), doc = await cusGet();
@@ -1466,6 +1466,67 @@ function samePlan(dv: DvCfg, list: DvProd[], err: Record<string, string>, now = 
     if (g.cur !== from) { g.at = now; moves.push({ g, from, to: g.cur, was }); }
   }
   return { dirty: JSON.stringify([dv.show, dv.hide, dv.over, dv.same]) !== before, moves };
+}
+/* ghép nhóm mới quanh món đang bán. Trả về lỗi (chữ) nếu không ghép được */
+function sameAdd(dv: DvCfg, list: DvProd[], ids: string[], name: string, mode = "auto"): string {
+  const on = ids.find((id) => dvSells(dv, id)); if (!on) return "bật bán 1 trong các món này trước, để lấy giá bán";
+  const p = list.find((x) => x.productId === on)!, cost = p.price.amount, m = dvAddOf(dv, on, false), c = dvAddOf(dv, on, true); if (m <= 0) return "món đang bán chưa có lời, đặt giá trước";
+  for (const id of ids) if (id !== on) { if (supIdOf(id) === "dv") { if (!dv.hide.includes(id)) dv.hide.push(id); } else dv.show = dv.show.filter((x) => x !== id); }
+  dv.same = [...(dv.same || []), { id: "g" + Date.now().toString(36), name: name.trim().slice(0, 60) || dvLabel(p.name), ids: [on, ...ids.filter((x) => x !== on)], mode, cur: on, price: cost + m, ctv: c > 0 ? cost + c : null, cost, m, c, vm: m, vc: Math.max(c, 0) }];
+  return "";
+}
+/* ---------- TỰ TÌM MÓN TRÙNG CHƯA GHÉP: chỉ gợi ý, DNC bấm Ghép mới có hiệu lực ----------
+   Cùng hãng + cùng loại gói + cùng số lượng (credit, thiết bị, phiên bản) + thời hạn xấp xỉ + bảo hành không kém hẳn. Nghi ngờ thì thôi, không báo. */
+const TWIN_W: [string, RegExp][] = [["go", /\bgo\b/], ["team", /\bteam\b/], ["family", /\bfam(ily)?\b/], ["max", /\bmax\b/], ["super", /\bsuper\b/], ["edu", /\bedu(cation)?\b/], ["business", /\bbusiness\b/], ["cdk", /\bcdk\b/], ["link", /\blink\b|\bredeem\b/], ["offer", /\boffer\b|\btrial\b/], ["slot", /\bslot\b/],
+  ["ultra", /\bultra\b/], ["creator", /\bcreator\b/], ["copilot", /\bcopilot\b/], ["office", /\boffice\b|\b365\b/], ["window", /\bwindows?\b/], ["cursor", /\bcursor\b/], ["renew", /\brenew\b/], ["chung", /dung chung/], ["1app", /\b1 app\b/], ["fullapp", /full app/], ["super_grok", /supergrok/], ["mail", /\bthue mail\b/], ["cc", /chinh chu/]];
+function twinSig(p: DvProd) {
+  const n = noAcc(p.name).replace(/\s+/g, " "), noBh = n.replace(/\(?\b(?:bh|bao hanh)\s*(?:\d+\s*(?:ngay|thang|nam|h|d)\b|full|goi|login)?\)?/g, " "), y = /(\d+)\s*nam\b/.exec(noBh), t = /(\d+)\s*(?:>\s*\d+\s*)?thang/.exec(noBh), d = /(\d+)\s*(?:[-–]\s*(\d+)\s*)?(?:ngay|d\b)/.exec(noBh);
+  const days = t ? +t[1] * 30 : y ? +y[1] * 365 : d ? (d[2] ? (+d[1] + +d[2]) / 2 : +d[1]) : 0, wd = /(?:bh|bao hanh)\s*(\d+)\s*(ngay|thang|nam|h|d)\b/.exec(n);
+  return { brand: /\b(surfshark|nord|express|proton|hma|hotspot|adguard|cyberghost|windscribe|mullvad|kaspersky)/.exec(n)?.[1] || noAcc(dvGroup(p.name)).replace(/[^a-z0-9]/g, ""), days, dev: /(\d+)\s*(?:thiet bi|pc)\b/.exec(n)?.[1] || "", words: TWIN_W.filter(([, re]) => re.test(n)).map(([w]) => w).join(),
+    nums: [...n.matchAll(/(\d+(?:[.,]\d+)?)\s*(k|b|trieu|ty)?\s*(credits?|tokens?|gb|tb)\b/g)].map((m) => m[1] + (m[2] || "") + m[3][0]).concat(n.match(/\b20[12]\d\b/g) || []).sort().join(),
+    bh: /khong (?:bh|bao hanh)|\bkbh\b/.test(n) ? 0 : wd ? +wd[1] * ({ h: 1 / 24, thang: 30, nam: 365 } as Record<string, number>)[wd[2]] || +wd[1] : null };
+}
+/* món này mua qua API có cần thông tin của khách không (bên STK không có chỗ gửi) */
+const twinAsk = (p: DvProd) => p.productType === "account" && /chinh chu|can cung cap|vui long cung cap|gui (?:tai khoan|email|mail|tk|id)|dat hang.{0,20}(?:ultra|teamview)|inbox shop|ib shop/.test(noAcc(p.name + " " + (p.description || "")));
+function twinFind(dv: DvCfg, list: DvProd[], seen: Record<string, unknown> = {}) {
+  const sig = new Map(list.map((p) => [p.productId, twinSig(p)])), out: { a: DvProd; b: DvProd; key: string }[] = [];
+  for (const a of list) {
+    if (!dvSells(dv, a.productId) || sameOf(dv, a.productId)) continue;
+    const x = sig.get(a.productId)!; if (!x.days || dvAddOf(dv, a.productId, false) <= 0) continue;
+    const c = list.filter((b) => { const y = sig.get(b.productId)!;
+      return supIdOf(b.productId) !== supIdOf(a.productId) && !dvSells(dv, b.productId) && !sameOf(dv, b.productId) && !!supOf(dv, supIdOf(b.productId))?.on && b.productType === a.productType && b.availability?.available !== 0
+        && x.brand === y.brand && x.words === y.words && x.nums === y.nums && !(x.dev && y.dev && x.dev !== y.dev) && !!y.days && Math.abs(x.days - y.days) <= Math.max(3, Math.max(x.days, y.days) * 0.17)
+        && (y.bh == null || y.bh >= Math.min(x.bh ?? x.days, x.days) * 0.6) && !(supOf(dv, supIdOf(b.productId))?.type === "stk" && twinAsk(b))
+        && (a.availability?.available === 0 || a.price.amount - b.price.amount >= 1000); }).sort((p, q) => p.price.amount - q.price.amount)[0];
+    if (!c) continue;
+    let h = 5381; for (const ch of a.productId + "|" + c.productId) h = Math.imul(h, 33) ^ ch.charCodeAt(0);
+    const key = (h >>> 0).toString(36); if (!seen[key]) out.push({ a, b: c, key });
+  }
+  return out;
+}
+type Twin = { a: string; b: string; at: number; st?: string };
+async function twinRun(list: DvProd[], err: Record<string, string>) {
+  if (Object.keys(err).length) return;   // 1 bên đang lỗi thì danh sách có thể cũ
+  const dv = await dvCfg(), seen = await docGet<Record<string, Twin>>("same_seen", {}), l = twinFind(dv, list, seen).slice(0, 3); if (!l.length) return;
+  for (const { a, b, key } of l) seen[key] = { a: a.productId, b: b.productId, at: Date.now() };
+  await docPut("same_seen", seen);   // ghi trước khi nhắn: mỗi cặp chỉ báo 1 lần
+  for (const { a, b, key } of l) {
+    const nm = (p: DvProd) => esc(supOf(dv, supIdOf(p.productId))?.name || ""), st = (p: DvProd) => { const n = p.availability?.available; return n == null ? "không giới hạn" : n === 0 ? "<b>hết hàng</b>" : "còn " + n; }, k = a.price.amount - b.price.amount, m = dvAddOf(dv, a.productId, false);
+    await say(`🔎 <b>Có vẻ trùng món</b>${k > 0 ? `, ${nm(b)} rẻ hơn <b>${money(k)}</b>` : `, ${nm(b)} còn hàng`}\n\nĐang bán · ${nm(a)} · vốn ${money(a.price.amount)} · ${st(a)}\n${esc(a.name)}\n\nGiống · ${nm(b)} · vốn ${money(b.price.amount)} · ${st(b)}\n${esc(b.name)}\n\nSo tên gói, thời hạn, bảo hành. Ghép thì giá bán giữ ${money(a.price.amount + m)}, bot tự bán bên rẻ hơn.`,
+      { reply_markup: { inline_keyboard: [[{ text: "🔗 Ghép, tự chọn bên rẻ", callback_data: "sm:g:" + key }, { text: "Bỏ qua", callback_data: "sm:x:" + key }]] } }).catch(() => {});
+  }
+}
+async function twinDo(act: string, key: string): Promise<{ ok: boolean; msg?: string; error?: string }> {
+  const seen = await docGet<Record<string, Twin>>("same_seen", {}), t = seen[key]; if (!t) return { ok: false, error: "không thấy gợi ý này" };
+  if (t.st) return { ok: false, error: t.st === "x" ? "đã bỏ qua" : "đã ghép rồi" };
+  if (act === "g") {
+    const list = await dvProducts(), dv = await dvCfg(); if (![t.a, t.b].every((id) => list.some((p) => p.productId === id))) return { ok: false, error: "có món không còn bên nguồn" };
+    if (sameOf(dv, t.a) || sameOf(dv, t.b)) return { ok: false, error: "món này đã nằm trong nhóm khác" };
+    const e = sameAdd(dv, list, [t.a, t.b], ""); if (e) return { ok: false, error: e };
+    await docPut("dv_cfg", dv); t.st = "g"; await docPut("same_seen", seen); await sameRun(list, supErr); giSync(true).catch(() => {});
+    return { ok: true, msg: "Đã ghép" };
+  }
+  t.st = "x"; await docPut("same_seen", seen); return { ok: true, msg: "Đã bỏ qua, không báo lại cặp này" };
 }
 async function sameRun(list: DvProd[], err: Record<string, string>) {
   const dv = await dvCfg(); if (!dv.same?.length) return;
@@ -3392,13 +3453,8 @@ async function cusAdmin(b: any) {
       if (new Set(ids.map((id) => list.find((p) => p.productId === id)!.productType)).size > 1) return { ok: false, error: "không ghép được hàng cấp sẵn với hàng nâng chính chủ" };
       const mode = t.mode && (t.mode === "auto" || ids.includes(t.mode)) ? String(t.mode) : cur?.mode || "auto";
       if (cur) { cur.ids = [...cur.ids.filter((x) => ids.includes(x)), ...ids.filter((x) => !cur.ids.includes(x))]; if (!ids.includes(cur.cur)) return { ok: false, error: "không bỏ được nguồn đang bán, đổi nguồn trước" }; cur.name = String(t.name || cur.name).trim().slice(0, 60); cur.mode = mode; cur.at = 0; }
-      else {
-        const on = ids.find((id) => dvSells(dv, id)); if (!on) return { ok: false, error: "bật bán 1 trong các món này trước, để lấy giá bán" };
-        const cost = list.find((p) => p.productId === on)!.price.amount, m = dvAddOf(dv, on, false), c = dvAddOf(dv, on, true); if (m <= 0) return { ok: false, error: "món đang bán chưa có lời, đặt giá trước" };
-        for (const id of ids) if (id !== on) { if (supIdOf(id) === "dv") { if (!dv.hide.includes(id)) dv.hide.push(id); } else dv.show = dv.show.filter((x) => x !== id); }
-        all.push({ id: "g" + Date.now().toString(36), name: String(t.name || "").trim().slice(0, 60) || dvLabel(list.find((p) => p.productId === on)!.name), ids: [on, ...ids.filter((x) => x !== on)], mode, cur: on, price: cost + m, ctv: c > 0 ? cost + c : null, cost, m, c, vm: m, vc: Math.max(c, 0) });
-      }
-      dv.same = all; await docPut("dv_cfg", dv);
+      else { const e = sameAdd(dv, list, ids, String(t.name || ""), mode); if (e) return { ok: false, error: e }; await docPut("dv_cfg", dv); }
+      if (cur) { dv.same = all; await docPut("dv_cfg", dv); }
     }
     if (op === "same_del") { const dv = await dvCfg(); dv.same = (dv.same || []).filter((g) => g.id !== String(b.id || "")); await docPut("dv_cfg", dv); }
     if (["same_save", "dv_items", "dv_set"].includes(op)) await sameRun(await dvProducts(), supErr);
@@ -4440,6 +4496,12 @@ async function handle(u: any) {
       await tg("answerCallbackQuery", { callback_query_id: q.id, text: r.ok ? r.msg : r.error });
       if (!r.ok) await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: "ℹ️ " + String(r.error || "").slice(0, 50), callback_data: "noop" }]] } }).catch(() => {});
       if (r.ok) await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: ca === "ok" ? "✅ Đã xác nhận nhận tiền" : "✖️ Đã báo khách chưa nhận", callback_data: "noop" }]] } });
+      return;
+    }
+    if (String(q.data || "").startsWith("sm:")) {   // gợi ý món trùng giữa các nguồn: Ghép / Bỏ qua
+      const [, sa, sk] = String(q.data).split(":"), r = await twinDo(sa, sk);
+      await tg("answerCallbackQuery", { callback_query_id: q.id, text: r.ok ? r.msg : r.error });
+      await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: ((r.ok ? "✅ " : "ℹ️ ") + (r.ok ? r.msg : r.error)).slice(0, 60), callback_data: "noop" }]] } }).catch(() => {});
       return;
     }
     if (String(q.data || "").startsWith("dv:")) {   // đơn hàng Đức Vinh lỗi: thử lại / hoàn vào ví khách
