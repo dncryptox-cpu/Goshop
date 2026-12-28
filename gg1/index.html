@@ -630,7 +630,12 @@ function gg() {
     inReset() { this.tin = blankIn(); },
     inParseText(t) {
       const out = [], isM = x => /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(x), g4 = x => /^[a-z2-7]{4}$/i.test(x);
-      for (const line of String(t || '').split(/\r?\n/)) {
+      // sau ";;" là nhãn ghi kèm: loại=… ; fam=… ; nguồn=… ; ghi chú=…
+      const LB = { 'loại': 'kind', fam: 'fam', 'nguồn': 'src', 'ghi chú': 'note' };
+      for (const raw of String(t || '').normalize('NFC').split(/\r?\n/)) {
+        const [line, tail] = raw.split(/\s;;\s/), lb = {};
+        String(tail || '').split(/\s;\s/).forEach(x => { const i = x.indexOf('='), k = LB[lc(x.slice(0, i))]; if (i > 0 && k) lb[k] = x.slice(i + 1).trim(); });
+        if (lb.kind && !KINDS.includes(lb.kind)) { lb.note = [lb.note, 'loại: ' + lb.kind].filter(Boolean).join(', '); delete lb.kind; }
         let tok = line.split(/[\s|]+/).filter(Boolean); if (!tok.length) continue;
         const a = tok.findIndex(isM), last = out[out.length - 1];
         // dòng bị xuống hàng giữa chừng (2FA / mail khôi phục nằm dòng dưới) → nối vào tài khoản phía trên
@@ -645,11 +650,11 @@ function gg() {
         const pass = rest.shift() || ''; let tw = ''; const other = [];
         if (rest.filter(g4).length >= 4) rest.forEach(x => { g4(x) ? tw += x : other.push(x); });
         else rest.forEach(x => { !tw && x.length >= 16 ? tw = x : other.push(x); });
-        out.push({ email: tok[a], pass, twofa: tw, mkp, note: other.join(' '), buyIso: ds[0] || '', renewIso: ds[1] || '' });
+        out.push({ email: tok[a], pass, twofa: tw, mkp, note: other.join(' '), buyIso: ds[0] || '', renewIso: ds[1] || '', ...lb, note: [other.join(' '), lb.note].filter(Boolean).join(' ') });
       }
       return out;
     },
-    inSet(list) { this.tin.rows = list.map(x => ({ email: lc(x.email), pass: String(x.pass || '').trim(), twofa: lc(x.twofa).replace(/\s+/g, ''), mkp: String(x.mkp || '').trim(), note: x.note || '', buyIso: x.buyIso || '', renewIso: x.renewIso || '', src: this.tin.src, kind: 'Chưa rõ', fam: '', on: true, st: '', msg: '', bad: '', warn: '', seen: '', diff: false, over: false, kset: false, fset: false })); this.inCheck(); },
+    inSet(list) { this.tin.rows = list.map(x => ({ email: lc(x.email), pass: String(x.pass || '').trim(), twofa: lc(x.twofa).replace(/\s+/g, ''), mkp: String(x.mkp || '').trim(), note: x.note || '', buyIso: x.buyIso || '', renewIso: x.renewIso || '', src: x.src || this.tin.src, kind: x.kind || 'Chưa rõ', fam: x.fam || '', on: true, st: '', msg: '', bad: '', warn: '', seen: '', diff: false, over: false, kset: !!x.kind, fset: !!x.fam })); this.inCheck(); },
     inParse() { if (this.tin.saving || this.tin.busy) return; if (this.tin.rows.some(r => r.st === 'ok')) this.tin.rows = []; this.tin.err = ''; this.tin.note = ''; this.inSet(this.inParseText(this.tin.text)); },
     inAll(k, v) { if (k === 'kind' && !v) return; this.tin.rows.forEach(r => { if (r.st === 'ok') return; r[k] = v; if (k === 'kind') { r.kset = true; if (!r.fset) r.fam = ''; } }); this.inCheck(); },
     famOpts(r) { return r.kind === OWN ? this.fams.filter(f => lc(f.email) === lc(r.email)) : this.fams; },
