@@ -16,8 +16,8 @@ const CUS = Deno.env.get("CUS_BOT_TOKEN") || "", DESK = Deno.env.get("TG_BOT_TOK
 
 type State = { pr: Record<string, { p: number; a: number; np: boolean }>; drops: { t: number; id: string; old: number }[]; menu?: { id: number; to: string | number; kb: string }; err?: string; at?: number };
 type Item = { id: string; name: string; nm: string; g: string; price: number; cost: number | null; ctv: number | null; stock: number | null; gv?: string; pid?: string };
-type PItem = { id: string; nm: string; g: string; old: number; price: number; gv?: string; wallet?: number | null; pid?: string; prevM?: number | null; setM?: number };   // old = price: món đăng giá thường, không đổi giá
-type Promo = { id: string; title: string; at: number; end: number; msg: number; to: string | number; items: PItem[]; done?: number };
+type PItem = { id: string; nm: string; g: string; old: number; price: number; gv?: string; wallet?: number | null; pid?: string; prevM?: number | null; setM?: number; raw?: number | null };   // old = price: món đăng giá thường, không đổi giá
+type Promo = { id: string; title: string; at: number; end: number; msg: number; to: string | number; items: PItem[]; done?: number; ctv?: boolean };   // ctv: giảm giá CTV (old, price, prevM, setM là số của CTV), không có bài trên kênh khách; để chung grp_promo thì desk-bot không đổi nguồn các món này
 const CHAT_DEF = "@goshopbaohanhfull", SITE = "https://godnc.com/gi/kenh/";
 class Say extends Error {}   // lỗi nhập liệu: báo thẳng cho DNC
 
@@ -53,12 +53,12 @@ async function tgFile(token: string, method: string, field: string, file: Blob, 
   return await r.json().catch(() => ({ ok: false, description: "HTTP " + r.status }));
 }
 const GI_URL = "https://zmhvuudpqwvnbwzcegap.supabase.co", GI_ANON = "sb_publishable_2rYunBCifMDQalBLzw3_Tg_uz-WCXVL";
-async function giPrice(list: unknown[]): Promise<{ gv: string; old: number; wallet: number | null }[]> {
+async function giPrice(list: unknown[], fn = "promo_price"): Promise<{ gv: string; old: number; wallet: number | null; raw?: number | null }[]> {
   if (!list.length) return [];
   const sec = (await get<{ secret?: string }>("gi_link", {})).secret; if (!sec) throw new Error("chưa nối GI (gi_link)");
-  const r = await fetch(`${GI_URL}/rest/v1/rpc/promo_price`, { method: "POST", headers: { apikey: GI_ANON, Authorization: `Bearer ${GI_ANON}`, "Content-Type": "application/json" }, body: JSON.stringify({ p_secret: sec, p_items: list }) });
+  const r = await fetch(`${GI_URL}/rest/v1/rpc/${fn}`, { method: "POST", headers: { apikey: GI_ANON, Authorization: `Bearer ${GI_ANON}`, "Content-Type": "application/json" }, body: JSON.stringify({ p_secret: sec, p_items: list }) });
   const j = await r.json().catch(() => null);
-  if (!r.ok) { const m = String(j?.message || r.status); throw /BELOW_COST/.test(m) ? new Say("giá giảm không cao hơn giá vốn: " + m.slice(11)) : /NOT_LOWER/.test(m) ? new Say("giá giảm phải thấp hơn giá đang bán: " + m.slice(10)) : new Error("GI promo_price: " + m); }
+  if (!r.ok) { const m = String(j?.message || r.status); throw /BELOW_COST/.test(m) ? new Say("giá giảm không cao hơn giá vốn: " + m.slice(11)) : /NOT_LOWER/.test(m) ? new Say("giá giảm phải thấp hơn giá đang bán: " + m.slice(10)) : new Error(`GI ${fn}: ` + m); }
   return j || [];
 }
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -142,29 +142,37 @@ async function dvSet(f: (over: Record<string, { m?: number; c?: number }>) => bo
   const dv = await get<any>("dv_cfg", null); if (!dv) throw new Error("không đọc được dv_cfg");
   dv.over = dv.over || {}; if (f(dv.over)) await put("dv_cfg", dv);
 }
-async function catPrice(ch: Record<string, number>) {   // gi_cat là bản nhớ của desk-bot: sửa theo để lượt sau không đọc giá cũ
+async function catPrice(ch: Record<string, number | null>, ctv = false) {   // gi_cat là bản nhớ của desk-bot: sửa theo để lượt sau không đọc giá cũ
   const c = await get<any>("gi_cat", null); if (!c?.cat) return;
-  for (const p of c.cat) for (const v of p.vars || []) if (ch[v.gv]) v.price = ch[v.gv];
+  for (const p of c.cat) for (const v of p.vars || []) if (v.gv in ch) { const n = ch[v.gv]; if (!ctv) v.price = n; else if (n) v.ctv = n; else delete v.ctv; }
   await put("gi_cat", c);
 }
-async function applyPromo(l: PItem[]) {
-  const own = l.filter((i) => i.gv && off(i)), api = l.filter((i) => i.pid && off(i));
-  const r = await giPrice([...own.map((i) => ({ gv: i.gv, price: i.price })), ...api.map((i) => ({ pid: i.pid, price: i.price }))]);
-  for (const i of own) { const x = r.find((y) => y.gv === i.gv); if (x) { i.old = x.old; i.wallet = x.wallet; } }
-  if (own.length) await catPrice(Object.fromEntries(own.map((i) => [i.gv!, i.price])));
-  if (api.length) await dvSet((o) => { for (const i of api) { i.prevM = o[i.pid!]?.m ?? null; o[i.pid!] = { ...(o[i.pid!] || {}), m: i.setM }; } return true; });
+async function applyPromo(l: PItem[], ctv = false) {
+  const own = l.filter((i) => i.gv && off(i)), api = l.filter((i) => i.pid && off(i)), k = ctv ? "c" : "m";
+  if (ctv) { if (own.length) for (const x of await giPrice(own.map((i) => ({ gv: i.gv, ctv: i.price })), "promo_ctv")) { const i = own.find((y) => y.gv === x.gv); if (i) { i.old = x.old; i.raw = x.raw ?? null; } } }
+  else {
+    const r = await giPrice([...own.map((i) => ({ gv: i.gv, price: i.price })), ...api.map((i) => ({ pid: i.pid, price: i.price }))]);
+    for (const i of own) { const x = r.find((y) => y.gv === i.gv); if (x) { i.old = x.old; i.wallet = x.wallet; } }
+  }
+  if (own.length) await catPrice(Object.fromEntries(own.map((i) => [i.gv!, i.price])), ctv);
+  if (api.length) await dvSet((o) => { for (const i of api) { i.prevM = o[i.pid!]?.[k] ?? null; o[i.pid!] = { ...(o[i.pid!] || {}), [k]: i.setM }; } return true; });
 }
 /* trả giá cũ; món nào DNC đã tự đổi giá giữa chừng thì giữ nguyên giá DNC đặt */
-async function restore(l: PItem[]) {
-  const own = l.filter((i) => i.gv && off(i)), api = l.filter((i) => i.pid && off(i)), back: PItem[] = [];
+async function restore(l: PItem[], ctv = false) {
+  const own = l.filter((i) => i.gv && off(i)), api = l.filter((i) => i.pid && off(i)), k = ctv ? "c" : "m", back: PItem[] = [];
   if (api.length) await dvSet((o) => {
-    for (const i of api) { const e = o[i.pid!]; if (!e || e.m !== i.setM) continue; if (i.prevM == null) delete e.m; else e.m = i.prevM; if (e.m == null && e.c == null) delete o[i.pid!]; back.push(i); }
+    for (const i of api) { const e = o[i.pid!]; if (!e || e[k] !== i.setM) continue; if (i.prevM == null) delete e[k]; else e[k] = i.prevM; if (e.m == null && e.c == null) delete o[i.pid!]; back.push(i); }
     return back.length > 0;
   });
-  if (own.length) { await giPrice(own.map((i) => ({ gv: i.gv, price: i.old, ...(i.wallet !== undefined ? { wallet: i.wallet } : {}), expect: i.price }))); await catPrice(Object.fromEntries(own.map((i) => [i.gv!, i.old]))); }
+  if (!own.length) return;
+  if (ctv) await giPrice(own.map((i) => ({ gv: i.gv, ctv: i.raw === undefined ? i.old : i.raw, expect: i.price })), "promo_ctv");
+  else await giPrice(own.map((i) => ({ gv: i.gv, price: i.old, ...(i.wallet !== undefined ? { wallet: i.wallet } : {}), expect: i.price })));
+  // chỉ sửa bản nhớ khi nó còn đúng giá khuyến mãi (DNC đổi giữa chừng thì thôi)
+  const cat = (await get<any>("gi_cat", {})).cat || [], cur = (gv: string) => cat.flatMap((p: any) => p.vars || []).find((v: any) => v.gv === gv)?.[ctv ? "ctv" : "price"], ok = own.filter((i) => cur(i.gv!) === i.price);
+  if (ok.length) await catPrice(Object.fromEntries(ok.map((i) => [i.gv!, ctv ? (i.raw === undefined ? i.old : i.raw) : i.old])), ctv);
 }
 async function promoPost(b: any) {
-  const title = String(b.title || "").replace(/\s+/g, " ").trim().slice(0, 60), list = await items(), run = (await promos()).filter((p) => !p.done);
+  const title = String(b.title || "").replace(/\s+/g, " ").trim().slice(0, 60), list = await items(), run = (await promos()).filter((p) => !p.done && !p.ctv);
   if (!title) throw new Say("thiếu tiêu đề");
   const inp = (Array.isArray(b.items) ? b.items : []).slice(0, 8); if (!inp.length) throw new Say("chưa chọn món nào");
   const l: PItem[] = inp.map((x: any) => {
@@ -195,7 +203,8 @@ async function promoPost(b: any) {
 }
 async function promoEnd(id: string) {
   const list = await promos(), p = list.find((x) => x.id === id && !x.done); if (!p) throw new Say("khuyến mãi này đã kết thúc");
-  await restore(p.items); p.done = Date.now(); await put("grp_promo", { list });
+  await restore(p.items, p.ctv); p.done = Date.now(); await put("grp_promo", { list });
+  if (p.ctv) later(items().then(ctvTick));
   if (p.msg) { const b = await bots(await chatOf()); if (b.token) await tg(b.token, "editMessageCaption", { chat_id: p.to, message_id: p.msg, caption: caption(p), parse_mode: "HTML", reply_markup: buyKb(p, b.shop) }); }
 }
 
@@ -233,12 +242,14 @@ async function brand() {
 }
 
 /* ---------- kênh CTV: 1 tin bảng giá, tự sửa ---------- */
+const saleOf = (l: Promo[], id: string, price: number, ctv: boolean) => { const p = l.find((x) => !x.done && x.end > Date.now() && !!x.ctv === ctv && x.items.some((z) => z.id === id && off(z) && z.price === price)); return p && { end: p.end, old: p.items.find((z) => z.id === id)!.old }; };
+const saleNote = (l: Promo[], id: string, price: number) => { const x = saleOf(l, id, price, true); return x ? `, giảm từ ${kd(x.old)} đến ${dm(x.end)}` : ""; };
 type CtvCh = { chat: string; msg?: number; txt?: string; err?: string };
 const ctvCh = async (): Promise<CtvCh> => ({ chat: "@khohanggoshop", ...(await get<Partial<CtvCh>>("ctv_ch", {})) });
 const kd = (n: number) => n % 1000 ? money(n) : `${(n / 1000).toLocaleString("vi-VN")}k`;
 /* đúng món + đúng giá mà CTV thấy trong bot: hàng nguồn chưa đặt lời CTV thì không bán, hàng tự bán chưa có giá CTV thì theo giá lẻ.
    Giá đứng đầu dòng và là link mở món, tên món chữ thường (dễ dò, đỡ rối màu). Hãng chỉ có 1 món gom vào "Phần mềm khác". Tồn chỉ ghi khi còn ít. */
-function ctvText(all: Item[], bot: string, min: number) {
+function ctvText(all: Item[], bot: string, min: number, sale: Promo[] = []) {
   const l = all.map((i) => ({ ...i, c: i.ctv || i.price })).filter((i) => i.stock !== 0 && !(i.cost != null && i.c <= i.cost));
   const k = (g: string) => (GROUP.findIndex((x) => x[1] === g) + 100) % 100, cnt = (g: string) => l.filter((i) => i.g === g).length;
   const gs = [...new Set(l.map((i) => i.g))].sort((a, b) => k(a) - k(b)), big = gs.filter((g) => k(g) < 6 || cnt(g) > 1), rest = gs.filter((g) => !big.includes(g));
@@ -247,7 +258,7 @@ function ctvText(all: Item[], bot: string, min: number) {
     const rows: string[] = [];
     for (const i of l.filter((x) => set.includes(x.g)).sort((a, b) => k(a.g) - k(b.g) || a.c - b.c)) {
       let nm = i.nm; if (set.length === 1 && set[0] === t && nm.toLowerCase().startsWith(t.toLowerCase() + " ")) { nm = nm.slice(t.length + 1); nm = nm.charAt(0).toUpperCase() + nm.slice(1); }
-      const low = i.stock != null && i.stock <= 3 ? `, còn ${i.stock}` : ""; len += nm.length + 12 + low.length;
+      const low = (i.stock != null && i.stock <= 3 ? `, còn ${i.stock}` : "") + saleNote(sale, i.id, i.c); len += nm.length + 12 + low.length;
       if (len > 3700) { cut++; continue; }
       rows.push(`<a href="${link(bot, i.id)}"><b>${kd(i.c)}</b></a>  ${esc(nm)}${low}`);
     }
@@ -261,7 +272,7 @@ function ctvText(all: Item[], bot: string, min: number) {
 async function ctvInfo(all?: Item[]) {
   if (!CTV) throw new Say("thiếu CTV_BOT_TOKEN");
   const ch = await ctvCh(), me = await tg(CTV, "getMe", {}); if (!me.ok) throw new Say("bot CTV: " + me.description);
-  const min = (await get<{ min?: number }>("ctv_cfg", {})).min ?? 200000, bot = me.result.username as string, t = ctvText(all || await items(), bot, min);
+  const min = (await get<{ min?: number }>("ctv_cfg", {})).min ?? 200000, bot = me.result.username as string, t = ctvText(all || await items(), bot, min, await promos());
   return { ch, bot, id: me.result.id as number, ...t, body: { text: t.text, parse_mode: "HTML", link_preview_options: { url: SITE + "kho.png", prefer_large_media: true, show_above_text: true }, reply_markup: t.kb } };
 }
 async function ctvView() {
@@ -304,7 +315,7 @@ async function ctvTick(all: Item[]) {
    Tiến độ ghi TRƯỚC khi gửi từng mẻ: đứt giữa chừng thì cron gửi tiếp phần còn lại, không ai nhận 2 lần. */
 const CTV_BASE = 1e15, OWNER_CHAT = Deno.env.get("TG_CHAT_ID") || "1134598172";
 type Who = "le" | "ctv" | "moi";   // moi = vào bot CTV nhưng chưa mở giá CTV
-type Bc = { id: string; at: number; text: string; items: { id: string; nm: string }[]; aud: string[]; msg: Partial<Record<Who, unknown>>; to: { c: string; w: Who }[]; i: number; ok: number; block: number; fail: number; err?: string; st: "run" | "done" | "stop"; lease: number; rev: number };
+type Bc = { id: string; at: number; text: string; items: { id: string; nm: string }[]; aud: string[]; msg: Partial<Record<Who, unknown>>; to: { c: string; w: Who }[]; i: number; ok: number; block: number; fail: number; err?: string; st: "hold" | "run" | "done" | "stop"; lease: number; rev: number };
 type BcOff = { at: number; off: Record<string, number>; block: Record<string, number> };
 const real = (c: string | number) => +c >= CTV_BASE ? String(+c - CTV_BASE) : String(c);
 const later = (p: Promise<unknown>) => { const q = p.catch((e) => console.error("bc", e)); (globalThis as any).EdgeRuntime?.waitUntil?.(q); };
@@ -354,7 +365,7 @@ async function bcWho() {
 }
 const bcIs = (w: Who, aud: string[]) => aud.includes(w === "le" ? "le" : "ctv");
 /* nội dung theo nhóm: khách lẻ thấy giá lẻ (đang khuyến mãi thì gạch giá cũ), CTV thấy giá CTV */
-async function bcMsg(b: any, min: number) {
+async function bcMsg(b: any, min: number, sl: Promo[] = []) {   // sl: các mức giảm giá sắp áp dụng
   const text = String(b.text || "").trim().slice(0, 1500), aud = (Array.isArray(b.aud) ? b.aud : []).filter((x: string) => x === "le" || x === "ctv") as string[];
   if (!text) throw new Say("chưa viết nội dung"); if (!aud.length) throw new Say("chưa chọn người nhận");
   const [all, run] = await Promise.all([items(), promos()]), ids = [...new Set((Array.isArray(b.items) ? b.items : []).map(String))].slice(0, 8) as string[];
@@ -363,9 +374,11 @@ async function bcMsg(b: any, min: number) {
     const tk = w === "le" ? CUS : CTV, me = await tg(tk, "getMe", {}); if (!me.ok) throw new Say(`bot ${w === "le" ? "khách" : "CTV"}: ${me.description}`);
     const bot = me.result.username, rows: string[] = [], kb: unknown[][] = [];
     for (const i of l) {
-      const p = w === "le" ? i.price : i.ctv || i.price; if (i.cost != null && p <= i.cost) throw new Say(`${i.nm}: chưa đặt lời ${w === "le" ? "giá lẻ" : "giá CTV"}, bỏ món này hoặc đặt giá trước`);
-      const k = w === "le" ? run.find((x) => !x.done && x.end > Date.now() && x.items.some((z) => z.id === i.id && off(z) && z.price === p)) : null, z = k?.items.find((x) => x.id === i.id);
-      rows.push(`<b>${esc(i.nm)}</b>\n${z ? `<s>${money(z.old)}</s> ` : ""}<b>${money(p)}</b>${k ? `, đến hết ${dm(k.end)}` : ""}`);
+      // CTV chưa có giá riêng thì ăn theo giá lẻ, kể cả lúc giá lẻ đang giảm
+      const cut = (ctv: boolean) => { const q = sl.find((x) => !!x.ctv === ctv), c = q?.items.find((x) => x.id === i.id); return c && { end: q!.end, old: c.old, price: c.price }; };
+      const own = w !== "le" && (!!i.ctv || !!cut(true)), c = cut(own), p = c?.price ?? (own ? i.ctv! : i.price); if (i.cost != null && p <= i.cost) throw new Say(`${i.nm}: chưa đặt lời ${w === "le" ? "giá lẻ" : "giá CTV"}, bỏ món này hoặc đặt giá trước`);
+      const z = c || saleOf(run, i.id, p, own);
+      rows.push(`<b>${esc(i.nm)}</b>\n${z ? `<s>${money(z.old)}</s> ` : ""}<b>${money(p)}</b>${z ? `, đến hết ${dm(z.end)}` : ""}`);
       kb.push([{ text: `🛒 ${i.nm}`.slice(0, 60), url: link(bot, i.id) }]);
     }
     if (!l.length) kb.push([{ text: "🛒 Xem hàng và giá", url: `https://t.me/${bot}?start=shop_f` }]);
@@ -398,19 +411,45 @@ async function bcRun(id: string) {
 }
 async function bcView() {
   const [w, l] = await Promise.all([bcWho(), bcList()]);
-  return { ok: true, le: w.to.filter((x) => x.w === "le").length, ctv: w.to.filter((x) => x.w !== "le").length, skip: w.skip, min: w.min, jobs: l.map((j) => ({ id: j.id, at: j.at, text: j.text, items: j.items, aud: j.aud, n: j.to.length, i: j.i, ok: j.ok, block: j.block, fail: j.fail, err: j.err || "", st: j.st })) };
+  return { ok: true, le: w.to.filter((x) => x.w === "le").length, ctv: w.to.filter((x) => x.w !== "le").length, skip: w.skip, min: w.min, jobs: l.map((j) => ({ id: j.id, at: j.at, text: j.text, items: j.items, aud: j.aud, n: j.to.length, i: j.i, ok: j.ok, block: j.block, fail: j.fail, err: j.err || "", st: j.st === "hold" ? "stop" : j.st })) };
+}
+/* giảm giá có hạn đặt ngay trong tin: b.sale = {le: {mã món: giá}, ctv: {mã món: giá}}, b.end = ngày hết. Chỉ kiểm tra và dựng, chưa đổi giá */
+async function bcSale(b: any): Promise<Promo[]> {
+  const pick = (k: string) => (b.aud || []).includes(k) ? Object.entries(b.sale?.[k] || {}).filter(([id, v]) => v != null && (b.items || []).includes(id)) as [string, number][] : [], le = pick("le"), ct = pick("ctv");
+  if (!le.length && !ct.length) return [];
+  const [all, run] = await Promise.all([items(), promos()]), end = Date.parse(`${b.end}T23:59:59+07:00`);
+  if (!(end > Date.now() && end < Date.now() + 92 * 864e5)) throw new Say("ngày hết hạn không hợp lệ");
+  const mk = (ent: [string, number][], ctv: boolean): Promo => ({ id: (ctv ? "c" : "l") + Date.now().toString(36), title: ctv ? "Giảm giá CTV" : "Giảm giá khách lẻ", at: Date.now(), end, msg: 0, to: "", ...(ctv ? { ctv } : {}), items: ent.map(([id, v]): PItem => {
+    const i = all.find((x) => x.id === id), price = Math.round(+v), who = ctv ? "giá CTV" : "giá lẻ"; if (!i) throw new Say("có món không còn bán, tải lại trang");
+    const old = ctv ? i.ctv || i.price : i.price; if (!(price > 0) || price >= old) throw new Say(`${i.nm}: giá giảm phải thấp hơn ${who} ${money(old)}`);
+    if (i.cost != null && price <= i.cost) throw new Say(`${i.nm}: giá giảm không cao hơn giá vốn ${money(i.cost)}`);
+    if (!ctv) { const c = ct.find((x) => x[0] === id)?.[1] ?? i.ctv; if (c != null && price < c) throw new Say(`${i.nm}: giá lẻ giảm thấp hơn giá CTV ${money(c)}`); }
+    if (run.some((p) => !p.done && !!p.ctv === ctv && p.items.some((z) => z.id === id && off(z)))) throw new Say(`${i.nm}: ${who} đang giảm rồi, kết thúc đợt cũ trước`);
+    return { id, nm: i.nm, g: i.g, old, price, gv: i.gv, pid: i.pid, ...(i.pid ? { setM: price - i.cost! } : {}) };
+  }) });
+  return [...(ct.length ? [mk(ct, true)] : []), ...(le.length ? [mk(le, false)] : [])];   // CTV trước: món chưa có giá CTV đang ăn theo giá lẻ
+}
+async function saleOn(l: Promo[]) {   // ghi lại trước khi đổi giá: lỡ đứt giữa chừng thì cron vẫn biết đường trả giá cũ
+  const ids = l.map((p) => p.id), save = async () => put("grp_promo", { list: [...l, ...(await promos()).filter((x) => !ids.includes(x.id))].slice(0, 30) }), did: Promo[] = [];
+  await save();
+  try { for (const p of l) { did.push(p); await applyPromo(p.items, p.ctv); await save(); } }
+  catch (e) { for (const p of did) await restore(p.items, p.ctv); await put("grp_promo", { list: (await promos()).filter((x) => !ids.includes(x.id)) }); throw e; }
 }
 async function bcStart(b: any) {
   if (!/^\d{13}$/.test(String(b.id || ""))) throw new Say("tải lại trang rồi gửi lại");
-  const w = await bcWho(), m = await bcMsg(b, w.min), to = w.to.filter((x) => bcIs(x.w, m.aud)); if (!to.length) throw new Say("không có ai để gửi");
+  const w = await bcWho(), sl = await bcSale(b), m = await bcMsg(b, w.min, sl), to = w.to.filter((x) => bcIs(x.w, m.aud)); if (!to.length) throw new Say("không có ai để gửi");
   if ((await bcList(3)).some((j) => j.st === "run")) throw new Say("đang gửi một đợt khác, đợi xong đã");
-  const j: Bc = { id: String(b.id), at: Date.now(), text: m.text, items: m.items, aud: m.aud, msg: m.msg, to, i: 0, ok: 0, block: 0, fail: 0, st: "run", lease: Date.now(), rev: 1 };
+  const j: Bc = { id: String(b.id), at: Date.now(), text: m.text, items: m.items, aud: m.aud, msg: m.msg, to, i: 0, ok: 0, block: 0, fail: 0, st: sl.length ? "hold" : "run", lease: Date.now(), rev: 1 };
   const { error } = await db.from("desk_docs").insert({ user_id: await owner(), kind: "settings", key: "bcast_" + j.id, data: j, updated_at: new Date().toISOString() });   // trùng mã = bấm 2 lần
   if (error) throw error.code === "23505" ? new Say("đợt này đã gửi rồi") : new Error(error.message);
+  if (sl.length) {   // đổi giá xong mới bắt đầu gửi; đổi giá lỗi thì không gửi ai
+    try { await saleOn(sl); } catch (e) { await db.from("desk_docs").delete().eq("user_id", await owner()).eq("kind", "settings").eq("key", "bcast_" + j.id); throw e; }
+    await bcEdit(j.id, (x) => ({ ...x, st: "run", lease: Date.now() })); later(items().then(ctvTick));
+  }
   later(bcRun(j.id));
 }
 async function bcTest(b: any) {   // chỉ gửi cho DNC
-  const w = await bcWho(), m = await bcMsg(b, w.min), bad: string[] = [];
+  const w = await bcWho(), m = await bcMsg(b, w.min, await bcSale(b)), bad: string[] = [];
   for (const k of ["le", "ctv"] as Who[]) if (m.msg[k]) { const r = await tg(k === "le" ? CUS : CTV, "sendMessage", { chat_id: +OWNER_CHAT, ...m.msg[k] as any }); if (!r.ok) bad.push(`bot ${k === "le" ? "khách" : "CTV"}: ${r.description}`); }
   if (bad.length) throw new Say("chưa gửi thử được, " + bad.join(" · "));
 }
@@ -420,13 +459,13 @@ async function tick() {
   const errs: string[] = [];
   for (const p of (await promos()).filter((x) => !x.done && x.end && Date.now() > x.end)) try { await promoEnd(p.id); } catch (e) { errs.push(`${p.title}: ${(e as Error).message}`); }
   const run = await promos(), cache = await get<any>("dv_cache", {}); let ch = false;
-  const fix: PItem[] = [];
+  const fix: (PItem & { k: "m" | "c" })[] = [];
   for (const p of run) if (!p.done) for (const i of p.items) if (i.pid && off(i)) {
     const c = (cache.list || []).find((x: any) => x.productId === i.pid); if (!c) continue;
     const m = Math.round(i.price - +c.price.amount); if (m <= 0) errs.push(`${i.nm}: giá vốn đã lên ${money(+c.price.amount)}, khuyến mãi không còn lời`);
-    if (Math.max(0, m) !== i.setM) fix.push(i);
+    if (Math.max(0, m) !== i.setM) fix.push(Object.assign(i, { k: p.ctv ? "c" as const : "m" as const }));
   }
-  if (fix.length) await dvSet((o) => { for (const i of fix) { const e = o[i.pid!]; if (e?.m !== i.setM) continue; const c = cache.list.find((x: any) => x.productId === i.pid); e.m = i.setM = Math.max(0, Math.round(i.price - +c.price.amount)); ch = true; } return ch; });
+  if (fix.length) await dvSet((o) => { for (const i of fix) { const e = o[i.pid!], k = i.k; if (e?.[k] !== i.setM) continue; const c = cache.list.find((x: any) => x.productId === i.pid); e[k] = i.setM = Math.max(0, Math.round(i.price - +c.price.amount)); ch = true; } return ch; });
   if (ch) await put("grp_promo", { list: run });
   const s = await stateOf(), list = await items();
   for (const i of list) {   // chỉ tính khi giá bán do DNC hạ (giá nguồn tự lên xuống thì bỏ qua)
@@ -449,7 +488,7 @@ async function tick() {
 }
 async function view() {
   const [s, list, run, chat] = await Promise.all([stateOf(), items(), promos(), chatOf()]), b = await bots(chat);
-  return { ok: true, v: 2, chat, bot: b.name, where: b.where, err: s.err || "", menu: !!s.menu, promos: run.slice(0, 12), items: list.map((i) => ({ id: i.id, name: i.name, nm: i.nm, g: i.g, price: i.price, cost: i.cost, ctv: i.ctv, stock: i.stock, np: noProfit(i) })) };
+  return { ok: true, v: 2, chat, bot: b.name, where: b.where, err: s.err || "", menu: !!s.menu, promos: [...run.filter((x) => !x.done && x.end), ...run.filter((x) => x.done || !x.end).slice(0, 12)], items: list.map((i) => ({ id: i.id, name: i.name, nm: i.nm, g: i.g, price: i.price, cost: i.cost, ctv: i.ctv, stock: i.stock, np: noProfit(i) })) };
 }
 
 Deno.serve(async (req) => {
