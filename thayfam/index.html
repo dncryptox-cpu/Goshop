@@ -446,7 +446,7 @@
   .td-sec { display:flex; align-items:center; gap:8px; width:100%; border:0; background:none; color:var(--ink); text-align:left; font-size:13px; font-weight:600; padding:22px 10px 6px; }
   .td-sec::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--dc, var(--line)); }
   .td-sec .mute { font-weight:400; } .dc-bad { --dc:var(--bad); } .dc-warn { --dc:var(--warn); } .dc-ok { --dc:var(--ok); }
-  .td-r { display:grid; grid-template-columns:58px 290px minmax(0,1fr) 66px 84px 112px; gap:12px; align-items:center; min-height:38px; padding:3px 10px; border-top:1px solid var(--line); cursor:pointer; }
+  .td-r { display:grid; grid-template-columns:58px 290px minmax(0,1fr) 66px 84px 140px; gap:12px; align-items:center; min-height:38px; padding:3px 10px; border-top:1px solid var(--line); cursor:pointer; }
   .td-k { grid-template-columns:58px 290px minmax(0,1fr) 110px 112px; cursor:default; }
   .td-r:hover { background:var(--soft); }
   .td-r b { font-weight:600; font-variant-numeric:tabular-nums; }
@@ -461,6 +461,11 @@
   .td-go { display:flex; justify-content:flex-end; align-items:center; gap:2px; }
   .td-do { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:6px; font-size:12.5px; padding:3px 9px; white-space:nowrap; } .td-do:hover { border-color:var(--acc); color:var(--acc); }
   .td-ed { border:0; background:none; color:var(--mute); padding:3px 7px; border-radius:6px; font-size:13px; } .td-ed:hover { background:var(--chip); color:var(--ink); }
+  .td-rm:hover, .td-rm.on { color:var(--bad); }
+  .td-del { margin:2px 10px 12px; padding:12px; border-radius:8px; background:var(--soft); font-size:13px; }
+  .td-del ul { list-style:none; margin:8px 0; padding:0; } .td-del li { display:flex; flex-wrap:wrap; gap:2px 12px; padding:4px 0; border-top:1px solid var(--line); }
+  .td-del li span:first-child { flex:1 1 220px; min-width:0; overflow-wrap:anywhere; }
+  .td-del .f { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   .td-key { display:flex; gap:14px; align-items:center; font-size:12px; color:var(--mute); padding:10px 10px 0; } .td-key span { display:flex; gap:5px; align-items:center; }
   .td-fi { margin:2px 10px 12px; padding:12px; border-radius:8px; background:var(--soft); display:grid; grid-template-columns:2.2fr 1fr 1fr 150px 1fr; gap:8px; align-items:end; font-size:12px; color:var(--mute); }
   .td-fi input { width:100%; font:inherit; font-size:13px; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); }
@@ -470,6 +475,7 @@
     .td-r { grid-template-columns:52px minmax(0,1fr) auto; gap:3px 10px; padding:8px 4px; } .td-x { grid-column:2 / -1; grid-row:3; } .td-x:empty { display:none; }
     .td-k .td-rw { grid-column:2 / -1; text-align:left; }
     .td-dots { grid-column:2; grid-row:2; } .td-rw { grid-column:3; grid-row:2; text-align:right; } .td-go { grid-column:3; grid-row:1; }
+    .td-del { margin:2px 0 12px; }
     .td-fi { grid-template-columns:1fr 1fr; margin:2px 0 12px; } .td-fi input { font-size:16px; } .td-fi label:first-child { grid-column:1 / -1; } .td-key { flex-wrap:wrap; padding:10px 4px 0; }
   }
   .td-rn { flex:none; border:1px solid var(--line); background:var(--chip); border-radius:5px; padding:2px 6px; font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--ink); cursor:pointer; }
@@ -2616,8 +2622,19 @@
                     <button class="td-ed" x-show="todoCanFi(x) && !(x.k['2fa'] || x.k.info)" @click="todoFi(x.f)" title="Sửa pass, MKP, 2FA, ngày renew">✎</button>
                     <button class="td-ed" x-show="!(x.k.slot || x.k.due) || todoAct(x) === 'fi'" @click="todoRn(x.f.rn)" title="Mở fam ở màn hình chính">↗</button>
                     <button class="td-do" x-show="!!todoAct(x)" @click="todoAct(x) === 'fi' ? todoFi(x.f) : todoRn(x.f.rn)" x-text="({ fi: x.k.info ? 'Điền info' : 'Điền 2FA', slot: 'Xếp khách', due: 'Thay fam' })[todoAct(x)] || ''"></button>
+                    <button class="td-ed td-rm" :class="tdDel === x.f.rn && 'on'" x-show="todoCanDel(x)" @click="todoDel(x.f)" title="Xoá fam: gỡ chủ fam, RN về Trống" aria-label="Xoá fam">🗑</button>
                   </span>
                 </div>
+                <template x-if="tdDel === x.f.rn">
+                  <div class="td-del">
+                    <b x-text="'Xoá ' + x.f.rn + ' (' + x.f.email + ')?'"></b>
+                    <div class="mute">Gỡ chủ fam, pass, 2FA, ngày renew. RN về Trống. Nhóm trên Google phải tự xoá riêng.</div>
+                    <ul x-show="todoDelCus(x.f).length">
+                      <template x-for="k in todoDelCus(x.f)" :key="k.c.row"><li><span x-text="k.c.email"></span><span class="mute" x-text="(k.c.ctv || '—') + ' · HSD ' + (k.c.hsd || 'trống')"></span><span :style="k.do === 'move' ? 'color:var(--warn)' : 'color:var(--mute)'" x-text="({ move: 'còn hạn → cất, chờ xếp fam mới', kick: 'đã huỷ → cất', stay: 'hết hạn → giữ nguyên dòng' })[k.do]"></span></li></template>
+                    </ul>
+                    <div class="f"><button class="btn sm pri" style="background:var(--bad);border-color:var(--bad);color:#fff" @click="todoDelRun(x.f)" x-text="'Xoá ' + x.f.rn + (todoDelCus(x.f).some(k => k.do === 'move') ? ', cất ' + todoDelCus(x.f).filter(k => k.do === 'move').length + ' khách còn hạn' : '')"></button><button class="btn sm" @click="tdDel = ''">Thôi</button></div>
+                  </div>
+                </template>
                 <template x-if="tdFi[x.f.rn]">
                   <div class="td-fi" @keydown.enter="todoFiSave(x.f)" @keydown.escape="todoFi(x.f)">
                     <label>2FA (secret)<input type="text" class="mono" x-model="tdFi[x.f.rn].twofa" placeholder="abcd efgh ijkl mnop …" x-init="$nextTick(() => $el.focus())"></label>
@@ -3297,7 +3314,7 @@ function app() {
     cmdText: '', cmdF: '', cmdQ: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
-    _allLoading: false, tdL: [], tdQ: '', tdF: '', tdFi: {}, tdHide: { empty: true }, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, gh: { st: {}, busy: false, msg: '', at: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
+    _allLoading: false, tdL: [], tdQ: '', tdF: '', tdFi: {}, tdDel: '', tdGone: {}, tdHide: { empty: true }, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, gh: { st: {}, busy: false, msg: '', at: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
     mob: lsGet('tf_mob') === 'cmd' ? 'cmd' : 'rn', mMenu: false, _mY: {},
     view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', dueCtv: '', emBusy: '', emCf: false, syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
     slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, wq: [], wqFail: [], wqOpen: false, wqRun: false, wPending: 0, wRetry: null, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
@@ -5874,9 +5891,11 @@ function app() {
         const cus = (f.customers || []).filter(c => c.email), act = cus.filter(c => !(c.daysLeft < 0)).length;
         const st = f.famState ? f.famState.state : '', dead = !!st || f.status === 'Banned' || f.status === 'Lỗi';
         const free = (f.slots || []).filter(s => !s.email).length, notes = nt[String(f.rn).toUpperCase().replace(/^RN/, '')] || [];
+        if (f.email && this.tdGone[f.rn] === f.email.toLowerCase()) return;   // vừa bấm xoá, đang lưu nền
         const k = {}, tags = [], miss = this.famMissing(f);
         // fam đã xoá nhóm / banned: chủ cũ sắp bị thay, không đòi 2FA / info / slot nữa
-        if (f.email && !dead) {
+        if (f.email && !dead && miss.length === 2) { k.cu = 1; tags.push({ id: 'cu', t: 'Thiếu pass, renew', c: 'bad' }); }   // fam cũ bỏ lâu: không đòi 2FA / xếp khách
+        else if (f.email && !dead) {
           if (!f.twofa) { k['2fa'] = 1; tags.push({ id: '2fa', t: 'Chưa có 2FA', c: 'bad' }); }
           if (miss.length) { k.info = 1; tags.push({ t: 'Thiếu ' + miss.join(', '), c: 'bad' }); }
           if (free) k.slot = 1;
@@ -5894,14 +5913,46 @@ function app() {
         out.push({ f, k, g, tags, act, old, free, dots });
       });
       const no = x => parseInt(String(x.f.rn).replace(/\D/g, ''), 10) || 0;
-      return out.sort((a, b) => (a.g === 'slot' && b.g === 'slot' ? b.free - a.free : 0) || (a.g === 'due' && b.g === 'due' ? (a.f.daysToRenew || 0) - (b.f.daysToRenew || 0) : 0) || no(a) - no(b));
+      // gần renew nhất (kể cả quá hạn) lên đầu, chưa có ngày renew xuống cuối
+      const d = x => (x.f.email && x.f.daysToRenew != null ? x.f.daysToRenew : 1e9);
+      return out.sort((a, b) => d(a) - d(b) || no(a) - no(b));
     },
     TD_KINDS: [
       { id: '2fa', chip: 'Chưa 2FA', c: 'bad', t: 'Chưa cài 2FA' }, { id: 'info', chip: 'Thiếu info', c: 'bad', t: 'Thiếu pass / ngày renew' }, { id: 'note', chip: 'Có ghi chú', c: 'warn', t: 'Có ghi chú' },
       { id: 'slot', chip: 'Dư slot', c: 'warn', t: 'Dư slot' }, { id: 'due', chip: 'Cần thay fam', c: 'bad', t: 'Cần thay fam' }, { id: 'own', chip: 'Chưa có chủ', c: 'warn', t: 'Có khách, chưa có chủ fam' },
+      { id: 'cu', chip: 'Fam cũ', c: 'bad', t: 'Fam cũ, không còn pass / ngày renew' },
     ],
     todoTags(x, g) { return x.tags.filter(t => t.id !== g); },
     todoHid(g) { return !!this.tdHide[g.id] && !this.tdQ.trim() && !this.tdF; },
+    todoCanDel(x) { return !!x.f.email && this.can('retire') && this.can('vacate'); },
+    todoDel(f) { this.tdDel = this.tdDel === f.rn ? '' : f.rn; },
+    todoDelCus(f) {
+      const huy = c => !String(c.mailPhu || '').includes('@') && /^\s*(hủy|huỷ|huy)/i.test(String(c.mailPhu || '').normalize('NFC'));
+      return (f.customers || []).filter(c => c.email).map(c => ({ c, do: c.daysLeft != null && c.daysLeft < 0 ? 'stay' : huy(c) ? 'kick' : 'move' }));
+    },
+    // Xoá fam: khách còn hạn cất xuống cuối sheet + ghi vào "Khách xem lại" → gỡ chủ fam. Ẩn ngay, lưu nền; lỗi thì hiện lại
+    async todoDelRun(f) {
+      const key = f.email.toLowerCase(), cus = this.todoDelCus(f).filter(k => k.do !== 'stay'), kept = [];
+      if (this.tdGone[f.rn] === key) return;
+      this.tdDel = ''; this.tdGone = { ...this.tdGone, [f.rn]: key }; this.error = '';
+      this.toast = f.rn + ': đang xoá, lưu nền'; setTimeout(() => this.toast = '', 1800);
+      try {
+        for (const { c, do: d } of cus) {
+          await this.api({ action: 'vacate', row: c.row, email: c.email, reason: d === 'kick' ? 'đã huỷ, xoá fam cũ' : 'xoá fam cũ', ...(d === 'kick' ? { kind: 'kick' } : {}) });
+          if (d === 'kick') continue;
+          kept.push(c.email);
+          await this.api({ action: 'note', rn: 'XEMLAI', text: [c.email, c.hsd, c.ctv, f.rn, c.mailPhu].map(v => String(v || '').replace(/\|/g, '/')).join(' | ') });
+        }
+        const r = await this.api({ action: 'retire', rn: f.rn, stockRow: f.stockRow });
+        this.lastDone = '✓ Đã xoá ' + f.rn + ' (' + f.email + '): ' + r.status + '.' + (kept.length ? ' ' + kept.length + ' khách còn hạn nằm ở Khách xem lại: ' + kept.join(', ') + '.' : '') + ' Hoàn tác ở tab Lịch sử.';
+        this.lastActionId = r.actionId || '';
+      } catch (e) {
+        const g = { ...this.tdGone }; delete g[f.rn]; this.tdGone = g;
+        this.lastActionId = ''; this.lastDone = '⚠ ' + f.rn + ' chưa xoá xong: ' + e.message + (kept.length ? ' (đã cất: ' + kept.join(', ') + ')' : '') + '. Tải lại rồi bấm xoá lần nữa.';
+        this.afterWrite();
+      }
+      if (kept.length && this.me.role === 'admin') this.loadNotes();
+    },
     todoCanFi(x) { return !!x.f.email && ['admin', 'nhanvien'].includes(this.me.role); },
     todoAct(x) { return (x.k['2fa'] || x.k.info) && this.todoCanFi(x) ? 'fi' : x.k.due ? 'due' : x.k.slot ? 'slot' : ''; },
     todoN(id) { return this.tdL.filter(x => x.k[id]).length; },
@@ -5970,6 +6021,7 @@ function app() {
         else {
           this.lastDone = '↩ Đã hoàn tác ' + r.rn + ' về ' + r.restoredTo + (r.goc ? ' (cả data gốc)' : '') + ' (' + r.fr + ' trả lại kho FR).';
           if (this.lastActionId === id) this.lastActionId = '';
+          this.tdGone = {};
           this.afterWrite(); this.load(); if (this.view === 'log') this.loadLog();
         }
       } catch (e) { this.error = e.message; }
