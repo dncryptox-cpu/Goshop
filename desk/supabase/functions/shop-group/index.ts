@@ -5,6 +5,8 @@
 // Gọi: cron {op:"tick"} kèm header x-key (desk_docs grp_key) · admin GI {pass, op}
 // desk_docs settings: grp_cfg {chat} · grp_state {pr, drops, menu} (desk-bot đọc drops để báo khách bấm 🔔) · grp_promo {list} · ctv_ch {chat, msg, txt}
 // - Kênh CTV (@khohanggoshop): 1 tin ghim bảng giá CTV do bot CTV đăng khi DNC bấm; cron sửa chính tin đó khi giá / tồn đổi, không đăng bài mới.
+// - Nhắn qua bot (op bc_*): DNC soạn 1 tin → gửi cho khách lẻ (bot khách) và / hoặc CTV (bot CTV), mỗi nhóm thấy giá của mình. Chỉ gửi khi DNC bấm.
+//   desk_docs: bcast_<id> = 1 đợt gửi (đủ danh sách nhận + đang tới đâu) · bc_off {at, off, block} = ai đã tắt tin, ai chặn bot
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default);
@@ -297,6 +299,122 @@ async function ctvTick(all: Item[]) {
   else if (/not found|can't be edited/i.test(r.description)) await put("ctv_ch", { chat: ch.chat, err: "bảng giá trên kênh đã bị xoá, bấm Đăng lại" });
 }
 
+/* ---------- nhắn khách qua bot ----------
+   Không gửi cho: người đã bấm 🔕, người đã chặn bot, người đang chờ fix lỗi. Ai có ở cả 2 bot thì chỉ nhận 1 tin, bên bot CTV.
+   Tiến độ ghi TRƯỚC khi gửi từng mẻ: đứt giữa chừng thì cron gửi tiếp phần còn lại, không ai nhận 2 lần. */
+const CTV_BASE = 1e15, OWNER_CHAT = Deno.env.get("TG_CHAT_ID") || "1134598172";
+type Who = "le" | "ctv" | "moi";   // moi = vào bot CTV nhưng chưa mở giá CTV
+type Bc = { id: string; at: number; text: string; items: { id: string; nm: string }[]; aud: string[]; msg: Partial<Record<Who, unknown>>; to: { c: string; w: Who }[]; i: number; ok: number; block: number; fail: number; err?: string; st: "run" | "done" | "stop"; lease: number; rev: number };
+type BcOff = { at: number; off: Record<string, number>; block: Record<string, number> };
+const real = (c: string | number) => +c >= CTV_BASE ? String(+c - CTV_BASE) : String(c);
+const later = (p: Promise<unknown>) => { const q = p.catch((e) => console.error("bc", e)); (globalThis as any).EdgeRuntime?.waitUntil?.(q); };
+/* sửa có điều kiện: chỉ ghi khi bản ghi chưa bị nơi khác sửa (nút Dừng, cron, 2 lượt chạy song song). fn trả null = thôi */
+async function bcEdit(id: string, fn: (j: Bc) => Bc | null): Promise<Bc | null> {
+  for (let n = 0; n < 8; n++) {
+    const j = await get<Bc | null>("bcast_" + id, null); if (!j) return null;
+    const old = j.rev, k = fn(j); if (!k) return null; k.rev = old + 1;
+    const { data, error } = await db.from("desk_docs").update({ data: k, updated_at: new Date().toISOString() }).eq("user_id", await owner()).eq("kind", "settings").eq("key", "bcast_" + id).eq("data->>rev", String(old)).select("key");
+    if (error) throw new Error(error.message); if (data?.length) return k;
+  }
+  throw new Error("bận, thử lại");
+}
+async function bcList(n = 8): Promise<Bc[]> {
+  const { data, error } = await db.from("desk_docs").select("data").eq("user_id", await owner()).eq("kind", "settings").like("key", "bcast\\_%").order("key", { ascending: false }).limit(n);
+  if (error) throw new Error(error.message); return (data || []).map((x) => x.data as Bc);
+}
+/* ai đã bấm 🔕: đọc từ lịch sử trò chuyện (bot khách ghi mọi lần bấm), nhớ lại vào bc_off vì lịch sử chỉ giữ 60 dòng */
+async function bcOff(): Promise<BcOff> {
+  const o = await get<BcOff>("bc_off", { at: 0, off: {}, block: {} }), now = Date.now();
+  let ch = false;
+  for (let from = 0; ; from += 500) {
+    const { data, error } = await db.from("desk_docs").select("key,data").eq("user_id", await owner()).eq("kind", "settings").like("key", "cuslog\\_%").gt("updated_at", new Date(Math.max(0, o.at - 12e4)).toISOString()).order("key").range(from, from + 499);
+    if (error) throw new Error(error.message);
+    for (const r of data || []) for (const l of (Array.isArray(r.data) ? r.data : []) as { t: number; d: string; x: string }[])
+      if ((l.d === "in" && l.x.startsWith("[bấm] 🔕")) || (l.d === "out" && l.x.startsWith("🔕 Đã tắt"))) { const k = real(r.key.slice(7)); if (l.t > (o.off[k] || 0)) { o.off[k] = l.t; ch = true; } }
+    if ((data || []).length < 500) break;
+  }
+  if (ch || now - o.at > 6 * 36e5) { o.at = now; await put("bc_off", o); }
+  return o;
+}
+async function bcWho() {
+  const [cus, dv, pr, o, cc] = await Promise.all([get<any>("cus_bot", null), get<any>("dv_cfg", {}), get<any>("cus_promo", {}), bcOff(), get<{ min?: number }>("ctv_cfg", {})]);
+  if (!cus?.users) throw new Error("không đọc được danh sách khách");
+  const isCtv = new Set<string>((dv.ctv || []).map((x: any) => String(x.chat))), wait = new Set<string>(), subs: Record<string, number> = {}, min = cc.min ?? 200000;
+  for (const s of Object.values(cus.subs || {}) as any[]) if (s.pending && (s.kind || "report") === "report") wait.add(real(s.chat));
+  for (const [k, v] of Object.entries(pr.sub || {}) as [string, any][]) subs[real(k)] = Math.max(subs[real(k)] || 0, v.at || 0);
+  const chats = Object.keys(cus.users).filter((c) => +c > 0), inCtv = new Set(chats.filter((c) => +c >= CTV_BASE).map(real)), to: { c: string; w: Who }[] = [], skip = { off: 0, wait: 0, block: 0 };
+  for (const c of chats) {
+    const r = real(c), viaCtv = +c >= CTV_BASE; if (!viaCtv && inCtv.has(r)) continue;
+    if (o.off[r] && !((subs[r] || 0) > o.off[r])) { skip.off++; continue; }   // bấm bật lại sau khi tắt thì nhận lại
+    if ((o.block[c] || 0) > (cus.users[c].at || 0)) { skip.block++; continue; }
+    if (wait.has(r)) { skip.wait++; continue; }
+    to.push({ c, w: isCtv.has(r) ? "ctv" : viaCtv ? (min > 0 ? "moi" : "ctv") : "le" });
+  }
+  return { to, skip, min };
+}
+const bcIs = (w: Who, aud: string[]) => aud.includes(w === "le" ? "le" : "ctv");
+/* nội dung theo nhóm: khách lẻ thấy giá lẻ (đang khuyến mãi thì gạch giá cũ), CTV thấy giá CTV */
+async function bcMsg(b: any, min: number) {
+  const text = String(b.text || "").trim().slice(0, 1500), aud = (Array.isArray(b.aud) ? b.aud : []).filter((x: string) => x === "le" || x === "ctv") as string[];
+  if (!text) throw new Say("chưa viết nội dung"); if (!aud.length) throw new Say("chưa chọn người nhận");
+  const [all, run] = await Promise.all([items(), promos()]), ids = [...new Set((Array.isArray(b.items) ? b.items : []).map(String))].slice(0, 8) as string[];
+  const l = ids.map((id) => { const i = all.find((y) => y.id === id); if (!i) throw new Say("có món không còn bán, tải lại trang"); if (i.stock === 0) throw new Say(i.nm + ": đang hết hàng"); return i; });
+  const mk = async (w: Who) => {
+    const tk = w === "le" ? CUS : CTV, me = await tg(tk, "getMe", {}); if (!me.ok) throw new Say(`bot ${w === "le" ? "khách" : "CTV"}: ${me.description}`);
+    const bot = me.result.username, rows: string[] = [], kb: unknown[][] = [];
+    for (const i of l) {
+      const p = w === "le" ? i.price : i.ctv || i.price; if (i.cost != null && p <= i.cost) throw new Say(`${i.nm}: chưa đặt lời ${w === "le" ? "giá lẻ" : "giá CTV"}, bỏ món này hoặc đặt giá trước`);
+      const k = w === "le" ? run.find((x) => !x.done && x.end > Date.now() && x.items.some((z) => z.id === i.id && off(z) && z.price === p)) : null, z = k?.items.find((x) => x.id === i.id);
+      rows.push(`<b>${esc(i.nm)}</b>\n${z ? `<s>${money(z.old)}</s> ` : ""}<b>${money(p)}</b>${k ? `, đến hết ${dm(k.end)}` : ""}`);
+      kb.push([{ text: `🛒 ${i.nm}`.slice(0, 60), url: link(bot, i.id) }]);
+    }
+    if (!l.length) kb.push([{ text: "🛒 Xem hàng và giá", url: `https://t.me/${bot}?start=shop_f` }]);
+    kb.push([{ text: "🔕 Tắt tin khuyến mãi", callback_data: "km:off" }]);
+    return { text: [esc(text), ...(rows.length ? [rows.join("\n\n")] : []), ...(w === "moi" && l.length ? [`Đây là giá CTV. Nạp ví từ ${kd(min)} là tự mở giá này.`] : [])].join("\n\n"), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: kb } };
+  };
+  const ws: Who[] = [...(aud.includes("le") ? ["le" as Who] : []), ...(aud.includes("ctv") ? ["ctv" as Who, ...(min > 0 ? ["moi" as Who] : [])] : [])], msg: Partial<Record<Who, any>> = {};
+  for (const w of ws) msg[w] = await mk(w);
+  return { text, aud, msg, items: l.map((i) => ({ id: i.id, nm: i.nm })) };
+}
+async function bcSend1(c: string, body: any): Promise<any> {
+  for (let n = 0; ; n++) {
+    const r = await fetch(`https://api.telegram.org/bot${+c >= CTV_BASE ? CTV : CUS}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: +real(c), ...body }), signal: AbortSignal.timeout(15000) }).then((x) => x.json()).catch(() => ({ ok: false, description: "mất kết nối Telegram" }));
+    if (r.error_code === 429 && n < 2) { await new Promise((d) => setTimeout(d, Math.min(20, r.parameters?.retry_after || 2) * 1000)); continue; }
+    if (r.ok) try { const k = "cuslog_" + c, l = await get<any[]>(k, []); l.push({ t: Date.now(), d: "out", x: String(body.text).replace(/<[^>]+>/g, "").slice(0, 400) }); await put(k, l.slice(-60)); } catch (e) { console.error("bc log", e); }
+    return r;
+  }
+}
+async function bcRun(id: string) {
+  for (;;) {
+    let part: Bc["to"] = [];
+    const j = await bcEdit(id, (x) => { if (x.st !== "run") return null; part = x.to.slice(x.i, x.i + 10); x.i += part.length; x.lease = Date.now(); if (!part.length) x.st = "done"; return x; });
+    if (!j || !part.length) return;
+    const t0 = Date.now(), res = await Promise.all(part.map((p) => bcSend1(p.c, j.msg[p.w]))), blk = part.filter((_, n) => !res[n].ok && /blocked|deactivated|chat not found|can't initiate/i.test(res[n].description || "")), good = res.filter((r) => r.ok).length;
+    const bad = res.find((r, n) => !r.ok && !blk.includes(part[n]));
+    await bcEdit(id, (x) => { x.ok += good; x.block += blk.length; x.fail += part.length - good - blk.length; if (bad) x.err = String(bad.description).slice(0, 150); return x; });
+    if (blk.length) { const o = await get<BcOff>("bc_off", { at: 0, off: {}, block: {} }); for (const p of blk) o.block[p.c] = Date.now(); await put("bc_off", o); }
+    await new Promise((d) => setTimeout(d, Math.max(0, 600 - (Date.now() - t0))));   // Telegram cho ~30 tin/giây
+  }
+}
+async function bcView() {
+  const [w, l] = await Promise.all([bcWho(), bcList()]);
+  return { ok: true, le: w.to.filter((x) => x.w === "le").length, ctv: w.to.filter((x) => x.w !== "le").length, skip: w.skip, min: w.min, jobs: l.map((j) => ({ id: j.id, at: j.at, text: j.text, items: j.items, aud: j.aud, n: j.to.length, i: j.i, ok: j.ok, block: j.block, fail: j.fail, err: j.err || "", st: j.st })) };
+}
+async function bcStart(b: any) {
+  if (!/^\d{13}$/.test(String(b.id || ""))) throw new Say("tải lại trang rồi gửi lại");
+  const w = await bcWho(), m = await bcMsg(b, w.min), to = w.to.filter((x) => bcIs(x.w, m.aud)); if (!to.length) throw new Say("không có ai để gửi");
+  if ((await bcList(3)).some((j) => j.st === "run")) throw new Say("đang gửi một đợt khác, đợi xong đã");
+  const j: Bc = { id: String(b.id), at: Date.now(), text: m.text, items: m.items, aud: m.aud, msg: m.msg, to, i: 0, ok: 0, block: 0, fail: 0, st: "run", lease: Date.now(), rev: 1 };
+  const { error } = await db.from("desk_docs").insert({ user_id: await owner(), kind: "settings", key: "bcast_" + j.id, data: j, updated_at: new Date().toISOString() });   // trùng mã = bấm 2 lần
+  if (error) throw error.code === "23505" ? new Say("đợt này đã gửi rồi") : new Error(error.message);
+  later(bcRun(j.id));
+}
+async function bcTest(b: any) {   // chỉ gửi cho DNC
+  const w = await bcWho(), m = await bcMsg(b, w.min), bad: string[] = [];
+  for (const k of ["le", "ctv"] as Who[]) if (m.msg[k]) { const r = await tg(k === "le" ? CUS : CTV, "sendMessage", { chat_id: +OWNER_CHAT, ...m.msg[k] as any }); if (!r.ok) bad.push(`bot ${k === "le" ? "khách" : "CTV"}: ${r.description}`); }
+  if (bad.length) throw new Say("chưa gửi thử được, " + bad.join(" · "));
+}
+
 /* cron 10 phút: hết hạn thì trả giá · giữ đúng giá đã hứa khi nguồn đổi giá · ghi món giảm giá cho desk-bot · đổi nút tin ghim */
 async function tick() {
   const errs: string[] = [];
@@ -316,12 +434,16 @@ async function tick() {
     if (w && !np && !w.np && a < w.a && i.price < w.p) s.drops.push({ t: Date.now(), id: i.id, old: w.p });
     s.pr[i.id] = { p: i.price, a, np };
   }
-  s.drops = s.drops.filter((x) => Date.now() - x.t < 14 * 864e5).slice(-200);
+  let bcs: Bc[] = []; try { bcs = await bcList(); } catch (e) { errs.push("nhắn bot: " + (e as Error).message); }
+  // món vừa nhắn cho khách lẻ thì bỏ khỏi tin tự báo giảm giá, khỏi nhắn 2 lần
+  s.drops = s.drops.filter((x) => Date.now() - x.t < 14 * 864e5 && !bcs.some((j) => j.aud.includes("le") && Math.abs(j.at - x.t) < 864e5 && j.items.some((i) => i.id === x.id))).slice(-200);
   if (s.menu && list.length) {
     const b = await bots(await chatOf()), kb = menuKb(list, b.shop), j = JSON.stringify(kb);
     if (j !== s.menu.kb) { const r = b.token ? await tg(b.token, "editMessageReplyMarkup", { chat_id: s.menu.to, message_id: s.menu.id, reply_markup: kb }) : { ok: false, description: "không có bot" }; if (r.ok || /not modified/.test(r.description)) s.menu.kb = j; else if (/not found|can't be edited/i.test(r.description)) s.menu = undefined; }
   }
   try { await ctvTick(list); } catch (e) { errs.push("kênh CTV: " + (e as Error).message); }
+  for (const j of bcs) if (j.st === "run" && Date.now() - j.lease > 12e4) later(bcRun(j.id));   // đợt gửi bị đứt: gửi tiếp
+  if (bcs.length) try { await bcOff(); } catch (e) { errs.push("nhắn bot: " + (e as Error).message); }
   s.err = errs.join(" · "); s.at = Date.now(); await put("grp_state", s);
   return { ok: true, err: s.err };
 }
@@ -349,6 +471,10 @@ Deno.serve(async (req) => {
     if (b.op === "ctv_get") return J(await ctvView());
     if (b.op === "ctv_post") { const note = await ctvPost(); return J({ ...(await ctvView()), note }); }
     if (b.op === "ctv_brand") { const note = await ctvBrand(); return J({ ...(await ctvView()), note }); }
+    if (b.op === "bc_get") return J(await bcView());
+    if (b.op === "bc_test") { await bcTest(b); return J({ ok: true }); }
+    if (b.op === "bc_send") { await bcStart(b); return J(await bcView()); }
+    if (b.op === "bc_stop") { await bcEdit(String(b.id || "").replace(/\D/g, ""), (j) => j.st === "run" ? { ...j, st: "stop" } : null); return J(await bcView()); }
     if (b.op === "end") { await promoEnd(String(b.id || "")); return J(await view()); }
     return J({ ok: false, error: "op?" });
   } catch (e) { if (e instanceof Say) return J({ ok: false, error: e.message }); console.error(e); return J({ ok: false, error: (e as Error).message }, 500); }
