@@ -519,6 +519,27 @@
 
                     <!-- ===== TAB KHÁCH ===== -->
                     <div x-show="mainTab === 'khach'" class="space-y-4">
+                    <!-- ===== Đơn nhanh: gõ 1 dòng → lưu Sheet + Tài chính → ra tin gửi khách ===== -->
+                    <form @submit.prevent="quickSave()" class="bg-white rounded-xl border border-gray-200 p-3 sm:p-4 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <label for="gptQuick" class="text-xs font-extrabold text-gray-900">Đơn nhanh</label>
+                            <button type="button" x-show="gptPass" @click="editGptPass()" class="text-[11px] font-semibold text-gray-500 underline hover:text-gray-800">Đổi mật khẩu acc</button>
+                        </div>
+                        <div class="flex flex-col sm:flex-row gap-2">
+                            <input id="gptQuick" x-model="quickText" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="NguyenDuy 3th 300k"
+                                   class="w-full sm:flex-1 h-11 border border-gray-200 rounded-lg px-3 text-base sm:text-sm font-semibold focus:outline-none focus:border-indigo-500">
+                            <button type="submit" :disabled="!quick.ok || !gptPass || chatgptSubmitting || chatgptLoading"
+                                    class="h-11 px-4 bg-gray-900 hover:bg-black disabled:opacity-40 text-white rounded-lg text-xs font-bold whitespace-nowrap"
+                                    x-text="chatgptSubmitting ? 'Đang lưu…' : (quick.renew ? 'Gia hạn + ra tin' : 'Lưu + ra tin')"></button>
+                        </div>
+                        <p x-show="quickText.trim()" id="gptQuickView" class="text-xs font-semibold" :class="quick.ok ? (quick.renew ? 'text-amber-700' : 'text-gray-700') : 'text-rose-600'" x-text="quick.view"></p>
+                        <div x-show="!gptPass" class="flex flex-col sm:flex-row sm:items-center gap-2 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                            <span class="text-xs font-semibold text-amber-900 sm:flex-1">Nhập mật khẩu acc ChatGPT một lần để tin gửi khách có sẵn. Chỉ lưu trên máy này.</span>
+                            <input id="gptPassInput" x-model="gptPassDraft" @keydown.enter.prevent="saveGptPass()" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Mật khẩu acc" class="h-10 border border-amber-300 rounded-lg px-3 text-base sm:text-xs font-mono bg-white focus:outline-none">
+                            <button type="button" @click="saveGptPass()" class="h-10 px-3 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold">Lưu</button>
+                        </div>
+                    </form>
+
                     <!-- ===== Lọc nhanh + tìm ===== -->
                     <div class="flex flex-col xl:flex-row xl:items-center gap-3">
                         <div class="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-0.5">
@@ -2211,6 +2232,63 @@
                     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.flushMoney(); });
                 },
 
+                // ===== Đơn nhanh =====
+                quickText: '',
+                quickEmail: 'dncethxyz@gmail.com',
+                // Mật khẩu acc gốc: chỉ ở localStorage máy này. Repo + trang này công khai, KHÔNG ghi mật khẩu vào code.
+                gptPass: localStorage.getItem('gpt_pass_dncethxyz@gmail.com') || '',
+                gptPassDraft: '',
+                saveGptPass() {
+                    const v = this.gptPassDraft.trim();
+                    if (!v) return;
+                    localStorage.setItem('gpt_pass_' + this.quickEmail, v);
+                    this.gptPass = v; this.gptPassDraft = '';
+                    this.showToast('Đã lưu mật khẩu trên máy này');
+                },
+                editGptPass() { this.gptPassDraft = this.gptPass; this.gptPass = ''; this.$nextTick(() => document.getElementById('gptPassInput').focus()); },
+                // "Nguyễn Duy 3th 300k" → { name, code: NguyenDuy, months: 3, price: 300000 }
+                parseQuick(text) {
+                    let t = ' ' + String(text || '').normalize('NFC').replace(/\s+/g, ' ').trim() + ' ', price = 0, months = 0;
+                    t = t.replace(/ (\d+(?:[.,]\d+)?) ?(k|tr|triệu)(\d{1,2})?(?= )/i, (m, n, u, tail) => {
+                        price = Math.round(parseFloat(n.replace(',', '.')) * (/^k$/i.test(u) ? 1e3 : 1e6)) + (tail && !/^k$/i.test(u) ? Number(tail.padEnd(3, '0')) * 1e3 : 0); return ' ';
+                    });
+                    if (!price) t = t.replace(/ (\d{1,3}(?:[.,]\d{3})+|\d{5,7}) ?(?:đ|d|vnđ|vnd)?(?= )/i, (m, n) => { price = Number(n.replace(/[.,]/g, '')); return ' '; });
+                    t = t.replace(/ (\d{1,2}) ?(tháng|thang|th|t|m|năm|nam)(?= )/i, (m, n, u) => { months = Number(n) * (/^n/i.test(u) ? 12 : 1); return ' '; });
+                    if (!months) t = t.replace(/ (1|3|6|12)(?= )/, (m, n) => { months = Number(n); return ' '; });
+                    const name = t.replace(/ (?:chatgpt|gpt)(?= )/gi, ' ').replace(/\s+/g, ' ').trim();
+                    const plain = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
+                    const words = plain.split(' ').filter(Boolean);
+                    const code = words.length > 1 ? words.map(w => w[0].toUpperCase() + w.slice(1)).join('') : plain;
+                    if (!price && months === 3) price = 300000;
+                    return { name, code, months, price };
+                },
+                get quick() {
+                    const q = this.parseQuick(this.quickText), miss = [];
+                    if (!q.code) miss.push('mã khách'); if (!(q.months > 0 && q.months <= 36)) miss.push('số tháng'); if (!(q.price > 0)) miss.push('số tiền');
+                    if (miss.length) return { ...q, ok: false, renew: false, view: 'Thiếu ' + miss.join(', ') };
+                    const old = this._allItemsOf(q.code);
+                    const tien = q.price.toLocaleString('vi-VN') + 'đ';
+                    if (old.length) {
+                        const it = old[0], base = it.expired ? new Date() : it.expiryDate;
+                        return { ...q, ok: true, renew: true, view: `Mã ${q.code} đã có (${this.getItemUserName(it) || q.code}) → GIA HẠN ${q.months} tháng · ${tien} · HSD ${it.expiryDate} → ${this.calculateExpiry(base, q.months)}. Khách khác trùng tên thì đổi mã.` };
+                    }
+                    return { ...q, ok: true, renew: false, view: `Khách mới ${q.code} · ${q.months} tháng · ${tien} · HSD ${this.calculateExpiry(this.formatDateStr(new Date()), q.months)}` };
+                },
+                async quickSave() {
+                    const q = this.quick;
+                    if (!q.ok || !this.gptPass || this.chatgptSubmitting || this.chatgptLoading) return;
+                    this.chatgptSearch = ''; this.chatgptStatusFilter = 'all'; // luồng gia hạn tìm khách trong danh sách đang lọc
+                    this.openChatgptModal();
+                    this.activeModalTab = 'manual';
+                    this.syncFinancial = true;
+                    const f = this.chatgptForm;
+                    if (q.renew) { f.orderType = 'renew'; f.selectedRenewId = q.code.toUpperCase(); this.onSelectRenewCustomer(); f.note = ''; }
+                    else { f.userCode = q.code; f.userName = q.name; }
+                    f.duration = q.months; f.price = q.price;
+                    await this.submitChatgptForm();
+                    if (this.manualOrderResultData && this.manualOrderResultData.text) this.quickText = ''; // lỗi thì giữ lại dòng đã gõ
+                },
+
                 refreshIcons() {
                     clearTimeout(this._iconTimer);
                     this._iconTimer = setTimeout(() => { if (window.lucide) window.lucide.createIcons(); }, 30);
@@ -3267,7 +3345,7 @@ ${rawClean}`;
                             activationDateIso: this.toIsoDateStr(new Date()),
                             device: '',
                             ctv: 'Dnc',
-                            price: 150000,
+                            price: 300000,
                             cost: 0,
                             note: '',
                             source: 'Nhập tay'
@@ -3365,7 +3443,22 @@ ${rawClean}`;
                             const f = this.chatgptForm, isRenew = f.orderType === 'renew';
                             const code = (f.userCode || '').trim();
                             const line = '━━━━━━━━━━━━━━';
-                            const text = [
+                            const pass = (f.rootEmail || '').trim().toLowerCase() === this.quickEmail ? this.gptPass : '';
+                            const text = !isRenew && code ? [
+                                `${f.rootEmail} (nhập ở ô Email)`,
+                                'Sau đó chọn phương thức Login bằng mật khẩu.',
+                                pass ? `Mật khẩu: ${pass}` : '',
+                                '',
+                                `Tới bước nhập mã, lấy ở trang: https://godnc.com/vgpt/?ma=${encodeURIComponent(code)}`,
+                                'Gõ mã khách vào là lấy được.',
+                                `Mã khách của bạn là: ${code}`,
+                                '',
+                                line,
+                                `📦 ChatGPT Plus dùng chung · ${duration} tháng`,
+                                `📅 Ngày mua: ${actDateStr}`,
+                                `⏳ HSD: ${finalHsdStr}`,
+                                `💰 Số tiền: ${(Number(f.price) || 0).toLocaleString('vi-VN')}đ`
+                            ].filter((l, i, a) => l || a[i - 1]).join('\n') : [
                                 isRenew ? '✅ GIA HẠN CHATGPT THÀNH CÔNG' : '🎉 KÍCH HOẠT CHATGPT THÀNH CÔNG',
                                 line,
                                 `👤 Khách: ${custName}${code ? ' (' + code + ')' : ''}`,
