@@ -118,6 +118,13 @@
   .lazy{content-visibility:auto;contain-intrinsic-size:auto 120px}
   .chip{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:16px;padding:4px 12px;font-size:13px}
   .chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+  /* thanh thành viên: fam đang có mấy người (xanh = còn hạn, xám = hết hạn, viền = trống) */
+  .card>.row.fam-hd{flex-wrap:wrap} .card>.row.fam-hd>.rn{min-width:0} .card>.row.fam-hd>.badge,.card>.row.fam-hd>.btn.pri{margin-left:0} .card>.row.fam-hd>.grow{flex:1 1 calc(100% - 190px);order:9} .fam-hd>.lo{order:10} @media(max-width:560px){.card>.row.fam-hd>.grow{flex-basis:100%}}
+  .memb{display:inline-flex;align-items:center;gap:2px;margin-right:auto;font-size:12px;white-space:nowrap}
+  .memb i{width:12px;height:4px;border-radius:2px;background:var(--ok)} .memb i.old{background:color-mix(in srgb,var(--mute) 45%,transparent)} .memb i.no{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mute) 45%,transparent)}
+  .memb b{margin-left:5px}
+  .em-row{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
+  .em-row>.grow{flex:1 1 100px;overflow-wrap:anywhere}
   .due-cus{max-height:340px;overflow:auto;margin-top:8px}
   .due-row{display:grid;grid-template-columns:64px minmax(0,1fr) 84px 92px 130px;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
   .due-row>.btn{width:auto;justify-self:start}
@@ -1159,6 +1166,23 @@
           </template>
         </div>
         <template x-if="tab==='due' && !searchOn() && !loading && due.length===0"><div class="empty">Không có RN nào đến hạn.</div></template>
+        <template x-if="tab==='due' && !searchOn() && emFams().length">
+          <div class="card" style="margin-bottom:14px;border-color:var(--warn)">
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <div class="grow"><b x-text="emFams().length + ' fam đã hết khách còn hạn'"></b> <span class="mute" style="font-size:13px">· bấm để đưa về Trống, hoàn tác ở Lịch sử</span></div>
+              <button class="btn sm pri" x-show="can('retire') && emClean().length > 1" @click="emptyAll()" :disabled="!!emBusy || loading" x-text="emBusy || (emCf ? 'Bấm lần nữa: ' + emClean().length + ' fam về Trống' : 'Chuyển ' + emClean().length + ' fam không còn khách')"></button>
+            </div>
+            <div class="due-cus" style="max-height:240px">
+              <template x-for="f in emFams()" :key="'em' + f.rn">
+                <div class="em-row">
+                  <button class="btn sm" @click="dueDay=''; dueCtv=''; dueOpen(f.rn, $event)" title="Mở fam này" x-text="f.rn"></button>
+                  <span class="grow mute" x-text="emNote(f)"></span>
+                  <button class="btn sm" x-show="can('retire') && emCan(f)" @click="emptyFam(f)" :disabled="!!f.rtBusy || !!emBusy || loading" x-text="f.rtBusy ? 'Đang ghi…' : (f.rtConfirm ? 'Bấm lần nữa' : 'Chuyển sang Trống')"></button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
         <template x-if="tab==='due' && !searchOn() && dueCtv">
           <div class="card" style="margin-bottom:14px">
             <div class="row" style="gap:8px">
@@ -1272,11 +1296,12 @@
           <div :data-fam="f.rn">
           <div class="day-h row" style="gap:10px" x-show="tab==='due' && !searchOn() && (i === 0 || dayKey(f) !== dayKey(fs[i - 1] || f))"><span x-text="dayGroup(f)"></span></div>
           <div class="card" :class="f.famState ? (f.famState.state === 'deleted' ? 'fs-del' : 'fs-scan') : ''" style="padding:0">
-            <div class="row" style="padding:12px 14px">
+            <div class="row fam-hd" style="padding:12px 14px">
               <button class="btn sm xp" @click="toggleOpen(f.rn)" :aria-expanded="isOpen(f.rn)" x-text="expanded(f) ? '▾' : '▸'" title="Xem nhanh"></button>
               <div class="rn" x-text="f.rn"></div>
+              <span class="memb" :title="memTip(f)"><template x-for="(k, n) in memBar(f)" :key="n"><i :class="k"></i></template><b x-text="memN(f) + '/' + memBar(f).length"></b></span>
               <button class="badge warn" style="border:0;cursor:pointer" x-show="famMissing(f).length" @click="openFi(f)" :title="'Bấm để điền ' + famMissing(f).join(', ')" x-text="'Thiếu ' + famMissing(f).join(' · ')"></button>
-              <button class="btn sm" x-show="can('sendMail') && f.customers && f.customers.length" @click="mailFam(f)" title="Chọn / bỏ chọn cả fam để gửi mail" x-text="famMailed(f) ? '✉ bỏ fam' : '✉ cả fam'"></button>
+              <button class="btn sm lo" x-show="can('sendMail') && f.customers && f.customers.length" @click="mailFam(f)" title="Chọn / bỏ chọn cả fam để gửi mail" x-text="famMailed(f) ? '✉ bỏ fam' : '✉ cả fam'"></button>
               <div class="grow">
                 <div x-show="f.famState" style="margin-bottom:4px">
                   <span class="badge st-del" x-show="f.famState && f.famState.state === 'deleted'" :title="f.famState ? 'Đánh dấu ' + f.famState.at + ' · ' + f.famState.by : ''" x-text="'🗑 ĐÃ XOÁ NHÓM · chờ mời FR' + (f.famState ? ' (' + f.famState.at + ')' : '')"></span>
@@ -1284,7 +1309,7 @@
                 </div>
                 <div class="mono ellip" x-text="f.email"></div>
                 <div class="mute" style="font-size:13px">
-                  Renew <span x-show="!f.rw" x-text="f.renew || '—'"></span><button class="btn xs" x-show="!f.rw && (me.role === 'admin' || me.role === 'nhanvien')" style="margin-left:4px;padding:0 6px" title="Sửa ngày renew" @click="f.rw = { iso: isoOf(f.renew), busy: false }">✎ sửa</button><span x-show="f.rw" style="display:inline-flex;gap:4px;align-items:center"><input type="date" :value="f.rw && f.rw.iso" @change="f.rw.iso = $event.target.value" style="padding:1px 4px;font-size:13px"><button class="btn xs" style="color:var(--ok)" @click="saveRenew(f)" :disabled="f.rw && f.rw.busy" x-text="f.rw && f.rw.busy ? '…' : 'Lưu'"></button><button class="btn xs" @click="f.rw = null">Huỷ</button></span> · <span x-text="activeCount(f)"></span>/<span x-text="f.customers.length"></span> khách còn hạn<span x-show="tab==='due' && !searchOn() && dueMin(f) < 1e9" x-text="' · HSD gần nhất ' + hsdLeft(dueMin(f))"></span>
+                  Renew <span x-show="!f.rw" x-text="f.renew || '—'"></span><button class="btn xs" x-show="!f.rw && (me.role === 'admin' || me.role === 'nhanvien')" style="margin-left:4px;padding:0 6px" title="Sửa ngày renew" @click="f.rw = { iso: isoOf(f.renew), busy: false }">✎ sửa</button><span x-show="f.rw" style="display:inline-flex;gap:4px;align-items:center"><input type="date" :value="f.rw && f.rw.iso" @change="f.rw.iso = $event.target.value" style="padding:1px 4px;font-size:13px"><button class="btn xs" style="color:var(--ok)" @click="saveRenew(f)" :disabled="f.rw && f.rw.busy" x-text="f.rw && f.rw.busy ? '…' : 'Lưu'"></button><button class="btn xs" @click="f.rw = null">Huỷ</button></span>
                   <span class="badge" :class="stClass(f.status)" style="margin-left:4px" x-text="f.status || '—'"></span>
                   <span class="badge bad" style="margin-left:4px" x-show="f.blockedUntil" x-text="'⛔ chặn mời đến ' + f.blockedUntil"></span>
                 </div>
@@ -1292,7 +1317,7 @@
               <span class="badge bad" x-show="botRep(f).length" x-text="'🚨 ' + botRep(f).length + ' báo lỗi'"></span>
               <span class="badge warn" x-show="f.report && f.report.reinvites.length" x-text="'🔁 ' + (f.report ? f.report.reinvites.length : 0) + ' cần mời lại'"></span>
               <span class="badge" :class="f.daysToRenew<0 ? 'bad' : (f.daysToRenew===0 ? 'warn' : '')" x-text="f.daysToRenew===null ? f.status : renewLabel(f.daysToRenew)"></span>
-              <button class="btn sm" x-show="can('note')" @click="noteFor = noteFor===f.rn ? '' : f.rn; noteText=''" title="Ghi chú cho admin">Ghi chú</button>
+              <button class="btn sm lo" x-show="can('note')" @click="noteFor = noteFor===f.rn ? '' : f.rn; noteText=''" title="Ghi chú cho admin">Ghi chú</button>
               <button class="btn pri sm" x-show="can('complete')" @click="openSwap(f)">Thay fam</button>
             </div>
             <template x-if="noOwner(f)">
@@ -1729,6 +1754,23 @@
           </template>
         </div>
         <template x-if="tab==='due' && !searchOn() && !loading && due.length===0"><div class="empty">Không có RN nào đến hạn.</div></template>
+        <template x-if="tab==='due' && !searchOn() && emFams().length">
+          <div class="card" style="margin-bottom:14px;border-color:var(--warn)">
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <div class="grow"><b x-text="emFams().length + ' fam đã hết khách còn hạn'"></b> <span class="mute" style="font-size:13px">· bấm để đưa về Trống, hoàn tác ở Lịch sử</span></div>
+              <button class="btn sm pri" x-show="can('retire') && emClean().length > 1" @click="emptyAll()" :disabled="!!emBusy || loading" x-text="emBusy || (emCf ? 'Bấm lần nữa: ' + emClean().length + ' fam về Trống' : 'Chuyển ' + emClean().length + ' fam không còn khách')"></button>
+            </div>
+            <div class="due-cus" style="max-height:240px">
+              <template x-for="f in emFams()" :key="'em' + f.rn">
+                <div class="em-row">
+                  <button class="btn sm" @click="dueDay=''; dueCtv=''; dueOpen(f.rn, $event)" title="Mở fam này" x-text="f.rn"></button>
+                  <span class="grow mute" x-text="emNote(f)"></span>
+                  <button class="btn sm" x-show="can('retire') && emCan(f)" @click="emptyFam(f)" :disabled="!!f.rtBusy || !!emBusy || loading" x-text="f.rtBusy ? 'Đang ghi…' : (f.rtConfirm ? 'Bấm lần nữa' : 'Chuyển sang Trống')"></button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
         <template x-if="tab==='due' && !searchOn() && dueCtv">
           <div class="card" style="margin-bottom:14px">
             <div class="row" style="gap:8px">
@@ -1842,11 +1884,12 @@
           <div :data-fam="f.rn">
           <div class="day-h row" style="gap:10px" x-show="tab==='due' && !searchOn() && (i === 0 || dayKey(f) !== dayKey(fs[i - 1] || f))"><span x-text="dayGroup(f)"></span></div>
           <div class="card" :class="f.famState ? (f.famState.state === 'deleted' ? 'fs-del' : 'fs-scan') : ''" style="padding:0">
-            <div class="row" style="padding:12px 14px">
+            <div class="row fam-hd" style="padding:12px 14px">
               <button class="btn sm xp" @click="toggleOpen(f.rn)" :aria-expanded="isOpen(f.rn)" x-text="expanded(f) ? '▾' : '▸'" title="Xem nhanh"></button>
               <div class="rn" x-text="f.rn"></div>
+              <span class="memb" :title="memTip(f)"><template x-for="(k, n) in memBar(f)" :key="n"><i :class="k"></i></template><b x-text="memN(f) + '/' + memBar(f).length"></b></span>
               <button class="badge warn" style="border:0;cursor:pointer" x-show="famMissing(f).length" @click="openFi(f)" :title="'Bấm để điền ' + famMissing(f).join(', ')" x-text="'Thiếu ' + famMissing(f).join(' · ')"></button>
-              <button class="btn sm" x-show="can('sendMail') && f.customers && f.customers.length" @click="mailFam(f)" title="Chọn / bỏ chọn cả fam để gửi mail" x-text="famMailed(f) ? '✉ bỏ fam' : '✉ cả fam'"></button>
+              <button class="btn sm lo" x-show="can('sendMail') && f.customers && f.customers.length" @click="mailFam(f)" title="Chọn / bỏ chọn cả fam để gửi mail" x-text="famMailed(f) ? '✉ bỏ fam' : '✉ cả fam'"></button>
               <div class="grow">
                 <div x-show="f.famState" style="margin-bottom:4px">
                   <span class="badge st-del" x-show="f.famState && f.famState.state === 'deleted'" :title="f.famState ? 'Đánh dấu ' + f.famState.at + ' · ' + f.famState.by : ''" x-text="'🗑 ĐÃ XOÁ NHÓM · chờ mời FR' + (f.famState ? ' (' + f.famState.at + ')' : '')"></span>
@@ -1854,7 +1897,7 @@
                 </div>
                 <div class="mono ellip" x-text="f.email"></div>
                 <div class="mute" style="font-size:13px">
-                  Renew <span x-show="!f.rw" x-text="f.renew || '—'"></span><button class="btn xs" x-show="!f.rw && (me.role === 'admin' || me.role === 'nhanvien')" style="margin-left:4px;padding:0 6px" title="Sửa ngày renew" @click="f.rw = { iso: isoOf(f.renew), busy: false }">✎ sửa</button><span x-show="f.rw" style="display:inline-flex;gap:4px;align-items:center"><input type="date" :value="f.rw && f.rw.iso" @change="f.rw.iso = $event.target.value" style="padding:1px 4px;font-size:13px"><button class="btn xs" style="color:var(--ok)" @click="saveRenew(f)" :disabled="f.rw && f.rw.busy" x-text="f.rw && f.rw.busy ? '…' : 'Lưu'"></button><button class="btn xs" @click="f.rw = null">Huỷ</button></span> · <span x-text="activeCount(f)"></span>/<span x-text="f.customers.length"></span> khách còn hạn<span x-show="tab==='due' && !searchOn() && dueMin(f) < 1e9" x-text="' · HSD gần nhất ' + hsdLeft(dueMin(f))"></span>
+                  Renew <span x-show="!f.rw" x-text="f.renew || '—'"></span><button class="btn xs" x-show="!f.rw && (me.role === 'admin' || me.role === 'nhanvien')" style="margin-left:4px;padding:0 6px" title="Sửa ngày renew" @click="f.rw = { iso: isoOf(f.renew), busy: false }">✎ sửa</button><span x-show="f.rw" style="display:inline-flex;gap:4px;align-items:center"><input type="date" :value="f.rw && f.rw.iso" @change="f.rw.iso = $event.target.value" style="padding:1px 4px;font-size:13px"><button class="btn xs" style="color:var(--ok)" @click="saveRenew(f)" :disabled="f.rw && f.rw.busy" x-text="f.rw && f.rw.busy ? '…' : 'Lưu'"></button><button class="btn xs" @click="f.rw = null">Huỷ</button></span>
                   <span class="badge" :class="stClass(f.status)" style="margin-left:4px" x-text="f.status || '—'"></span>
                   <span class="badge bad" style="margin-left:4px" x-show="f.blockedUntil" x-text="'⛔ chặn mời đến ' + f.blockedUntil"></span>
                 </div>
@@ -1862,7 +1905,7 @@
               <span class="badge bad" x-show="botRep(f).length" x-text="'🚨 ' + botRep(f).length + ' báo lỗi'"></span>
               <span class="badge warn" x-show="f.report && f.report.reinvites.length" x-text="'🔁 ' + (f.report ? f.report.reinvites.length : 0) + ' cần mời lại'"></span>
               <span class="badge" :class="f.daysToRenew<0 ? 'bad' : (f.daysToRenew===0 ? 'warn' : '')" x-text="f.daysToRenew===null ? f.status : renewLabel(f.daysToRenew)"></span>
-              <button class="btn sm" x-show="can('note')" @click="noteFor = noteFor===f.rn ? '' : f.rn; noteText=''" title="Ghi chú cho admin">Ghi chú</button>
+              <button class="btn sm lo" x-show="can('note')" @click="noteFor = noteFor===f.rn ? '' : f.rn; noteText=''" title="Ghi chú cho admin">Ghi chú</button>
               <button class="btn pri sm" x-show="can('complete')" @click="openSwap(f)">Thay fam</button>
             </div>
             <template x-if="noOwner(f)">
@@ -3256,7 +3299,7 @@ function app() {
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
     _allLoading: false, tdL: [], tdQ: '', tdF: '', tdFi: {}, tdHide: { empty: true }, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, gh: { st: {}, busy: false, msg: '', at: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
     mob: lsGet('tf_mob') === 'cmd' ? 'cmd' : 'rn', mMenu: false, _mY: {},
-    view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', dueCtv: '', syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
+    view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', dueCtv: '', emBusy: '', emCf: false, syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
     slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, wq: [], wqFail: [], wqOpen: false, wqRun: false, wPending: 0, wRetry: null, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
     mailTpl: {
       'Đã chuyển nhóm': ['YouTube Premium: bạn đã được chuyển sang nhóm mới', 'Chào bạn,\n\nNhóm YouTube Premium của bạn vừa được chuyển sang nhóm mới. Bạn mở Gmail ({email}), tìm thư mời "Tham gia nhóm gia đình" của Google và bấm Chấp nhận nhé.\n\nHướng dẫn chi tiết: https://godnc.com/fixytb/?email={email}\n\nHạn sử dụng của bạn: {hsd}.\nCảm ơn bạn đã dùng dịch vụ của shop!'],
@@ -4948,6 +4991,33 @@ function app() {
     mgCus(f) { return f.customers.filter(c => !c.masked && !(c.daysLeft !== null && c.daysLeft < 0)); },
     mgFree(d) { return (d.slots || []).filter(x => !x.email || (x.daysLeft !== null && x.daysLeft < 0)).map(x => x.row); },
     mgTargets(f) { const n = this.mgCus(f).length; return this.due.filter(d => d.rn !== f.rn && d.famState && d.famState.state === 'deleted' && this.mgFree(d).length >= n).sort((a, b) => this.mgFree(a).length - this.mgFree(b).length); },
+    // Thanh thành viên: fam đang có mấy người / mấy slot
+    memN(f) { return (f.customers || []).filter(c => c.email || c.masked).length; },
+    memBar(f) {
+      const n = this.memN(f), old = (f.customers || []).filter(c => !c.masked && c.email && c.daysLeft != null && c.daysLeft < 0).length;
+      return [...Array(n - old).fill('in'), ...Array(old).fill('old'), ...Array(Math.max(0, Math.max(5, (f.slots || []).length) - n)).fill('no')];
+    },
+    memTip(f) { const b = this.memBar(f), c = k => b.filter(x => x === k).length; return c('in') + ' còn hạn · ' + c('old') + ' hết hạn · ' + c('no') + ' slot trống'; },
+    // Fam ở tab Đến hạn không còn khách nào còn hạn → báo để đưa về Trống. Khách bị ẩn (CTV khác) vẫn tính là có khách.
+    emFams() { return this.due.filter(f => f.email && !(f.customers || []).some(c => c.masked) && !this.mgCus(f).length); },
+    emCan(f) { return !!(f.famState && f.famState.state === 'deleted') || f.status === 'Trống'; },
+    emClean() { return this.emFams().filter(f => this.emCan(f) && !(f.customers || []).length); },
+    emNote(f) {
+      const old = (f.customers || []).map(c => c.email + ' (' + this.hsdLeft(c.daysLeft) + ')');
+      return (old.length ? 'chỉ còn khách hết hạn: ' + old.join(', ') : 'trống') + (f.famState && f.famState.state === 'deleted' ? ' · xoá nhóm ' + f.famState.at : this.emCan(f) ? '' : ' · chưa đánh dấu Đã xoá nhóm');
+    },
+    async emptyAll() {
+      if (!this.emCf) { this.emCf = true; setTimeout(() => { this.emCf = false; }, 4000); return; }
+      this.emCf = false; this.error = '';
+      const l = this.emClean(), ok = [];
+      for (const f of l) {
+        this.emBusy = 'Đang ghi ' + (ok.length + 1) + '/' + l.length + '…';
+        try { const rt = await this.api({ action: 'retire', rn: f.rn, stockRow: f.stockRow }); ok.push(f.rn); this.lastActionId = rt.actionId || ''; this.due = this.due.filter(x => x.rn !== f.rn); }
+        catch (e) { this.error = f.rn + ': ' + e.message + ' (dừng tại đây)'; break; }
+      }
+      this.emBusy = '';
+      if (ok.length) this.lastDone = '✓ Đã đưa về Trống: ' + ok.join(', ') + '. Hoàn tác từng fam ở tab Lịch sử.';
+    },
     async emptyFam(f) {
       if (!f.rtConfirm) { f.rtConfirm = true; setTimeout(() => { f.rtConfirm = false; }, 4000); return; }
       f.rtConfirm = false; f.rtBusy = true; this.error = '';
