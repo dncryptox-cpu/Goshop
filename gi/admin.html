@@ -150,23 +150,21 @@ body{font-family:Inter,-apple-system,"SF Pro Text","Segoe UI",Roboto,sans-serif;
 <script src="config.js?v=13"></script>
 <script src="common.js?v=13"></script>
 <script>
-const A = { user: null, me: null, tab: 'todo', topups: [], users: {}, products: [], orders: [], txs: [], rc: null, kp: null, kv: null, stock: [], cust: [], custSel: null, custLedger: [], wz: null };
+const A = { user: null, me: null, tab: 'todo', users: {}, products: [], orders: [], txs: [], kp: null, kv: null, stock: [], cus: null, cusErr: '', cSel: null, cLog: null, old: [], wz: null };
 const COLORS = ['#10A37F', '#1D4ED8', '#7C3AED', '#B91C1C', '#C2410C', '#0E7490', '#2B2B2B', '#3A2418'];
 const vById = id => { for (const p of A.products) { const v = (p.variants || []).find(x => x.id === id); if (v) return { p, v }; } return {}; };
 const call = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) { toast(errText(error)); throw error; } return data; };
 
 // ---------- tải dữ liệu ----------
 async function loadTodo() {
-  const [o, t, r, tp] = await Promise.all([
+  const [o, t] = await Promise.all([
     sb.from('orders').select('*').in('status', ['processing', 'unpaid', 'expired']).order('created_at', { ascending: true }).limit(300),
-    sb.from('bank_tx').select('*').eq('matched', 'none').order('created_at', { ascending: false }).limit(100),
-    sb.rpc('admin_reconcile'),
-    sb.from('topup_requests').select('*').eq('status', 'pending').order('created_at', { ascending: true }).limit(100)]);
+    sb.from('bank_tx').select('*').eq('matched', 'none').order('created_at', { ascending: false }).limit(100)]);
   // Đơn hết giờ giữ hàng chỉ hiện trong 2 ngày gần nhất (khách có thể đã chuyển muộn)
   A.orders = (o.data || []).filter(x => x.status !== 'expired' || Date.now() - toDate(x.created_at) < 2 * DAY);
-  A.txs = t.data || []; A.rc = r.data; A.topups = tp.data || [];
+  A.txs = t.data || [];
   A.sf = await sb.rpc('sf_admin', { p_action: 'list', p_args: {} }).then(r => r.data || { shops: [], waiting: [], from: {} });
-  const ids = [...new Set([...A.topups.map(x => x.user_id), ...A.orders.map(x => x.user_id)])].filter(Boolean);
+  const ids = [...new Set(A.orders.map(x => x.user_id))].filter(Boolean);
   if (ids.length) { const { data: us } = await sb.from('profiles').select('id,email,zalo,pay_code').in('id', ids); A.users = Object.fromEntries((us || []).map(u => [u.id, u])); }
   document.title = (todoN() ? `(${todoN()}) ` : '') + 'Go Shop Admin';
 }
@@ -180,7 +178,7 @@ async function refresh() { try { await Promise.all([loadTodo(), loadProducts()])
 
 // ---------- khung ----------
 // ---------- 1. Việc cần làm ----------
-const todoN = () => A.orders.filter(o => o.status === 'processing' || o.status === 'unpaid').length + (A.topups || []).length + A.txs.length + ((A.sf && A.sf.waiting) || []).length + ((A.sf && A.sf.issues) || []).length + ((A.sf && A.sf.topups) || []).filter(t => t.status === 'claimed').length;
+const todoN = () => A.orders.filter(o => o.status === 'processing' || o.status === 'unpaid').length + napWait().length + A.txs.length + ((A.sf && A.sf.waiting) || []).length + ((A.sf && A.sf.issues) || []).length + ((A.sf && A.sf.topups) || []).filter(t => t.status === 'claimed').length;
 const who = id => { const u = (A.users || {})[id]; return u ? esc(u.email) + (u.zalo ? ' · Zalo ' + esc(u.zalo) : '') : ''; };
 // ---------- đơn web mới + CTV ----------
 const SFE = { OUT_OF_STOCK: 'Hết hàng', ALREADY_DONE: 'Đơn đã xử lý', NOT_FOUND: 'Không tìm thấy', BAD_AMOUNT: 'Số tiền không hợp lệ', NO_FUNDS: 'Tiền chưa đủ giá sàn', LOCKED: 'Shop đang bị khoá', NOTE_REQUIRED: 'Cần ghi chú', BAD_PASSWORD: 'Mật khẩu cần ít nhất 8 ký tự', NOT_AVAILABLE: 'Gói đã ngừng bán' };
@@ -216,27 +214,17 @@ async function deliver(id, isEmail) {
   }
   await call('admin_deliver', args); toast('Đã giao · khách thấy ngay ở mục Đơn'); refresh();
 }
-async function approveTopup(id) {
-  const amt = Math.round(Number($('#ta-' + id).value)); if (!(amt > 0)) return toast('Số tiền không hợp lệ');
-  const r = await call('admin_approve_topup', { p_id: id, p_amount: amt }); toast(`Đã cộng ${vnd(r.credited)} (gồm thưởng)`); refresh();
-}
-async function rejectTopup(id) { const note = prompt('Lý do (khách sẽ thấy):', 'Chưa thấy tiền về, vui lòng liên hệ hỗ trợ'); if (!note) return; await call('admin_reject_topup', { p_id: id, p_note: note }); toast('Đã từ chối'); refresh(); }
 async function cancelOrder(id) { const note = prompt('Lý do huỷ (khách sẽ thấy):', 'Hết hàng nguồn, đã hoàn tiền vào ví'); if (!note) return; await call('admin_cancel_order', { p_order: id, p_note: note }); toast('Đã huỷ, hoàn ví'); refresh(); }
 async function markPaid(id, txId) { if (!txId && !confirm('Chắc chắn đã nhận đủ tiền cho đơn này?')) return; await call('admin_mark_paid', { p_order: id, p_bank_tx: txId || null }); toast('Đã xác nhận'); refresh(); }
 async function assignTx(txId, amount) {
-  const v = $('#to-' + txId).value.trim(); if (!v) return toast('Nhập mã đơn hoặc email');
+  const v = $('#to-' + txId).value.trim(); if (!v) return toast('Nhập mã đơn GI…');
   if (/^GI\d{6}$/i.test(v)) {
     const { data: o } = await sb.from('orders').select('*').eq('code', v.toUpperCase()).single();
     if (!o) return toast('Không thấy đơn ' + v);
-    if (Number(amount) < Number(o.amount)) return toast(`Tiền ${vnd(amount)} < đơn ${vnd(o.amount)}: hãy cộng vào ví khách bằng email`);
+    if (Number(amount) < Number(o.amount)) return toast(`Tiền ${vnd(amount)} < đơn ${vnd(o.amount)}, chưa đủ`);
     await markPaid(o.id, txId);
     if (Number(amount) > Number(o.amount)) { await call('admin_adjust_balance', { p_user: o.user_id, p_delta: Number(amount) - Number(o.amount), p_note: 'Chuyển dư cho đơn ' + o.code, p_bank_tx: null }); }
-  } else {
-    const { data: u } = await sb.from('profiles').select('id,email').ilike('email', v).maybeSingle();
-    if (!u) return toast('Không thấy khách ' + v);
-    await call('admin_adjust_balance', { p_user: u.id, p_delta: Number(amount), p_note: 'Nạp ví (gán tay giao dịch)', p_bank_tx: txId });
-    toast('Đã cộng ' + vnd(amount) + ' vào ví ' + u.email); refresh();
-  }
+  } else toast('Chỉ gán được cho mã đơn GI…. Tiền nạp ví thì cộng ở Khách & ví');
 }
 
 // ---------- 2. Sản phẩm: mỗi sản phẩm 1 thẻ — gói, giá, kho, thêm gói đều ở đây ----------
@@ -314,66 +302,98 @@ async function wzFinish() {
   } catch (e) { toast(errText(e)); btn.disabled = false; btn.textContent = 'Bật bán ngay'; }
 }
 
-// ---------- Lịch sử nạp ví (mọi khách) ----------
-const TP_ST = { pending: ['Chờ duyệt', 'st-warn'], approved: ['Đã cộng', 'st-ok'], rejected: ['Từ chối', 'st-bad'] };
-async function loadTopups() {
-  const { data, error } = await sb.from('topup_requests').select('*, profiles(email, pay_code)').order('created_at', { ascending: false }).limit(300);
-  if (error) return toast(errText(error));
-  A.tpAll = data || []; render();
+// ---------- 5. Khách & ví: khách của bot Telegram (đọc: shop-khach · ghi: desk-bot) ----------
+const CUS_API = 'https://pxkwjxmrlucpoehpjbja.supabase.co/functions/v1/shop-khach';
+const BST = { wait: ['Chờ tiền', 'st-warn'], check: ['Báo đã chuyển', 'st-warn'], paid: ['Đã trả, chưa giao', 'st-warn'], done: ['Xong', 'st-ok'], cancel: ['Đã huỷ', ''], refund: ['Đã hoàn ví', ''], skip: ['Bỏ qua', ''] };
+async function cusLoad() {
+  try { A.cus = await api(CUS_API, 'list'); A.cusErr = ''; } catch (e) { A.cusErr = e.message; }
+  const { data } = await sb.from('profiles').select('id,email,zalo,phone,balance').neq('balance', 0); A.old = data || [];   // số dư còn sót ở ví web cũ
+  document.title = (todoN() ? `(${todoN()}) ` : '') + 'Go Shop Admin'; render();
 }
-function vTopups() {
-  if (!A.tpAll) { loadTopups(); return '<p class="sub">Đang tải…</p>'; }
-  const f = A.tpF || 'all', q = (A.tpQ || '').toLowerCase();
-  const list = A.tpAll.filter(t => (f === 'all' || t.status === f) && (!q || String(t.profiles && t.profiles.email || '').toLowerCase().includes(q)));
-  const now = new Date(), day = now.toDateString(), mon = now.getFullYear() + '-' + now.getMonth();
-  const ok = A.tpAll.filter(t => t.status === 'approved');
-  const sum = a => a.reduce((x, t) => x + Number(t.amount || 0), 0);
-  const today = ok.filter(t => new Date(t.decided_at || t.created_at).toDateString() === day);
-  const month = ok.filter(t => { const d = new Date(t.decided_at || t.created_at); return d.getFullYear() + '-' + d.getMonth() === mon; });
-  return `<div class="kpis" style="margin:0 0 14px"><div class="kpi"><small>Khách nạp hôm nay</small><b class="mono">${vnd(sum(today))}</b><small>${today.length} lượt</small></div>
-      <div class="kpi"><small>Khách nạp tháng này</small><b class="mono">${vnd(sum(month))}</b><small>${month.length} lượt</small></div></div>
-    <div class="form"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      ${[['all', 'Tất cả'], ['approved', 'Đã cộng'], ['pending', 'Chờ duyệt'], ['rejected', 'Từ chối']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" onclick="A.tpF='${k}';render()">${l}</button>`).join('')}
-      <input class="inp" style="flex:1 1 200px" placeholder="Lọc theo email khách" value="${esc(A.tpQ || '')}" oninput="A.tpQ=this.value;clearTimeout(A._tq);A._tq=setTimeout(()=>{render();const i=document.querySelector('#abody input[placeholder^=Lọc]');i&&(i.focus(),i.setSelectionRange(i.value.length,i.value.length))},250)">
-      <button class="btn sm" onclick="A.tpAll=null;render()">Tải lại</button></div></div>
-    <div class="tw" style="margin-top:12px"><table><thead><tr><th>Thời gian</th><th>Khách</th><th>Khách báo</th><th>Đã cộng (gồm thưởng)</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead><tbody>
-    ${list.map(t => { const st = TP_ST[t.status] || [t.status, '']; return `<tr><td class="mono">${ftime(t.created_at)}</td><td>${esc(t.profiles ? t.profiles.email : '')}<br><small class="mono" style="color:var(--dim)">${esc(t.profiles ? t.profiles.pay_code : '')}</small></td>
-      <td class="mono">${vnd(t.amount)}</td><td class="mono">${t.credited ? vnd(t.credited) : '—'}</td><td><span class="tag ${st[1]}">${st[0]}</span></td><td>${esc(t.note || '')}</td></tr>`; }).join('') || '<tr><td colspan="6"><p class="sub">Chưa có lượt nạp.</p></td></tr>'}
-    </tbody></table></div>
-    <p class="sub" style="margin-top:10px">Cộng/trừ tay bằng "Điều chỉnh ví" không nằm ở đây: xem trong tab Khách → bấm vào khách.</p>`;
+const cusOf = id => ((A.cus && A.cus.people) || []).find(p => p.id === String(id));
+const cName = p => p ? p.name || '#' + p.id : '';
+async function cusDo(op, x, msg) {   // ghi qua bot rồi đọc lại
+  if (A.cBusy) { toast('Đang lưu, đợi chút'); return false; } A.cBusy = true;
+  try { await api(DV_API, op, x); if (msg) toast(msg); return true; } catch (e) { toast('Lỗi: ' + e.message); return false; }
+  finally { A.cBusy = false; await cusLoad(); }
+}
+// lượt nạp khách đã bấm "Tôi đã chuyển khoản"
+const naps = st => ((A.cus && A.cus.people) || []).flatMap(p => p.orders.filter(o => o.nap && st.includes(o.st)).map(o => ({ ...o, p }))).sort((a, b) => a.at - b.at);
+const napWait = () => naps(['check']);
+const napCard = o => `<div class="acard"><div class="hd"><div><b class="mono">${esc(o.ma)}</b> · <b class="mono">${vnd(o.price)}</b> <span class="tag ${BST[o.st][1]}">${BST[o.st][0]}</span><br><small>${esc(cName(o.p))}${o.p.zalo ? ' · Zalo ' + esc(o.p.zalo) : ''} · ${ftime(o.at)}</small></div>
+  <div class="row-act"><button class="btn sm pri" onclick="if(confirm('Đã thấy ${vnd(o.price)} trong ngân hàng?'))cusDo('confirm',{ma:'${esc(o.ma)}',paid:true},'Đã cộng ví, bot đã nhắn khách')">Đã nhận tiền</button>${o.st === 'check' ? `<button class="btn sm" onclick="if(confirm('Nhắn khách là chưa thấy tiền?'))cusDo('confirm',{ma:'${esc(o.ma)}',paid:false},'Đã báo khách')">Chưa thấy tiền</button>` : ''}</div></div></div>`;
+const cusGate = () => !localStorage.getItem('gi_tf_pass') || A.needPass ? passBox() : A.cusErr ? `<div class="note bad">${esc(A.cusErr)} <button class="btn sm" onclick="cusLoad()">Thử lại</button></div>` : '';
+
+// ví web cũ: chỉ hiện khi còn khách chưa chuyển hết số dư sang bot
+const oldMatch = u => { const z = String(u.zalo || u.phone || '').replace(/\D/g, ''); return A.cus.people.filter(p => p.emails.some(e => e.toLowerCase() === String(u.email).toLowerCase()) || (z && p.zalo === z)); };
+function vOld() {
+  if (!A.cus || !A.old.length) return '';
+  return `<section class="loi nhe"><div class="lh"><span class="grow"><b>Ví web cũ còn ${vnd(A.old.reduce((x, u) => x + Number(u.balance), 0))} của ${A.old.length} khách</b><br><small>Chuyển sang ví bot xong thì khung này tự mất.</small></span></div>
+    ${A.old.map(u => { const m = oldMatch(u); return `<div class="hrow"><div>${esc(u.email)} · <b class="mono">${vnd(u.balance)}</b><small>${m.length === 1 ? 'Trên bot: ' + esc(cName(m[0])) : m.length ? 'Trùng ' + m.length + ' người trên bot, cần hỏi khách' : 'Chưa thấy khách này trên bot'}</small></div>${m.length === 1 ? `<button class="btn sm" onclick="oldMove('${u.id}')">Chuyển sang ví bot</button>` : ''}</div>`; }).join('')}</section>`;
+}
+async function oldMove(id) {
+  const u = A.old.find(x => x.id === id), p = u && oldMatch(u)[0], amt = u && Number(u.balance); if (!p || !(amt > 0) || A.cBusy) return;
+  if (!confirm(`Chuyển ${vnd(amt)}\nTừ ví web: ${u.email}\nSang ví bot: ${cName(p)}\n\nBot sẽ nhắn khách.`)) return;
+  A.cBusy = true;
+  try {
+    const n0 = A.cus.log.filter(l => l.id === p.id).length;
+    await call('admin_adjust_balance', { p_user: id, p_delta: -amt, p_note: 'Chuyển số dư sang ví bot Telegram', p_bank_tx: null });   // trừ trước: lỗi giữa chừng cũng không thành 2 lần tiền
+    try { await api(DV_API, 'wal_adj', { chat: p.chat, amt, why: 'Chuyển số dư từ web GI', notify: true }); toast('Đã chuyển ' + vnd(amt)); }
+    catch (e) {   // mất mạng: xem bot đã cộng chưa rồi mới trả lại
+      await new Promise(r => setTimeout(r, 6000)); const now = await api(CUS_API, 'list').catch(() => null);
+      if (!now) toast('Mất mạng giữa chừng. Kiểm tra ví bot của ' + cName(p) + ', thiếu thì cộng tay ' + vnd(amt));
+      else if (now.log.filter(l => l.id === p.id).length > n0) toast('Đã chuyển ' + vnd(amt));
+      else { await call('admin_adjust_balance', { p_user: id, p_delta: amt, p_note: 'Trả lại: chuyển sang bot lỗi', p_bank_tx: null }); toast('Chưa chuyển được: ' + e.message); }
+    }
+  } catch (e) { console.error(e); } finally { A.cBusy = false; await cusLoad(); }
 }
 
-// ---------- 5. Khách ----------
-async function loadCustList() {
-  A.custLoaded = true;
-  const col = A.cS === 'spent' ? 'spent' : A.cS === 'balance' ? 'balance' : 'created_at';
-  const { data } = await sb.from('profiles').select('*').order(col, { ascending: false }).limit(100);
-  A.cust = data || []; A.custSel = null; render();
-}
+const CSORT = { new: ['Mới vào', p => p.first], last: ['Vừa nhắn', p => p.last], spent: ['Chi nhiều nhất', p => p.spent], balance: ['Số dư cao', p => p.bal] };
 function vCustomers() {
-  const c = A.custSel, srt = A.cS || 'new';
-  return `<div class="form"><div class="act" style="display:flex;gap:8px;flex-wrap:wrap"><input class="inp" id="cq" style="flex:1 1 200px" placeholder="Tìm email khách" onkeydown="if(event.key==='Enter')findCust()"><button class="btn sm" onclick="findCust()">Tìm</button>
-    ${[['new', 'Mới đăng ký'], ['spent', 'Chi nhiều nhất'], ['balance', 'Số dư cao']].map(([k, l]) => `<button class="chip ${srt === k ? 'on' : ''}" onclick="A.cS='${k}';loadCustList()">${l}</button>`).join('')}</div></div>
-  <div style="margin-top:12px">${A.cust.map(u => `<button class="orow" onclick="selCust('${u.id}')"><div class="x"><b>${esc(u.email)}</b><small class="mono">${esc(u.pay_code)} · số dư ${vnd(u.balance)} · chi ${vnd(u.spent)}${u.zalo || u.phone ? ' · Zalo ' + esc(u.zalo || u.phone) : ''} · từ ${fd(u.created_at)}${u.user_metadata && u.user_metadata.quick ? '' : ''}</small></div></button>`).join('') || '<p class="sub">Chưa có khách.</p>'}</div>
-  ${c ? `<div class="acard"><div class="hd"><div><b>${esc(c.email)}</b><br><small>Số dư <b class="mono" style="color:var(--ink)">${vnd(c.balance)}</b> · tổng chi ${vnd(c.spent)} · mã nạp ${esc(c.pay_code)}</small></div></div>
-    <div class="act"><input class="inp" id="adj" type="number" step="1000" placeholder="+50000 hoặc -20000"><input class="inp" id="adjn" placeholder="Lý do (bắt buộc)"><button class="btn sm" onclick="adjust('${c.id}')">Điều chỉnh ví</button></div>
-    <div style="margin:10px 0 4px;font-weight:700">Đơn của khách</div>
-    <div class="hist" style="padding:0">${(A.custOrders || []).map(o => `<div class="hrow"><div>${esc(o.product_name)} · ${esc(o.variant_label)}<small>${esc(o.code)} · ${ftime(o.created_at)} · ${(OST[o.status] || [o.status])[0]}${o.expires_at ? ' · HSD ' + fd(o.expires_at) : ''}</small></div><div class="mono">${vnd(o.amount)}</div></div>`).join('') || '<p class="sub">Chưa có đơn</p>'}</div>
-    <div style="margin:10px 0 4px;font-weight:700">Sổ ví</div>
-    <div class="hist" style="padding:0">${A.custLedger.map(h => `<div class="hrow"><div>${esc(h.note || h.kind)}<small>${ftime(h.created_at)} · ${esc(h.ref || '')}</small></div><div class="mono ${h.delta > 0 ? 'plus-amt' : 'minus-amt'}">${h.delta > 0 ? '+' : '−'}${vnd(Math.abs(h.delta))}</div></div>`).join('') || '<p class="sub">Chưa có giao dịch</p>'}</div></div>` : ''}`;
+  const g = cusGate(); if (!A.cus) return g || '<p class="sub">Đang tải khách từ bot…</p>';
+  const srt = A.cS || 'new', q = words2(A.cQ).replace(/^@/, ''), all = A.cus.people;
+  const list = all.filter(p => (!A.cC || p.ctv) && (!q || words2([p.name, p.user, p.zalo, p.id, ...p.emails, ...p.orders.map(o => o.ma)].join(' ')).includes(q))).sort((a, b) => CSORT[srt][1](b) - CSORT[srt][1](a) || b.last - a.last), cap = A.cN || 60;
+  return g + vOld() + `<div class="form"><div class="act" style="margin:0"><input class="inp" id="cq" style="flex:1 1 240px" placeholder="Tìm tên, @, Zalo, email, mã đơn" value="${esc(A.cQ || '')}" oninput="A.cQ=this.value;clearTimeout(A._cq);A._cq=setTimeout(()=>{render();const i=$('#cq');i&&(i.focus(),i.setSelectionRange(i.value.length,i.value.length))},220)">
+    ${Object.entries(CSORT).map(([k, [l]]) => `<button class="chip ${srt === k ? 'on' : ''}" onclick="A.cS='${k}';render()">${l}</button>`).join('')}<button class="chip ${A.cC ? 'on' : ''}" onclick="A.cC=!A.cC;render()">CTV<span class="n">${all.filter(p => p.ctv).length}</span></button></div></div>
+  <p class="sub">${list.length === all.length ? all.length + ' khách trên bot' : list.length + '/' + all.length + ' khách'} · ${all.filter(p => p.n).length} đã mua. Tiền chi tính theo đơn 90 ngày gần nhất.</p>
+  ${list.slice(0, cap).map(p => `<button class="orow ${A.cSel === p.id ? 'on' : ''}" aria-expanded="${A.cSel === p.id}" onclick="cusSel('${p.id}')"><b>${esc(cName(p))}</b>${p.ctv ? ' <span class="tag auto">CTV</span>' : ''}<small>số dư <span class="mono">${vnd(p.bal)}</span> · chi <span class="mono">${vnd(p.spent)}</span>${p.zalo ? ' · Zalo ' + esc(p.zalo) : ''} · từ ${fd(new Date(p.first))}</small></button>${A.cSel === p.id ? cusCard(p) : ''}`).join('') || '<div class="empty">Không có khách nào khớp.</div>'}
+  ${list.length > cap ? `<button class="btn" onclick="A.cN=${cap + 100};render()">Hiện thêm (còn ${list.length - cap})</button>` : ''}`;
 }
-async function findCust() { const q = $('#cq').value.trim(); const { data } = await sb.from('profiles').select('*').ilike('email', `%${q}%`).limit(20); A.cust = data || []; A.custSel = null; render(); $('#cq').value = q; }
-async function selCust(id) {
-  A.custSel = A.cust.find(u => u.id === id);
-  const [l, o] = await Promise.all([sb.from('wallet_ledger').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(30),
-    sb.from('orders').select('code, product_name, variant_label, amount, status, expires_at, created_at').eq('user_id', id).order('created_at', { ascending: false }).limit(30)]);
-  A.custLedger = l.data || []; A.custOrders = o.data || []; render();
+function cusSel(id) { A.cSel = A.cSel === id ? null : id; A.cLog = null; render(); }
+const ledRow = (l, who) => `<div class="hrow"><div>${who ? `<b>${esc(cName(cusOf(l.id)) || '#' + l.id)}</b> · ` : ''}${esc(l.why)}<small>${ftime(new Date(l.t))}</small></div><div class="mono ${l.a > 0 ? 'plus-amt' : ''}">${l.a > 0 ? '+' : '−'}${vnd(Math.abs(l.a))}</div></div>`;
+function cusCard(p) {
+  const led = A.cus.log.filter(l => l.id === p.id), od = p.orders.filter(o => !o.nap), h = t => `<div style="margin:12px 0 4px;font-weight:600">${t}</div>`;
+  return `<div class="acard"><small>${p.user ? `<a href="https://t.me/${esc(p.user)}" target="_blank" rel="noopener">@${esc(p.user)}</a> · ` : ''}${p.zalo ? `<a href="https://zalo.me/${esc(p.zalo)}" target="_blank" rel="noopener">Zalo ${esc(p.zalo)}</a> · ` : ''}nhắn gần nhất ${ftime(new Date(p.last))}${p.emails.length ? '<br>' + p.emails.map(esc).join(', ') : ''}</small>
+    <div class="act"><button class="btn sm" onclick="cusChat('${p.id}')">${A.cLog ? 'Đóng chat' : 'Xem chat'}</button><button class="btn sm" onclick="cusZalo('${p.id}')">${p.zalo ? 'Sửa Zalo' : 'Thêm Zalo'}</button><button class="btn sm" onclick="if(confirm('${p.ctv ? 'Bỏ CTV? Khách sẽ thấy giá lẻ.' : 'Đặt làm CTV? Khách sẽ thấy giá CTV.'}'))cusDo('ctv_toggle',{chat:'${p.chat}',name:cName(cusOf('${p.id}'))},'Đã lưu')">${p.ctv ? 'Bỏ CTV' : 'Đặt làm CTV'}</button></div>
+    ${A.cLog ? `<div style="max-height:380px;overflow:auto;margin-top:10px" id="clog">${A.cLog === 1 ? '<p class="sub">Đang tải…</p>' : A.cLog.map(m => `<div class="hrow" style="justify-content:flex-start"><small style="flex:0 0 84px">${m.d === 'in' ? 'Khách' : m.ctv ? 'Bot CTV' : 'Bot'}<br>${ftime(new Date(m.t))}</small><div style="white-space:pre-wrap;min-width:0;overflow-wrap:anywhere">${esc(m.x)}</div></div>`).join('') || '<p class="sub">Chưa có tin nào.</p>'}</div>` : ''}
+    ${h(`Ví bot: <span class="mono">${vnd(p.bal)}</span>`)}
+    <div class="act" style="margin-top:4px"><input class="inp" id="adj" inputmode="text" placeholder="50000 hoặc -20000" aria-label="Số tiền cộng hoặc trừ"><input class="inp" id="adjn" maxlength="60" placeholder="Lý do (khách thấy trong ví)" aria-label="Lý do"><label class="chk"><input type="checkbox" id="adjm" checked> Nhắn khách</label><button class="btn sm pri" onclick="cusAdj('${p.id}')">Cộng / trừ ví</button></div>
+    ${led.map(l => ledRow(l)).join('') || '<p class="sub">Chưa có giao dịch ví.</p>'}
+    ${h('Đơn trên bot')}${od.map(o => { const st = BST[o.st] || [o.st, '']; return `<div class="hrow"><div>${esc(o.pack)}${o.renew ? ' · gia hạn' : ''} <span class="tag ${st[1]}">${st[0]}</span><small>${esc(o.ma)} · ${ftime(new Date(o.at))}${o.email ? ' · ' + esc(o.email) : ''}${o.wal ? ' · trả bằng ví' : ''}${o.err ? ' · lỗi nguồn: ' + esc(o.err) : ''}</small></div><div class="mono">${vnd(o.price)}</div></div>`; }).join('') || '<p class="sub">Chưa có đơn trong 90 ngày.</p>'}</div>`;
 }
-async function adjust(id) {
-  const d = Number($('#adj').value), n = $('#adjn').value.trim(); if (!d) return toast('Nhập số tiền'); if (!n) return toast(GI_ERR.NOTE_REQUIRED);
-  if (!confirm(`${d > 0 ? 'Cộng' : 'Trừ'} ${vnd(Math.abs(d))} ví khách?`)) return;
-  await call('admin_adjust_balance', { p_user: id, p_delta: d, p_note: n, p_bank_tx: null });
-  const { data } = await sb.from('profiles').select('*').eq('id', id).single(); A.cust = A.cust.map(u => u.id === id ? data : u); await selCust(id); refresh();
+async function cusChat(id) {
+  if (A.cLog) { A.cLog = null; return render(); } A.cLog = 1; render();
+  try { const r = await api(CUS_API, 'chat', { id }); if (A.cSel !== id) return; A.cLog = r.log; } catch (e) { A.cLog = null; toast('Lỗi: ' + e.message); }
+  render(); const b = $('#clog'); if (b) b.scrollTop = b.scrollHeight;
+}
+function cusZalo(id) { const p = cusOf(id), z = prompt('Số Zalo của ' + cName(p) + ':', p.zalo); if (z !== null) cusDo('set_zalo', { chat: p.chat, zalo: z.trim() }, 'Đã lưu Zalo'); }
+async function cusAdj(id) {
+  const p = cusOf(id), raw = $('#adj').value.trim().replace(/[.,\s]/g, ''), why = $('#adjn').value.trim(), notify = $('#adjm').checked;
+  if (!/^[+-]?\d+$/.test(raw) || !+raw) return toast('Nhập số tiền, ví dụ 50000 hoặc -20000'); const d = +raw;
+  if (!why) return toast('Nhập lý do'); if (p.bal + d < 0) return toast('Ví chỉ còn ' + vnd(p.bal));
+  if (confirm(`${d > 0 ? 'Cộng' : 'Trừ'} ${vnd(Math.abs(d))} ví của ${cName(p)}?\nSố dư mới: ${vnd(p.bal + d)}`)) await cusDo('wal_adj', { chat: p.chat, amt: d, why, notify }, 'Đã cập nhật ví');
+}
+// sổ ví: mọi lần cộng, trừ trên bot
+const isNap = l => l.a > 0 && /^Nạp/.test(l.why);
+function vTopups() {
+  const g = cusGate(); if (!A.cus) return g || '<p class="sub">Đang tải ví từ bot…</p>';
+  const f = A.tpF || 'all', F = { all: ['Tất cả', () => true], nap: ['Khách nạp', isNap], in: ['Cộng khác', l => l.a > 0 && !isNap(l)], out: ['Trừ', l => l.a < 0] }, now = new Date(), log = A.cus.log;
+  const day = +new Date(now.getFullYear(), now.getMonth(), now.getDate()), mon = +new Date(now.getFullYear(), now.getMonth(), 1), kpi = (t, from) => { const l = log.filter(x => isNap(x) && x.t >= from); return `<div class="kpi"><small>${t}</small><b class="mono">${vnd(l.reduce((x, y) => x + y.a, 0))}</b><small>${l.length} lượt</small></div>`; };
+  const wait = naps(['check', 'wait']).filter(o => o.st === 'check' || Date.now() - o.at < 2 * DAY), list = log.filter(F[f][1]);
+  return g + `<div class="kpis" style="margin:0 0 14px"><div class="kpi"><small>Khách đang giữ trong ví</small><b class="mono">${vnd(A.cus.sum)}</b><small>${A.cus.people.filter(p => p.bal > 0).length} khách</small></div>${kpi('Nạp hôm nay', day)}${kpi('Nạp tháng này', mon)}</div>
+    ${wait.length ? `<div class="h2">Chờ xác nhận <small>${wait.length} · nội dung chuyển khoản = mã nạp</small></div>` + wait.map(napCard).join('') : ''}
+    <div class="chips" style="margin-bottom:10px">${Object.entries(F).map(([k, [l, t]]) => `<button class="chip ${f === k ? 'on' : ''}" onclick="A.tpF='${k}';render()">${l}<span class="n">${log.filter(t).length}</span></button>`).join('')}</div>
+    <div class="acard">${list.slice(0, 300).map(l => ledRow(l, true)).join('') || '<div class="empty">Chưa có giao dịch.</div>'}</div>`;
 }
 
 // ---------- 6. Đơn hàng (tất cả) ----------
@@ -418,12 +438,9 @@ function vOrders() {
 
 // ---------- 7. Báo cáo ----------
 async function loadReport() {
-  const since = new Date(Date.now() - 120 * DAY).toISOString();
-  const [o, t, l] = await Promise.all([
-    A.ordAll ? { data: A.ordAll } : sb.from('orders').select('*, profiles(email, zalo, phone)').order('created_at', { ascending: false }).limit(1000),
-    sb.from('topup_requests').select('amount, credited, status, decided_at, created_at').eq('status', 'approved').gte('created_at', since).limit(2000),
-    sb.from('wallet_ledger').select('delta, kind, created_at').in('kind', ['bonus', 'cashback']).gte('created_at', since).limit(5000)]);
-  A.ordAll = o.data || []; A.rep = { tops: t.data || [], gifts: l.data || [] }; render();
+  const o = A.ordAll ? { data: A.ordAll } : await sb.from('orders').select('*, profiles(email, zalo, phone)').order('created_at', { ascending: false }).limit(1000);
+  if (!A.cus) await cusLoad();
+  A.ordAll = o.data || []; A.rep = 1; render();
 }
 function vReport() {
   if (!A.rep) { loadReport(); return '<p class="sub">Đang tải…</p>'; }
@@ -434,8 +451,7 @@ function vReport() {
   const cost = o => { const { v } = vById(o.variant_id); return v ? Number(v.cost || 0) : 0; };
   const rev = sold.reduce((x, o) => x + Number(o.amount), 0), gross = sold.reduce((x, o) => x + Number(o.amount) - cost(o), 0);
   const viaQr = sold.filter(o => o.pay_method === 'qr').reduce((x, o) => x + Number(o.amount), 0);
-  const topIn = A.rep.tops.filter(t => inP(t.decided_at || t.created_at)).reduce((x, t) => x + Number(t.amount), 0);
-  const gifts = A.rep.gifts.filter(g => inP(g.created_at)).reduce((x, g) => x + Number(g.delta), 0);
+  const topIn = ((A.cus && A.cus.log) || []).filter(l => isNap(l) && l.t >= +start).reduce((x, l) => x + l.a, 0);
   const by = {}; sold.forEach(o => { const k = o.product_name + ' · ' + o.variant_label; const r = by[k] || (by[k] = { n: 0, rev: 0, gp: 0 }); r.n++; r.rev += Number(o.amount); r.gp += Number(o.amount) - cost(o); });
   const top = Object.entries(by).sort((a, b) => b[1].rev - a[1].rev);
   // sắp hết hạn / mới hết hạn: để nhắc gia hạn
@@ -447,8 +463,7 @@ function vReport() {
     <div class="kpis" style="margin:14px 0">
       <div class="kpi"><small>Doanh thu bán hàng</small><b class="mono">${vnd(rev)}</b><small>${sold.length} đơn · QR ${vnd(viaQr)} · ví ${vnd(rev - viaQr)}</small></div>
       <div class="kpi"><small>Lãi gộp (bán − giá nhập)</small><b class="mono">${vnd(gross)}</b><small>${rev ? Math.round(gross / rev * 100) : 0}% doanh thu</small></div>
-      <div class="kpi"><small>Đã tặng (thưởng nạp + hoàn ví)</small><b class="mono">${vnd(gifts)}</b><small>lãi sau tặng ≈ ${vnd(gross - gifts)}</small></div>
-      <div class="kpi"><small>Tiền khách nạp ví</small><b class="mono">${vnd(topIn)}</b><small>tiền vào thật = QR + nạp ví = ${vnd(viaQr + topIn)}</small></div></div>
+      <div class="kpi"><small>Khách nạp ví bot</small><b class="mono">${vnd(topIn)}</b></div></div>
     <div class="h2" style="margin:6px 0 8px">Bán chạy <small>theo doanh thu</small></div>
     <div class="tw"><table><thead><tr><th>Sản phẩm · gói</th><th>Số đơn</th><th>Doanh thu</th><th>Lãi gộp</th></tr></thead><tbody>
       ${top.map(([k, r]) => `<tr><td>${esc(k)}</td><td class="mono">${r.n}</td><td class="mono">${vnd(r.rev)}</td><td class="mono" style="color:${r.gp > 0 ? 'var(--accent-text)' : 'var(--warn)'}">${vnd(r.gp)}</td></tr>`).join('') || '<tr><td colspan="4"><p class="sub">Chưa có đơn trong khoảng này.</p></td></tr>'}</tbody></table></div>
@@ -456,7 +471,7 @@ function vReport() {
     <div class="tw"><table><thead><tr><th>Khách</th><th>Sản phẩm</th><th>Hạn dùng</th><th></th></tr></thead><tbody>${soon.map(remind).join('') || '<tr><td colspan="4"><p class="sub">Không có.</p></td></tr>'}</tbody></table></div>
     <div class="h2" style="margin:20px 0 8px">Mới hết hạn · mời mua lại <small>${late.length} đơn trong 14 ngày qua</small></div>
     <div class="tw"><table><thead><tr><th>Khách</th><th>Sản phẩm</th><th>Hạn dùng</th><th></th></tr></thead><tbody>${late.map(remind).join('') || '<tr><td colspan="4"><p class="sub">Không có.</p></td></tr>'}</tbody></table></div>
-    <p class="sub" style="margin-top:10px">Lãi gộp tính theo giá nhập hiện tại trong tab Sản phẩm. Doanh thu trả bằng ví là tiền khách đã nạp trước, nên "tiền vào thật" = QR + nạp ví.</p>`;
+    <p class="sub" style="margin-top:10px">Lãi gộp tính theo giá nhập hiện tại trong tab Sản phẩm. Doanh thu ở trang này chỉ gồm đơn web, chưa gồm đơn bán qua bot.</p>`;
 }
 function renewMsg(id) {
   const o = A.ordAll.find(x => x.id === id); if (!o) return '';
@@ -471,30 +486,29 @@ async function init() {
   const { data: me } = await sb.from('profiles').select('*').eq('id', A.user.id).single(); A.me = me;
   $('#who').innerHTML = `${esc(A.user.email)}<br><a href="#" onclick="sb.auth.signOut().then(()=>location.reload());return false">Đăng xuất</a>`;
   if (!me || me.role !== 'admin') { $('#gate').innerHTML = `<div class="empty">Tài khoản ${esc(A.user.email)} không có quyền admin.</div>`; return; }
-  $('#main').style.display = ''; tab(tabOfHash() || 'todo', true); dvLoad(); await refresh();
-  setInterval(() => { if (A.tab === 'todo' && !document.activeElement.matches('input,textarea')) refresh(); }, 30000);
+  $('#main').style.display = ''; tab(tabOfHash() || 'todo', true); dvLoad(); cusLoad(); await refresh();
+  setInterval(() => { if (A.tab === 'todo' && !document.activeElement.matches('input,textarea')) { refresh(); cusLoad(); } }, 30000);
 }
 // ================= KHUNG: thanh bên + nội dung (kiểu Thay Fam) =================
 const NAV = [['', [['todo', '📋', 'Việc cần làm'], ['orders', '🧾', 'Đơn hàng']]], ['Hàng hoá', [['products', '🏷️', 'Sản phẩm & giá'], ['sources', '🔌', 'Nguồn hàng'], ['tele', '📣', 'Đăng Telegram']]], ['Người', [['customers', '👤', 'Khách & ví'], ['ctv', '🤝', 'CTV']]], ['Sổ sách', [['report', '📊', 'Báo cáo']]]];
-const TITLE = { new: 'Thêm sản phẩm', topups: 'Lịch sử nạp' };
+const TITLE = { new: 'Thêm sản phẩm', topups: 'Sổ ví' };
 const MOB = matchMedia('(max-width:820px)'), mob = () => MOB.matches; MOB.addEventListener('change', () => A.user && render());
 if (navigator.standalone || matchMedia('(display-mode:standalone)').matches) document.documentElement.classList.add('sa');
 const tabOfHash = () => { const k = location.hash.slice(1); return TITLE[k] || NAV.some(x => x[1].some(y => y[0] === k)) ? k : ''; };
 addEventListener('popstate', () => { if (!A.user) return; if ($('#dlg').innerHTML) dlg(); const k = tabOfHash() || 'todo'; if (k !== A.tab && !tab(k, true)) history.pushState(null, '', '#' + A.tab); });
 document.addEventListener('visibilitychange', () => {   // mở lại app sau khi để đó: tự lấy số mới, trừ lúc đang gõ dở
   if (document.hidden) { A.hidAt = Date.now(); return; }
-  if (A.user && Date.now() - (A.hidAt || Date.now()) > 60e3 && !Object.keys(A.ed || {}).length && !$('#dlg').innerHTML && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName)) { refresh(); dvLoad(); }
+  if (A.user && Date.now() - (A.hidAt || Date.now()) > 60e3 && !Object.keys(A.ed || {}).length && !$('#dlg').innerHTML && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName)) { refresh(); dvLoad(); cusLoad(); }
 });
-const footH = () => { const rc = A.rc || {}; return ((A.dv && A.dv.sups) || []).map(s => `<div class="${s.bal != null && s.bal < s.low ? 'hot' : ''}"><span>Ví ${esc(s.name)}</span><b class="mono">${s.bal == null ? '?' : vnd(s.bal)}</b></div>`).join('')
-  + `<div><span>Số dư khách</span><b class="mono">${vnd(rc.sum_balance || 0)}</b></div><div class="${Number(rc.diff) ? 'hot' : ''}" title="Phải bằng 0"><span>Đối soát</span><b class="mono">${Number(rc.diff) ? 'lệch ' + vnd(rc.diff) : 'khớp'}</b></div><button class="btn sm" style="margin-top:4px" onclick="dlg();reloadAll()">Tải lại</button>`; };
+const footH = () => { const c = A.cus; return ((A.dv && A.dv.sups) || []).map(s => `<div class="${s.bal != null && s.bal < s.low ? 'hot' : ''}"><span>Ví ${esc(s.name)}</span><b class="mono">${s.bal == null ? '?' : vnd(s.bal)}</b></div>`).join('')
+  + `<div><span>Ví khách trên bot</span><b class="mono">${c ? vnd(c.sum) : '?'}</b></div><div class="${c && c.bad ? 'hot' : ''}" title="Số dư từng ví phải bằng tổng sổ ví"><span>Đối soát</span><b class="mono">${!c ? '?' : c.bad ? 'lệch ' + c.bad + ' ví' : 'khớp'}</b></div><button class="btn sm" style="margin-top:4px" onclick="dlg();reloadAll()">Tải lại</button>`; };
 // điện thoại: khung như Thay Fam — thanh trên cùng: ô tìm + ↻ + ☰, dưới là 4 tab; mục còn lại ở menu ☰
 const MTAB = [['todo', 'Việc'], ['products', 'Giá'], ['orders', 'Đơn'], ['customers', 'Khách']];
-const MQ = { products: ['pQ', 'Tìm sản phẩm'], orders: ['oQ', 'Tìm mã đơn, email, sản phẩm'], tele: ['gQ', 'Tìm món'], customers: ['cQ', 'Tìm email khách'] };
+const MQ = { products: ['pQ', 'Tìm sản phẩm'], orders: ['oQ', 'Tìm mã đơn, email, sản phẩm'], tele: ['gQ', 'Tìm món'], customers: ['cQ', 'Tìm tên, @, Zalo, email'] };
 function mMenu(on) { const s = $('#side'), o = on ?? !s.classList.contains('mopen'); s.classList.toggle('mopen', o); $('#mmn').textContent = o ? '✕' : '☰'; $('#mmn').classList.toggle('on', o); $('#mmn').setAttribute('aria-expanded', o); if (o) window.scrollTo(0, 0); }
 function mSearch(v, enter) {
   if (!MQ[A.tab]) { if (!v.trim()) return; A.pQ = v; tab('products'); return; }
   A[MQ[A.tab][0]] = v; clearTimeout(A._mq);
-  if (A.tab === 'customers') { if (enter && $('#cq')) { $('#cq').value = v; findCust(); } return; }
   A._mq = setTimeout(render, enter ? 0 : 220);
 }
 function render() {
@@ -507,18 +521,18 @@ function render() {
   const view = { todo: vTodo, products: vProducts, new: vWizard, sources: vSources, tele: vTele, customers: vCustomers, orders: vOrders, topups: vTopups, report: vReport, ctv: vCtv }[A.tab];
   const t = TITLE[A.tab] || NAV.flatMap(x => x[1]).find(x => x[0] === A.tab)[2];
   const sub = A.tab === 'new' ? `<button class="btn sm" onclick="tab('products')">← Sản phẩm</button>` : A.tab === 'products' ? `<span class="grow"></span><button class="btn" onclick="tab('new')">+ Sản phẩm tự bán</button>` : '';
-  $('#abody').innerHTML = `<div class="vh ${MTAB.some(x => x[0] === A.tab) || A.tab === 'topups' ? 'vmain' : ''}"><h2>${t}</h2>${sub}</div>` + (cur === 'customers' ? `<div class="subtabs">${[['customers', 'Khách'], ['topups', 'Lịch sử nạp']].map(([k, l]) => `<button class="${A.tab === k ? 'on' : ''}" onclick="tab('${k}')">${l}</button>`).join('')}</div>` : '') + view();
+  $('#abody').innerHTML = `<div class="vh ${MTAB.some(x => x[0] === A.tab) || A.tab === 'topups' ? 'vmain' : ''}"><h2>${t}</h2>${sub}</div>` + (cur === 'customers' ? `<div class="subtabs">${[['customers', 'Khách'], ['topups', 'Sổ ví']].map(([k, l]) => `<button class="${A.tab === k ? 'on' : ''}" onclick="tab('${k}')">${l}</button>`).join('')}</div>` : '') + view();
   if (A.tab === 'new') wzMarginAll();
   document.querySelectorAll('#abody .tw:not(.ot) table').forEach(t => { const h = [...t.querySelectorAll('thead th')].map(x => x.textContent); t.querySelectorAll('tbody tr').forEach(tr => [...tr.children].forEach((d, i) => { if (h[i] && !d.hasAttribute('colspan')) d.dataset.l = h[i]; })); });
 }
 function tab(k, silent) {
   if (A.ed && Object.keys(A.ed).length && A.tab === 'products' && k !== 'products' && !confirm('Còn giá chưa lưu. Bỏ các thay đổi đó?')) return false;
   if (k !== 'products') A.ed = {};
-  if (k === 'topups') A.tpAll = null; if (k === 'orders' || k === 'report') A.ordAll = null; if (k === 'report') A.rep = null; if (k === 'customers' && !A.custLoaded) loadCustList();
+  if (k === 'orders' || k === 'report') A.ordAll = null; if (k === 'report') A.rep = null; if ((k === 'customers' || k === 'topups') && !silent) cusLoad();
   if (!silent && k !== A.tab) history.pushState(null, '', '#' + k);
   mMenu(false); A.tab = k; if (k === 'new' && !A.wz) wzReset(); if (k === 'tele') { grpDo('get'); proDo('promo_get'); cchDo('ctv_get'); bcDo('bc_get'); } if ((k === 'products' || k === 'sources') && !A.dv) dvLoad(); render(); window.scrollTo(0, 0); return true;
 }
-async function reloadAll() { toast('Đang tải lại…'); await Promise.all([refresh(), dvLoad()]); }
+async function reloadAll() { toast('Đang tải lại…'); await Promise.all([refresh(), dvLoad(), cusLoad()]); }
 
 // ================= VIỆC CẦN LÀM: trái = tiền chờ xác nhận, phải = đơn cần xử lý =================
 function vTodo() {
@@ -529,11 +543,9 @@ function vTodo() {
       <div class="row-act"><button class="btn sm pri" onclick="if(confirm('Đã nhận đủ ${vnd(o.price)}?'))sf('paid',{code:'${esc(o.code)}'},'Đã xác nhận')">Đã nhận tiền</button><button class="btn sm" onclick="if(confirm('Bỏ đơn này?'))sf('drop',{code:'${esc(o.code)}'},'Đã bỏ')">Bỏ</button></div></div></div>`).join(''))
     + sec('Đơn chờ tiền', un.length, 'nội dung chuyển khoản = mã đơn', un.map(o => `<div class="acard"><div class="hd"><div><b class="mono">${esc(o.code)}</b> · <b class="mono">${vnd(o.amount)}</b>${o.status === 'expired' ? ' <span class="tag fixed">quá giờ giữ hàng</span>' : ''}<br><small>${esc(o.product_name)} · ${esc(o.variant_label)} · ${ftime(o.created_at)} · ${who(o.user_id)}</small></div>
       <div class="row-act"><button class="btn sm pri" onclick="markPaid(${o.id})">Đã nhận tiền</button><button class="btn sm" onclick="cancelOrder(${o.id})">Huỷ</button></div></div></div>`).join(''))
-    + sec('Khách nạp ví', A.topups.length, 'nội dung chuyển khoản = mã nạp', A.topups.map(t => { const u = (A.users || {})[t.user_id] || {};
-      return `<div class="acard"><b class="mono">${esc(u.pay_code || '')}</b> · khách báo <b class="mono">${vnd(t.amount)}</b><br><small>${who(t.user_id)} · ${ftime(t.created_at)}</small>
-      <div class="act"><small>Thực nhận</small><input class="inp mono" id="ta-${t.id}" type="number" step="1000" value="${t.amount}" aria-label="Thực nhận"><button class="btn sm pri" onclick="approveTopup(${t.id})">Duyệt, cộng ví</button><button class="btn sm" onclick="rejectTopup(${t.id})">Không thấy tiền</button></div></div>`; }).join(''))
+    + sec('Khách nạp ví qua bot', napWait().length, 'nội dung chuyển khoản = mã nạp', napWait().map(napCard).join(''))
     + sec('Tiền chưa khớp', A.txs.length, 'khách ghi sai nội dung', A.txs.map(t => `<div class="acard"><b class="mono">${vnd(t.amount)}</b><br><small>"${esc(t.content)}" · ${ftime(t.received_at || t.created_at)} · ref ${esc(t.bank_ref)}</small>
-      <div class="act"><input class="inp" id="to-${t.id}" placeholder="Mã đơn GI… hoặc email khách" autocomplete="off"><button class="btn sm" onclick="assignTx(${t.id},${t.amount})">Gán</button></div></div>`).join(''));
+      <div class="act"><input class="inp" id="to-${t.id}" placeholder="Mã đơn GI…" autocomplete="off"><button class="btn sm" onclick="assignTx(${t.id},${t.amount})">Gán</button></div></div>`).join(''));
   const work = sec('Khách báo lỗi', is.length, '', is.map(i => `<div class="acard"><b>${esc(i.product)} · ${esc(i.label)}</b><br><small>${esc(i.shop)} · ${esc(i.code)} · ${esc(i.gi || '')} · ${ftime(i.at)}${i.login ? ' · ' + esc(i.login) : ''}${i.email ? ' · ' + esc(i.email) : ''}</small><p>${esc(i.body)}</p><div class="act"><button class="btn sm pri" onclick="sfIssue(${i.id})">Đã xử lý, trả lời</button></div></div>`).join(''))
     + sec('Đơn cần giao', pr.length, '', pr.map(o => { const { v } = vById(o.variant_id), kind = v ? v.kind : 'manual', sn = DVV[o.variant_id] ? supName(supIdOf(DVV[o.variant_id].pid)) : '';
       const api = o.dv_status === 'fail' ? `<div class="note" style="margin:8px 0 0">${esc(sn || 'Nguồn')}: ${esc((o.admin_note || 'mua lỗi').replace(/^(Nguồn lỗi|ĐV lỗi): /, ''))} <button class="btn sm" onclick="dvRetry(${o.id})">Thử lại</button></div>` : o.dv_status === 'wait' ? `<p class="sub">${esc(sn)} đang kích hoạt, xong tự chuyển Đã giao.</p>` : '';
@@ -564,7 +576,7 @@ async function dvDo(op, extra, msg) {   // mọi lệnh nguồn hàng: gửi →
   finally { A.dvBusy = false; render(); }
 }
 const dvLoad = () => dvDo('dv_get');
-const passBox = () => A.needPass || !localStorage.getItem('gi_tf_pass') ? `<form class="form" style="max-width:420px" onsubmit="event.preventDefault();localStorage.setItem('gi_tf_pass',$('#tfp').value);A.needPass=false;dvLoad();if(A.tab==='tele'){grpDo('get');cchDo('ctv_get')}"><label class="fl">Mật khẩu Thay Fam (chỉ hỏi 1 lần trên máy này)<input class="inp" id="tfp" type="password" autocomplete="current-password" required></label><button class="btn">Mở hàng API</button></form>`
+const passBox = () => A.needPass || !localStorage.getItem('gi_tf_pass') ? `<form class="form" style="max-width:420px" onsubmit="event.preventDefault();localStorage.setItem('gi_tf_pass',$('#tfp').value);A.needPass=false;dvLoad();cusLoad();if(A.tab==='tele'){grpDo('get');cchDo('ctv_get')}"><label class="fl">Mật khẩu Thay Fam (chỉ hỏi 1 lần trên máy này)<input class="inp" id="tfp" type="password" autocomplete="current-password" required></label><button class="btn">Mở hàng API</button></form>`
   : A.dvErr ? `<div class="note bad">${esc(A.dvErr)} <button class="btn sm" onclick="dvLoad()">Thử lại</button></div>` : !A.dv ? '<p class="sub">Đang tải hàng từ các nguồn…</p>' : '';
 
 // ================= SẢN PHẨM & GIÁ: 1 bảng cho hàng tự bán + mọi nguồn =================
