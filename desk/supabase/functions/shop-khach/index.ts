@@ -1,6 +1,7 @@
 // Edge Function "shop-khach": CHỈ ĐỌC khách + ví của bot Telegram cho godnc.com/gi/admin.html › Khách & ví.
 // Cộng/trừ ví, sửa Zalo, đặt CTV, xác nhận nạp vẫn gọi desk-bot (?cus_admin=1): chỉ desk-bot được ghi các bản ghi này.
 // Tắt "Verify JWT". Secret dùng chung: TF_PASS. Đọc desk_docs settings: cus_bot, cus_walsum, cuswal_<id>, cuslog_<chat>, dv_cfg.
+// Đơn quá 90 ngày bot đã xoá thì lấy từ bảng bot_orders (cron bot-orders-save chép mỗi ngày).
 // 1 người dùng cả bot khách lẫn bot CTV (chat = 1e15 + id) được gộp thành 1 khách, vì 2 bot chung 1 ví.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -28,8 +29,17 @@ async function read(f: (q: any) => any): Promise<{ key: string; data: any }[]> {
   return data || [];
 }
 
+async function old(): Promise<{ ma: string; at: number; data: any }[]> {
+  const out: any[] = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await db.from("bot_orders").select("ma,at,data").lt("at", Date.now() - 89 * 864e5).order("at").order("ma").range(i, i + 999);
+    if (error) throw new Error(error.message);
+    out.push(...data); if (data.length < 1000) return out;
+  }
+}
+
 async function list() {
-  const [main, wal] = await Promise.all([read((q) => q.in("key", ["cus_bot", "cus_walsum", "dv_cfg"])), read((q) => q.like("key", "cuswal\\_%").limit(1000))]);
+  const [main, wal, arc] = await Promise.all([read((q) => q.in("key", ["cus_bot", "cus_walsum", "dv_cfg"])), read((q) => q.like("key", "cuswal\\_%").limit(1000)), old()]);
   const d = (k: string) => main.find((x) => x.key === k)?.data || {};
   const bot = d("cus_bot"), sum = d("cus_walsum") as Record<string, number>, ctv = new Set((d("dv_cfg").ctv || []).map((c: any) => String(c.chat)));
   if (!bot.users) throw new Error("chưa đọc được dữ liệu bot");
@@ -41,7 +51,8 @@ async function list() {
     if (!p.chat || (u.at || 0) >= p.last) { p.chat = chat; p.last = u.at || 0; p.name = u.name || p.name; p.user = u.user || p.user; p.text = u.last || p.text; p.zalo = u.zalo || p.zalo; }
     p.zalo ||= u.zalo || ""; p.user ||= u.user || ""; p.emails.push(...(u.emails || []));
   }
-  for (const [ma, o] of Object.entries((bot.orders || {}) as Record<string, any>)) {
+  const live = (bot.orders || {}) as Record<string, any>;
+  for (const [ma, o] of [...Object.entries(live), ...arc.filter((x) => live[x.ma]?.at !== +x.at).map((x) => [x.ma, x.data] as [string, any])]) {
     const p = per(String(o.chat)), nap = o.packId === "wallet", paid = (o.st === "paid" || o.st === "done") && !o.refunded;
     if (!p.chat) { p.chat = String(o.chat); p.chats.push(p.chat); p.name = o.name || ""; p.first = p.last = o.at || 0; }
     if (o.email && MAIL.test(o.email)) p.emails.push(o.email);
