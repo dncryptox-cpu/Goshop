@@ -315,7 +315,8 @@ async function ctvTick(all: Item[]) {
    Tiến độ ghi TRƯỚC khi gửi từng mẻ: đứt giữa chừng thì cron gửi tiếp phần còn lại, không ai nhận 2 lần. */
 const CTV_BASE = 1e15, OWNER_CHAT = Deno.env.get("TG_CHAT_ID") || "1134598172";
 type Who = "le" | "ctv" | "moi";   // moi = vào bot CTV nhưng chưa mở giá CTV
-type Bc = { id: string; at: number; text: string; items: { id: string; nm: string }[]; aud: string[]; msg: Partial<Record<Who, unknown>>; to: { c: string; w: Who }[]; i: number; ok: number; block: number; fail: number; err?: string; st: "hold" | "run" | "done" | "stop"; lease: number; rev: number };
+type Bc = { id: string; at: number; text: string; items: { id: string; nm: string }[]; aud: string[]; ph?: Ph; msg: Partial<Record<Who, unknown>>; to: { c: string; w: Who }[]; i: number; ok: number; block: number; fail: number; err?: string; st: "hold" | "run" | "done" | "stop"; lease: number; rev: number };
+type Ph = { cus?: string; ctv?: string };   // file_id ảnh kèm tin, mỗi bot một mã riêng
 type BcOff = { at: number; off: Record<string, number>; block: Record<string, number> };
 const real = (c: string | number) => +c >= CTV_BASE ? String(+c - CTV_BASE) : String(c);
 const later = (p: Promise<unknown>) => { const q = p.catch((e) => console.error("bc", e)); (globalThis as any).EdgeRuntime?.waitUntil?.(q); };
@@ -389,11 +390,30 @@ async function bcMsg(b: any, min: number, sl: Promo[] = []) {   // sl: các mứ
   for (const w of ws) msg[w] = await mk(w);
   return { text, aud, msg, items: l.map((i) => ({ id: i.id, nm: i.nm })) };
 }
-async function bcSend1(c: string, body: any): Promise<any> {
+/* ảnh kèm tin: gửi 1 lần vào chat của DNC để lấy file_id rồi xoá ngay, sau đó cả đợt dùng lại mã này */
+function bcImg(b: any, msg: Partial<Record<Who, any>>): Blob | null {
+  if (!b.img) return null;
+  const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(b.img)); if (!m || m[1].length > 6e6) throw new Say("hình lỗi hoặc quá nặng, dán lại hình khác");
+  const n = Math.max(...Object.values(msg).map((x) => String(x.text).replace(/<[^>]+>/g, "").replace(/&(?:amp|lt|gt);/g, "x").length));
+  if (n > 1024) throw new Say(`tin kèm hình tối đa 1024 ký tự, đang ${n}, rút bớt chữ hoặc bỏ hình`);
+  return new Blob([Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0))], { type: "image/jpeg" });
+}
+async function bcUp(file: Blob, need: (keyof Ph)[]): Promise<Ph> {
+  const ph: Ph = {};
+  await Promise.all(need.map(async (k) => {
+    const tk = k === "cus" ? CUS : CTV, r = await tgFile(tk, "sendPhoto", "photo", file, { chat_id: OWNER_CHAT, disable_notification: true });
+    if (!r.ok) throw new Say(`bot ${k === "cus" ? "khách" : "CTV"} không nhận hình: ${r.description}`);
+    ph[k] = r.result.photo.at(-1).file_id; await tg(tk, "deleteMessage", { chat_id: OWNER_CHAT, message_id: r.result.message_id });
+  }));
+  return ph;
+}
+const bcPay = (m: any, photo?: string) => photo ? { photo, caption: m.text, parse_mode: m.parse_mode, reply_markup: m.reply_markup } : m;
+async function bcSend1(c: string, msg: any, ph?: Ph): Promise<any> {
+  const photo = ph?.[+c >= CTV_BASE ? "ctv" : "cus"], body = bcPay(msg, photo);
   for (let n = 0; ; n++) {
-    const r = await fetch(`https://api.telegram.org/bot${+c >= CTV_BASE ? CTV : CUS}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: +real(c), ...body }), signal: AbortSignal.timeout(15000) }).then((x) => x.json()).catch(() => ({ ok: false, description: "mất kết nối Telegram" }));
+    const r = await fetch(`https://api.telegram.org/bot${+c >= CTV_BASE ? CTV : CUS}/${photo ? "sendPhoto" : "sendMessage"}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: +real(c), ...body }), signal: AbortSignal.timeout(15000) }).then((x) => x.json()).catch(() => ({ ok: false, description: "mất kết nối Telegram" }));
     if (r.error_code === 429 && n < 2) { await new Promise((d) => setTimeout(d, Math.min(20, r.parameters?.retry_after || 2) * 1000)); continue; }
-    if (r.ok) try { const k = "cuslog_" + c, l = await get<any[]>(k, []); l.push({ t: Date.now(), d: "out", x: String(body.text).replace(/<[^>]+>/g, "").slice(0, 400) }); await put(k, l.slice(-60)); } catch (e) { console.error("bc log", e); }
+    if (r.ok) try { const k = "cuslog_" + c, l = await get<any[]>(k, []); l.push({ t: Date.now(), d: "out", x: (photo ? "[hình] " : "") + String(msg.text).replace(/<[^>]+>/g, "").slice(0, 400) }); await put(k, l.slice(-60)); } catch (e) { console.error("bc log", e); }
     return r;
   }
 }
@@ -402,7 +422,7 @@ async function bcRun(id: string) {
     let part: Bc["to"] = [];
     const j = await bcEdit(id, (x) => { if (x.st !== "run") return null; part = x.to.slice(x.i, x.i + 10); x.i += part.length; x.lease = Date.now(); if (!part.length) x.st = "done"; return x; });
     if (!j || !part.length) return;
-    const t0 = Date.now(), res = await Promise.all(part.map((p) => bcSend1(p.c, j.msg[p.w]))), blk = part.filter((_, n) => !res[n].ok && /blocked|deactivated|chat not found|can't initiate/i.test(res[n].description || "")), good = res.filter((r) => r.ok).length;
+    const t0 = Date.now(), res = await Promise.all(part.map((p) => bcSend1(p.c, j.msg[p.w], j.ph))), blk = part.filter((_, n) => !res[n].ok && /blocked|deactivated|chat not found|can't initiate/i.test(res[n].description || "")), good = res.filter((r) => r.ok).length;
     const bad = res.find((r, n) => !r.ok && !blk.includes(part[n]));
     await bcEdit(id, (x) => { x.ok += good; x.block += blk.length; x.fail += part.length - good - blk.length; if (bad) x.err = String(bad.description).slice(0, 150); return x; });
     if (blk.length) { const o = await get<BcOff>("bc_off", { at: 0, off: {}, block: {} }); for (const p of blk) o.block[p.c] = Date.now(); await put("bc_off", o); }
@@ -411,7 +431,7 @@ async function bcRun(id: string) {
 }
 async function bcView() {
   const [w, l] = await Promise.all([bcWho(), bcList()]);
-  return { ok: true, le: w.to.filter((x) => x.w === "le").length, ctv: w.to.filter((x) => x.w !== "le").length, skip: w.skip, min: w.min, jobs: l.map((j) => ({ id: j.id, at: j.at, text: j.text, items: j.items, aud: j.aud, n: j.to.length, i: j.i, ok: j.ok, block: j.block, fail: j.fail, err: j.err || "", st: j.st === "hold" ? "stop" : j.st })) };
+  return { ok: true, pic: 1, le: w.to.filter((x) => x.w === "le").length, ctv: w.to.filter((x) => x.w !== "le").length, skip: w.skip, min: w.min, jobs: l.map((j) => ({ id: j.id, at: j.at, text: j.text, img: !!j.ph, items: j.items, aud: j.aud, n: j.to.length, i: j.i, ok: j.ok, block: j.block, fail: j.fail, err: j.err || "", st: j.st === "hold" ? "stop" : j.st })) };
 }
 /* giảm giá có hạn đặt ngay trong tin: b.sale = {le: {mã món: giá}, ctv: {mã món: giá}}, b.end = ngày hết. Chỉ kiểm tra và dựng, chưa đổi giá */
 async function bcSale(b: any): Promise<Promo[]> {
@@ -439,7 +459,8 @@ async function bcStart(b: any) {
   if (!/^\d{13}$/.test(String(b.id || ""))) throw new Say("tải lại trang rồi gửi lại");
   const w = await bcWho(), sl = await bcSale(b), m = await bcMsg(b, w.min, sl), to = w.to.filter((x) => bcIs(x.w, m.aud)); if (!to.length) throw new Say("không có ai để gửi");
   if ((await bcList(3)).some((j) => j.st === "run")) throw new Say("đang gửi một đợt khác, đợi xong đã");
-  const j: Bc = { id: String(b.id), at: Date.now(), text: m.text, items: m.items, aud: m.aud, msg: m.msg, to, i: 0, ok: 0, block: 0, fail: 0, st: sl.length ? "hold" : "run", lease: Date.now(), rev: 1 };
+  const file = bcImg(b, m.msg), ph = file ? await bcUp(file, (["cus", "ctv"] as const).filter((k) => to.some((x) => (+x.c >= CTV_BASE) === (k === "ctv")))) : undefined;   // lấy hình xong mới đổi giá, hình lỗi thì chưa ai bị ảnh hưởng
+  const j: Bc = { id: String(b.id), at: Date.now(), text: m.text, items: m.items, aud: m.aud, ...(ph ? { ph } : {}), msg: m.msg, to, i: 0, ok: 0, block: 0, fail: 0, st: sl.length ? "hold" : "run", lease: Date.now(), rev: 1 };
   const { error } = await db.from("desk_docs").insert({ user_id: await owner(), kind: "settings", key: "bcast_" + j.id, data: j, updated_at: new Date().toISOString() });   // trùng mã = bấm 2 lần
   if (error) throw error.code === "23505" ? new Say("đợt này đã gửi rồi") : new Error(error.message);
   if (sl.length) {   // đổi giá xong mới bắt đầu gửi; đổi giá lỗi thì không gửi ai
@@ -449,8 +470,10 @@ async function bcStart(b: any) {
   later(bcRun(j.id));
 }
 async function bcTest(b: any) {   // chỉ gửi cho DNC
-  const w = await bcWho(), m = await bcMsg(b, w.min, await bcSale(b)), bad: string[] = [];
-  for (const k of ["le", "ctv"] as Who[]) if (m.msg[k]) { const r = await tg(k === "le" ? CUS : CTV, "sendMessage", { chat_id: +OWNER_CHAT, ...m.msg[k] as any }); if (!r.ok) bad.push(`bot ${k === "le" ? "khách" : "CTV"}: ${r.description}`); }
+  const w = await bcWho(), m = await bcMsg(b, w.min, await bcSale(b)), file = bcImg(b, m.msg), bad: string[] = [];
+  for (const k of ["le", "ctv"] as Who[]) if (m.msg[k]) { 
+    const tk = k === "le" ? CUS : CTV, x = m.msg[k] as any, r = file ? await tgFile(tk, "sendPhoto", "photo", file, { chat_id: OWNER_CHAT, caption: x.text, parse_mode: "HTML", reply_markup: x.reply_markup }) : await tg(tk, "sendMessage", { chat_id: +OWNER_CHAT, ...x });
+    if (!r.ok) bad.push(`bot ${k === "le" ? "khách" : "CTV"}: ${r.description}`); }
   if (bad.length) throw new Say("chưa gửi thử được, " + bad.join(" · "));
 }
 
