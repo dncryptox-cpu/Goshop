@@ -6,7 +6,7 @@
 // desk_docs settings: grp_cfg {chat} · grp_state {pr, drops, menu} (desk-bot đọc drops để báo khách bấm 🔔) · grp_promo {list} · ctv_ch {chat, msg, txt}
 // - Kênh CTV (@khohanggoshop): 1 tin ghim bảng giá CTV do bot CTV đăng khi DNC bấm; cron sửa chính tin đó khi giá / tồn đổi, không đăng bài mới.
 // - Nhắn qua bot (op bc_*): DNC soạn 1 tin → gửi cho khách lẻ (bot khách) và / hoặc CTV (bot CTV), mỗi nhóm thấy giá của mình. Chỉ gửi khi DNC bấm.
-//   desk_docs: bcast_<id> = 1 đợt gửi (đủ danh sách nhận + đang tới đâu) · bc_off {at, off, block} = ai đã tắt tin, ai chặn bot
+//   desk_docs: bcast_<id> = 1 đợt gửi (đủ danh sách nhận + đang tới đâu) · bc_off {at, off, block} = ai đã tắt tin, ai chặn bot · bcstat_<id> = khách làm gì sau tin (giữ riêng vì cuslog chỉ có 60 dòng)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default);
@@ -430,8 +430,74 @@ async function bcRun(id: string) {
   }
 }
 async function bcView() {
-  const [w, l] = await Promise.all([bcWho(), bcList()]);
-  return { ok: true, pic: 1, le: w.to.filter((x) => x.w === "le").length, ctv: w.to.filter((x) => x.w !== "le").length, skip: w.skip, min: w.min, jobs: l.map((j) => ({ id: j.id, at: j.at, text: j.text, img: !!j.ph, items: j.items, aud: j.aud, n: j.to.length, i: j.i, ok: j.ok, block: j.block, fail: j.fail, err: j.err || "", st: j.st === "hold" ? "stop" : j.st })) };
+  const [w, l] = await Promise.all([bcWho(), bcList()]), bs = await bsGet(l.map((j) => j.id));
+  return { ok: true, pic: 1, le: w.to.filter((x) => x.w === "le").length, ctv: w.to.filter((x) => x.w !== "le").length, skip: w.skip, min: w.min, jobs: l.map((j) => ({ id: j.id, at: j.at, text: j.text, img: !!j.ph, items: j.items, aud: j.aud, n: j.to.length, i: j.i, ok: j.ok, block: j.block, fail: j.fail, err: j.err || "", stat: bsSum(bs[j.id]), st: j.st === "hold" ? "stop" : j.st })) };
+}
+/* ---------- khách làm gì sau tin ----------
+   Đọc cuslog_* (khách bấm / nhắn gì) và đơn trong cus_bot, tính 7 ngày sau mỗi đợt. Khách nhận nhiều đợt thì việc họ làm tính cho đợt gần nhất trước đó.
+   Chỉ gộp thêm, chạy lại bao nhiêu lần cũng ra cùng số. Người = mã Telegram thật (bot khách và bot CTV gộp một). */
+const BS_DAYS = 7 * 864e5;
+type BsP = { t: number; buy?: number; off?: number; ask?: number; see?: number; v?: string[] };   // lần đầu: vào bot, bấm nút mua trong tin, tắt tin, hỏi / báo lỗi, xem hàng; v = món đã mở
+type BsO = { ma: string; c: string; t: number; nm: string; p: number; paid: boolean; hit: boolean };   // hit = đúng món trong tin
+type BsS = { at: number; p: Record<string, BsP>; o: BsO[] };
+type BsJ = Pick<Bc, "id" | "at" | "items"> & { to: { c: string }[] };
+function bsRow(x: string, items: { id: string }[]): "buy" | "off" | "see" | "" | "ask" {
+  if (x.startsWith("[bấm] 🔕")) return "off";
+  const st = /^\/start(?:\s+(\S+))?/.exec(x);
+  if (st) return !st[1] ? "" : items.some((i) => st[1] === "p_" + i.id.replace(".", "_")) || (!items.length && st[1] === "shop_f") ? "buy" : /^(p_|shop)/.test(st[1]) ? "see" : "";
+  if (/^🛒/.test(x) || /^\[bấm\] .*(\(\d+\)|\d{3}đ( · .*)?)$/s.test(x)) return "see";
+  return /^\[bấm\] (◀️|🔔|✅|💳|\d+$)|^💰|^📋/.test(x) ? "" : "ask";
+}
+const bsItem = (x: string) => /^\[bấm\] (.+?) · [\d.]+đ/s.exec(x)?.[1].replace(/^[^\p{L}\d]+/u, "").trim();
+function bsCalc(jobs: BsJ[], old: Record<string, BsS>, logs: { c: string; l: { t: number; d: string; x: string }[] }[], orders: Record<string, any>, skip: string, now: number): Record<string, BsS> {
+  const js = [...jobs].sort((a, b) => b.at - a.at), who = new Map(js.map((j) => [j.id, new Set(j.to.map((x) => real(x.c)))])), out: Record<string, BsS> = {};
+  for (const j of js) out[j.id] = { at: now, p: structuredClone(old[j.id]?.p || {}), o: [] };
+  const of = (c: string, t: number) => { const j = c === skip ? undefined : js.find((y) => y.at < t && who.get(y.id)!.has(c)); return j && t < j.at + BS_DAYS ? j : undefined; };
+  for (const { c, l } of logs) for (const e of l) {
+    if (e.d !== "in") continue; const j = of(c, e.t); if (!j) continue;
+    const p = out[j.id].p[c] ||= { t: e.t }, k = bsRow(e.x, j.items); p.t = Math.min(p.t, e.t);
+    if (k) p[k] = Math.min(p[k] || Infinity, e.t);
+    const m = bsItem(e.x) || (k === "buy" ? (j.items as { id: string; nm?: string }[]).find((i) => e.x.includes("p_" + i.id.replace(".", "_")))?.nm : ""); if (m && !(p.v ||= []).includes(m) && p.v.length < 8) p.v.push(m);
+  }
+  for (const [ma, o] of Object.entries(orders)) {
+    if (o.type === "nap" || o.refunded || o.st === "cancel") continue; const c = real(o.chat), j = of(c, o.at); if (!j) continue;
+    out[j.id].o.push({ ma, c, t: o.at, nm: o.pack, p: o.price, paid: !["wait", "check"].includes(o.st), hit: j.items.some((i) => i.id === o.packId) });
+  }
+  return out;
+}
+const bsSum = (s?: BsS) => { if (!s) return null; const p = Object.values(s.p), n = (k: keyof BsP) => p.filter((x) => x[k]).length, pd = s.o.filter((x) => x.paid), hit = pd.filter((x) => x.hit), sum = (l: BsO[]) => l.reduce((a, x) => a + x.p, 0); return { at: s.at, act: p.length, buy: n("buy"), see: p.filter((x) => x.see || x.buy).length, ask: n("ask"), off: n("off"), hit: hit.length, hitSum: sum(hit), oth: pd.length - hit.length, othSum: sum(pd.filter((x) => !x.hit)) }; };
+async function bsGet(ids: string[]): Promise<Record<string, BsS>> {
+  if (!ids.length) return {};
+  const { data, error } = await db.from("desk_docs").select("key,data").eq("user_id", await owner()).eq("kind", "settings").in("key", ids.map((i) => "bcstat_" + i));
+  if (error) throw new Error(error.message); return Object.fromEntries((data || []).map((x) => [x.key.slice(7), x.data as BsS]));
+}
+async function bsRun() {
+  const now = Date.now(), jobs = (await bcList(30)).filter((j) => j.st !== "hold" && now - j.at < BS_DAYS + 36e5); if (!jobs.length) return;
+  const old = await bsGet(jobs.map((j) => j.id)), from = Math.min(...jobs.map((j) => old[j.id] ? old[j.id].at - 18e5 : j.at)), logs: Parameters<typeof bsCalc>[2] = [];   // lùi 30 phút cho chắc
+  for (let k = 0; ; k += 300) {
+    const { data, error } = await db.from("desk_docs").select("key,data").eq("user_id", await owner()).eq("kind", "settings").like("key", "cuslog\\_%").gt("updated_at", new Date(from).toISOString()).order("key").range(k, k + 299);
+    if (error) throw new Error(error.message); for (const r of data || []) if (Array.isArray(r.data)) logs.push({ c: real(r.key.slice(7)), l: r.data }); if ((data || []).length < 300) break;
+  }
+  const cus = await get<any>("cus_bot", null); if (!cus?.users) throw new Error("không đọc được đơn của bot");
+  const res = bsCalc(jobs, old, logs, cus.orders || {}, real(OWNER_CHAT), now);
+  await Promise.all(Object.entries(res).map(([id, s]) => put("bcstat_" + id, s)));
+}
+const bcId = (b: any) => { const id = String(b.id || ""); if (!/^\d{13}$/.test(id)) throw new Say("không thấy đợt này"); return id; };
+/* danh sách khách có động tĩnh sau 1 đợt: xem mà chưa mua đứng đầu */
+async function bsView(b: any) {
+  const id = bcId(b); await bsRun(); const [s, cus, j] = await Promise.all([bsGet([id]).then((x) => x[id]), get<any>("cus_bot", {}), get<Bc | null>("bcast_" + id, null)]); if (!s || !j) throw new Say("đợt này chưa có số liệu");
+  const via = new Map(j.to.map((x) => [real(x.c), x.c])), us = cus.users || {};
+  const list = [...new Set([...Object.keys(s.p), ...s.o.map((x) => x.c)])].map((c) => {
+    const p = s.p[c] || { t: 0 }, o = s.o.filter((x) => x.c === c), u = us[c] || us[String(+c + CTV_BASE)] || {}, u2 = us[String(+c + CTV_BASE)] || {}, paid = o.some((x) => x.paid);
+    return { c: via.get(c), id: c, name: String(u.name || "Khách").replace(/\s*@\S+$/, "").trim() || "Khách", user: u.user || u2.user || "", zalo: u.zalo || u2.zalo || "", t: p.t || o[0]?.t, buy: !!p.buy, see: !!(p.see || p.buy), ask: !!p.ask, off: !!p.off, v: p.v || [], o: o.map((x) => ({ ma: x.ma, nm: x.nm, p: x.p, paid: x.paid, hit: x.hit })), warm: !paid && !p.off && !!(p.see || p.buy || o.length) };
+  }).sort((a, z) => +z.warm - +a.warm || +z.buy - +a.buy || z.t - a.t);
+  return { ok: true, id, sum: bsSum(s), list };
+}
+/* nhắn riêng 1 khách trong đợt, kèm nút mua của đợt đó. Chỉ gửi khi DNC bấm */
+async function bcSay(b: any) {
+  const id = bcId(b), text = String(b.text || "").trim().slice(0, 1000), j = await get<Bc | null>("bcast_" + id, null), to = j?.to.find((x) => x.c === String(b.c)); if (!j || !to) throw new Say("khách này không có trong đợt gửi"); if (!text) throw new Say("chưa viết nội dung");
+  const kb = ((j.msg[to.w] as any)?.reply_markup?.inline_keyboard || []).filter((r: any[]) => r.every((x) => x.url)), r = await bcSend1(to.c, { text: esc(text), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: kb } });
+  if (!r.ok) throw new Say(/blocked|deactivated|chat not found/i.test(r.description || "") ? "khách đã chặn bot" : "chưa gửi được: " + r.description);
 }
 /* giảm giá có hạn đặt ngay trong tin: b.sale = {le: {mã món: giá}, ctv: {mã món: giá}}, b.end = ngày hết. Chỉ kiểm tra và dựng, chưa đổi giá */
 async function bcSale(b: any): Promise<Promo[]> {
@@ -506,6 +572,7 @@ async function tick() {
   try { await ctvTick(list); } catch (e) { errs.push("kênh CTV: " + (e as Error).message); }
   for (const j of bcs) if (j.st === "run" && Date.now() - j.lease > 12e4) later(bcRun(j.id));   // đợt gửi bị đứt: gửi tiếp
   if (bcs.length) try { await bcOff(); } catch (e) { errs.push("nhắn bot: " + (e as Error).message); }
+  if (bcs.length) try { await bsRun(); } catch (e) { errs.push("thống kê tin: " + (e as Error).message); }
   s.err = errs.join(" · "); s.at = Date.now(); await put("grp_state", s);
   return { ok: true, err: s.err };
 }
@@ -534,6 +601,8 @@ Deno.serve(async (req) => {
     if (b.op === "ctv_post") { const note = await ctvPost(); return J({ ...(await ctvView()), note }); }
     if (b.op === "ctv_brand") { const note = await ctvBrand(); return J({ ...(await ctvView()), note }); }
     if (b.op === "bc_get") return J(await bcView());
+    if (b.op === "bc_stat") return J(await bsView(b));
+    if (b.op === "bc_say") { await bcSay(b); return J({ ok: true }); }
     if (b.op === "bc_test") { await bcTest(b); return J({ ok: true }); }
     if (b.op === "bc_send") { await bcStart(b); return J(await bcView()); }
     if (b.op === "bc_stop") { await bcEdit(String(b.id || "").replace(/\D/g, ""), (j) => j.st === "run" ? { ...j, st: "stop" } : null); return J(await bcView()); }
