@@ -126,7 +126,7 @@ body{font-family:Inter,-apple-system,"SF Pro Text","Segoe UI",Roboto,sans-serif;
  .tw{overflow:visible;border:0;background:none;margin-top:0!important}.tw thead{display:none}.tw table,.tw tbody{display:block}
  .ot tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 10px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 11px;margin-bottom:6px}.tw.ot td{border:0;padding:0;overflow-wrap:anywhere;font-family:inherit}
  .tw.ot td:nth-child(4){order:1;font-weight:600}.tw.ot td:nth-child(5){order:2;font-weight:600;text-align:right}.tw.ot td:nth-child(3){order:3;font-size:12.5px;color:var(--mute)}.tw.ot td:nth-child(7){order:4;text-align:right}.tw.ot td:nth-child(2){order:5;font-size:12.5px;color:var(--mute)}.tw.ot td:nth-child(2) b{font-weight:400}.tw.ot td:nth-child(1){order:6;text-align:right;font-size:12.5px;color:var(--mute)}.tw.ot td:nth-child(6),.tw.ot td:nth-child(8){display:none}
- .tw.ot td[colspan]{grid-column:1/-1;font-weight:400;font-size:14px;color:inherit;order:0}.ot tr:has(>td[colspan] .acard){border:0;padding:0;background:none;margin-top:-3px}
+ .tw.ot td[colspan]{grid-column:1/-1;text-align:left;font-weight:400;font-size:14px;color:inherit;order:0}.ot tr:has(>td[colspan] .acard){border:0;padding:0;background:none;margin-top:-3px}
  .tw:not(.ot) tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 11px;margin-bottom:6px}.tw:not(.ot) td{display:flex;justify-content:space-between;gap:14px;border:0;padding:1px 0;text-align:right;overflow-wrap:anywhere;min-width:0;font-family:inherit}.tw:not(.ot) td:empty{display:none}.tw:not(.ot) td[data-l]:not([data-l=""])::before{content:attr(data-l);color:var(--mute);font-size:12.5px;text-align:left;flex:none}
  .kpis{grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px!important}.kpi{padding:7px 10px}.kpi b{font-size:16px;font-family:inherit}.orow{padding:7px 11px}.orow small{font-family:inherit}.subtabs{margin-bottom:8px}
  .sup{gap:6px;margin-top:7px}.sup .fl{flex:1 1 90px;font-size:12px;gap:2px}.sup .inp{height:34px}.sup .btn{flex:1 1 100%}.dvrow{padding:6px 0}
@@ -178,7 +178,7 @@ async function refresh() { try { await Promise.all([loadTodo(), loadProducts()])
 
 // ---------- khung ----------
 // ---------- 1. Việc cần làm ----------
-const todoN = () => A.orders.filter(o => o.status === 'processing' || o.status === 'unpaid').length + napWait().length + A.txs.length + ((A.sf && A.sf.waiting) || []).length + ((A.sf && A.sf.issues) || []).length + ((A.sf && A.sf.topups) || []).filter(t => t.status === 'claimed').length;
+const todoN = () => A.orders.filter(o => o.status === 'processing' || o.status === 'unpaid').length + napWait().length + botTodo().length + A.txs.length + ((A.sf && A.sf.waiting) || []).length + ((A.sf && A.sf.issues) || []).length + ((A.sf && A.sf.topups) || []).filter(t => t.status === 'claimed').length;
 const who = id => { const u = (A.users || {})[id]; return u ? esc(u.email) + (u.zalo ? ' · Zalo ' + esc(u.zalo) : '') : ''; };
 // ---------- đơn web mới + CTV ----------
 const SFE = { OUT_OF_STOCK: 'Hết hàng', ALREADY_DONE: 'Đơn đã xử lý', NOT_FOUND: 'Không tìm thấy', BAD_AMOUNT: 'Số tiền không hợp lệ', NO_FUNDS: 'Tiền chưa đủ giá sàn', LOCKED: 'Shop đang bị khoá', NOTE_REQUIRED: 'Cần ghi chú', BAD_PASSWORD: 'Mật khẩu cần ít nhất 8 ký tự', NOT_AVAILABLE: 'Gói đã ngừng bán' };
@@ -408,75 +408,83 @@ const oZalo = o => (o.profiles && (o.profiles.zalo || o.profiles.phone)) || '';
 function orderMsg(o) {
   return `Đơn ${o.code}: ${o.product_name} · ${o.variant_label}` + (o.cred_login ? `\nTài khoản: ${o.cred_login}\nMật khẩu: ${o.cred_password || ''}` : '') + (o.customer_email ? `\nEmail đã nâng/mời: ${o.customer_email}` : '') + (o.expires_at ? `\nHạn dùng đến: ${fd(o.expires_at)}` : '') + `\nXem lại bất cứ lúc nào: godnc.com/gi/#orders`;
 }
+// đơn gộp: bot Telegram + web, đưa về cùng một dạng. g: todo = khách đã trả hoặc báo đã chuyển, wait = chờ tiền, done, off = không mua
+const vPid = o => { const t = String(o.pid).split('.').pop(); if (/^dv\./.test(o.pid)) return null; const all = A.products.flatMap(p => (p.variants || []).map(v => ({ p, v })));
+  const nm = o.pack.replace(/\s*\([^)]*\)$/, ''); return (/^[0-9a-f]{8}$/.test(t) && all.find(x => String(x.v.id).endsWith(t)) || all.find(x => x.p.name + ' · ' + x.v.label === nm) || {}).v || null; };
+function allOrders() {
+  const bot = ((A.cus && A.cus.people) || []).flatMap(p => p.orders.filter(o => !o.nap).map(o => {
+    const v = o.cost ? null : vPid(o), c = o.cost || (v ? Number(v.cost || 0) * o.qty : 0), old = o.st === 'wait' && Date.now() - o.at > DAY;
+    return { k: 'b' + o.ma, src: 'bot', at: o.at, code: o.ma, who: cName(p), sub: p.zalo, pack: o.pack + (o.qty > 1 ? ' × ' + o.qty : ''), name: o.pack.replace(/\s*\((Chính chủ|Cấp sẵn|Cấp)\)$/i, ''), amt: o.price, pay: o.wal ? 'Ví' : 'QR', st: old ? ['Không trả tiền', ''] : BST[o.st] || [o.st, ''], g: { check: 'todo', paid: 'todo', wait: old ? 'off' : 'wait', done: 'done' }[o.st] || 'off', sold: o.st === 'paid' || o.st === 'done', cost: c || null, me: p.id === String(A.cus.me), q: [p.name, p.user, p.zalo, o.email, o.note].join(' '), o, p }; }));
+  const web = (A.ordAll || []).map(o => { const { v } = vById(o.variant_id); return { k: 'w' + o.id, src: 'web', at: +toDate(o.paid_at || o.created_at), code: o.code, who: oEmail(o), sub: oZalo(o), pack: o.product_name + ' · ' + o.variant_label, name: o.product_name + ' · ' + o.variant_label, amt: Number(o.amount), pay: o.pay_method === 'wallet' ? 'Ví' : 'QR', st: OST[o.status] || [o.status, ''], g: { processing: 'todo', unpaid: 'wait', done: 'done' }[o.status] || 'off', sold: o.status === 'done' || o.status === 'processing', cost: v && Number(v.cost) || null, q: [oEmail(o), o.customer_email, o.cred_login].join(' '), w: o }; });
+  return [...bot, ...web].sort((a, b) => b.at - a.at);
+}
+const botTodo = () => ((A.cus && A.cus.people) || []).flatMap(p => p.orders.filter(o => !o.nap && (o.st === 'check' || o.st === 'paid')).map(o => ({ ...o, p }))).sort((a, b) => a.at - b.at);
+function botAct(o) {
+  const m = esc(o.ma);
+  return (o.st === 'check' || o.st === 'wait' ? `<button class="btn sm pri" onclick="if(confirm('Đã thấy ${vnd(o.price)} trong ngân hàng?'))cusDo('confirm',{ma:'${m}',paid:true},'Đã xác nhận, bot đang xử lý đơn')">Đã nhận tiền</button>` : '')
+    + (o.st === 'check' ? `<button class="btn sm" onclick="if(confirm('Nhắn khách là chưa thấy tiền?'))cusDo('confirm',{ma:'${m}',paid:false},'Đã báo khách')">Chưa thấy tiền</button>` : '')
+    + (o.st === 'paid' ? o.ytb ? `<a class="btn sm" style="text-decoration:none" href="https://godnc.com/thayfam/" target="_blank" rel="noopener">Xếp fam ở Thay Fam</a>` : `<button class="btn sm pri" onclick="botDone('${m}')">Đã giao tay</button>` : '');
+}
+function botDone(ma) { const n = prompt('Gửi kèm cho khách (tài khoản, hướng dẫn). Để trống nếu không cần. Bấm OK là bot nhắn khách ngay:', ''); if (n !== null) cusDo('deliver', { ma, note: n }, 'Đã giao, bot đã nhắn khách'); }
+const botCard = o => `<div class="acard"><div class="hd"><div><b>${esc(o.pack)}</b> <span class="tag ${BST[o.st][1]}">${BST[o.st][0]}</span><br><small><span class="mono">${esc(o.ma)} · ${vnd(o.price)}</span> · ${o.wal ? 'ví' : 'QR'} · ${ftime(new Date(o.at))} · ${esc(cName(o.p))}${o.p.zalo ? ' · Zalo ' + esc(o.p.zalo) : ''}</small>${o.email ? `<br><b class="mono" onclick="copyText(this.textContent)" style="cursor:pointer" title="Bấm để chép">${esc(o.email)}</b>` : ''}</div><span class="tag api">Bot</span></div>
+  ${o.err ? `<div class="note" style="margin:8px 0 0">Nguồn: ${esc(o.err)}. Mua lại hoặc hoàn ví: bấm ở tin báo đơn trên @goshopassistantbot.</div>` : ''}<div class="act">${botAct(o)}<button class="btn sm" onclick="cusOpen('${o.p.id}')">Xem khách</button></div></div>`;
+function cusOpen(id) { A.cSel = id; A.cLog = null; A.cC = false; A.cQ = (cusOf(id) || {}).name || ''; tab('customers'); }
+function webOpen(o) {
+  return `<small class="mono">Tạo ${ftime(o.created_at)}${o.paid_at ? ' · trả ' + ftime(o.paid_at) : ''}${o.delivered_at ? ' · giao ' + ftime(o.delivered_at) : ''}${o.expires_at ? ' · HSD ' + fd(o.expires_at) : ''}</small>${sfFrom(o) ? `<div style="margin-top:6px">${sfFrom(o).replace(' · ', '')}</div>` : ''}
+    ${o.cred_login ? `<div class="mono" style="margin-top:8px">Tài khoản: <b>${esc(o.cred_login)}</b> · Mật khẩu: <b>${esc(o.cred_password || '')}</b></div>` : ''}${o.customer_email ? `<div style="margin-top:6px">Email cần nâng/mời: <b>${esc(o.customer_email)}</b></div>` : ''}${o.admin_note ? `<div style="margin-top:6px;color:var(--mute)">Ghi chú: ${esc(o.admin_note)}</div>` : ''}
+    <div class="row-act" style="margin-top:10px">
+      ${o.status === 'unpaid' || o.status === 'expired' ? `<button class="btn sm gold" onclick="markPaid(${o.id}).then(()=>{A.ordAll=null;render()})">Đã nhận tiền</button><button class="btn sm ghost" onclick="cancelOrder(${o.id}).then(()=>{A.ordAll=null;render()})">Huỷ</button>` : ''}
+      ${o.status === 'processing' ? `<button class="btn sm" onclick="tab('todo')">Giao ở Việc cần làm</button><button class="btn sm ghost" onclick="cancelOrder(${o.id}).then(()=>{A.ordAll=null;render()})">Huỷ & hoàn ví</button>` : ''}
+      ${o.status === 'done' ? `<button class="btn sm" onclick="copyText(orderMsg(A.ordAll.find(x=>x.id===${o.id})))">Copy tin gửi khách</button>` : ''}
+      ${oZalo(o) ? `<a class="btn sm ghost" style="text-decoration:none" href="https://zalo.me/${esc(String(oZalo(o)).replace(/\D/g, ''))}" target="_blank" rel="noopener">Mở Zalo khách</a>` : ''}</div>`;
+}
+const botOpen = x => `<small>${esc(x.who)}${x.p.user ? ' · @' + esc(x.p.user) : ''}${x.sub ? ' · Zalo ' + esc(x.sub) : ''}${x.o.renew ? ' · gia hạn' : ''}${x.cost ? ' · vốn ' + vnd(x.cost) : ''}</small>${x.o.email ? `<div class="mono" style="margin-top:6px">${esc(x.o.email)}</div>` : ''}${x.o.note ? `<div class="mono" style="margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere">Đã giao: ${esc(x.o.note)}</div>` : ''}${x.o.err ? `<div class="note" style="margin:8px 0 0">Nguồn: ${esc(x.o.err)}. Mua lại hoặc hoàn ví: bấm ở tin báo đơn trên @goshopassistantbot.</div>` : ''}<div class="row-act" style="margin-top:10px">${botAct(x.o)}<button class="btn sm" onclick="cusOpen('${x.p.id}')">Xem khách</button></div>`;
 function vOrders() {
   if (!A.ordAll) { loadOrdersAll(); return '<p class="sub">Đang tải…</p>'; }
-  const f = A.oF || 'all', q = (A.oQ || '').trim().toLowerCase();
-  const cnt = k => A.ordAll.filter(o => o.status === k).length;
-  const list = A.ordAll.filter(o => (f === 'all' || o.status === f) && (!q || [o.code, oEmail(o), o.customer_email, o.product_name, o.variant_label, o.cred_login].some(x => String(x || '').toLowerCase().includes(q))));
-  return `<div class="form"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      ${[['all', 'Tất cả', A.ordAll.length], ['processing', 'Cần giao', cnt('processing')], ['unpaid', 'Chờ tiền', cnt('unpaid')], ['done', 'Đã giao', cnt('done')], ['expired', 'Quá giờ giữ', cnt('expired')], ['cancelled', 'Đã huỷ', cnt('cancelled')]].map(([k, l, n]) => `<button class="chip ${f === k ? 'on' : ''}" onclick="A.oF='${k}';A.oOpen=null;render()">${l}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}
-      <input class="inp" id="oq" style="flex:1 1 220px" placeholder="Tìm mã GI…, email khách, sản phẩm, tài khoản đã giao" value="${esc(A.oQ || '')}" oninput="A.oQ=this.value;clearTimeout(A._oq);A._oq=setTimeout(()=>{render();const i=$('#oq');i&&(i.focus(),i.setSelectionRange(i.value.length,i.value.length))},250)">
-      <button class="btn sm" onclick="A.ordAll=null;render()">Tải lại</button></div></div>
-    <div class="tw ot" style="margin-top:12px"><table><thead><tr><th>Thời gian</th><th>Mã</th><th>Khách</th><th>Sản phẩm · gói</th><th>Tiền</th><th>Trả</th><th>Trạng thái</th><th>HSD</th></tr></thead><tbody>
-    ${list.slice(0, 300).map(o => { const st = OST[o.status] || [o.status, '']; const open = A.oOpen === o.id; const dl = o.expires_at ? daysLeft(o.expires_at) : null;
-      return `<tr style="cursor:pointer" onclick="A.oOpen=${open ? 'null' : o.id};render()"><td class="mono">${ftime(o.created_at)}</td><td class="mono"><b>${esc(o.code)}</b></td><td>${esc(oEmail(o))}${sfFrom(o).replace(' · ', '')}${oZalo(o) ? `<br><small class="mono" style="color:var(--dim)">${esc(oZalo(o))}</small>` : ''}</td>
-        <td>${esc(o.product_name)} · ${esc(o.variant_label)}</td><td class="mono">${vnd(o.amount)}</td><td>${o.pay_method === 'wallet' ? 'Ví' : 'QR'}</td><td><span class="tag ${st[1]}">${st[0]}</span></td>
-        <td class="mono">${o.expires_at ? fd(o.expires_at) + (dl !== null ? `<br><small style="color:${dl < 0 ? 'var(--warn)' : dl <= 7 ? 'var(--gold)' : 'var(--dim)'}">${dl < 0 ? 'hết ' + (-dl) + ' ngày' : 'còn ' + dl + ' ngày'}</small>` : '') : '—'}</td></tr>
-      ${open ? `<tr><td colspan="8"><div class="acard" style="margin:0">
-        <small class="mono">Tạo ${ftime(o.created_at)}${o.paid_at ? ' · trả ' + ftime(o.paid_at) : ''}${o.delivered_at ? ' · giao ' + ftime(o.delivered_at) : ''} · giá gốc ${vnd(o.list_price)}${o.age_off ? ' · giảm hạn ' + o.age_off + '%' : ''}${o.tier_off ? ' · giảm hạng ' + o.tier_off + '%' : ''}${o.cashback ? ' · hoàn ví ' + vnd(o.cashback) : ''}</small>
-        ${o.cred_login ? `<div class="mono" style="margin-top:8px">Tài khoản: <b>${esc(o.cred_login)}</b> · Mật khẩu: <b>${esc(o.cred_password || '')}</b></div>` : ''}
-        ${o.customer_email ? `<div style="margin-top:6px">Email khách cần nâng/mời: <b>${esc(o.customer_email)}</b></div>` : ''}
-        ${o.admin_note ? `<div style="margin-top:6px;color:var(--mute)">Ghi chú: ${esc(o.admin_note)}</div>` : ''}
-        <div class="row-act" style="margin-top:10px">
-          ${o.status === 'unpaid' || o.status === 'expired' ? `<button class="btn sm gold" onclick="event.stopPropagation();markPaid(${o.id}).then(()=>{A.ordAll=null;render()})">Đã nhận tiền</button><button class="btn sm ghost" onclick="event.stopPropagation();cancelOrder(${o.id}).then(()=>{A.ordAll=null;render()})">Huỷ</button>` : ''}
-          ${o.status === 'processing' ? `<button class="btn sm" onclick="event.stopPropagation();tab('todo')">Giao ở Việc cần làm</button><button class="btn sm ghost" onclick="event.stopPropagation();cancelOrder(${o.id}).then(()=>{A.ordAll=null;render()})">Huỷ & hoàn ví</button>` : ''}
-          ${o.status === 'done' ? `<button class="btn sm" onclick="event.stopPropagation();copyText(orderMsg(A.ordAll.find(x=>x.id===${o.id})))">Copy tin gửi khách</button>` : ''}
-          ${oZalo(o) ? `<a class="btn sm ghost" style="text-decoration:none" href="https://zalo.me/${esc(String(oZalo(o)).replace(/\D/g, ''))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Mở Zalo khách</a>` : ''}
-        </div></div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="8"><p class="sub">Không có đơn.</p></td></tr>'}
-    </tbody></table></div>${list.length > 300 ? `<p class="sub">Đang hiện 300/${list.length} đơn, gõ tìm để lọc.</p>` : ''}`;
+  const g = cusGate(), f = A.oF || 'all', sr = A.oS || '', q = words2(A.oQ), src = allOrders().filter(x => !sr || x.src === sr), F = { all: 'Tất cả', todo: 'Cần xử lý', wait: 'Chờ tiền', done: 'Đã giao', off: 'Không mua, huỷ' };
+  const list = src.filter(x => (f === 'all' || x.g === f) && (!q || words2([x.code, x.who, x.pack, x.sub, x.q].join(' ')).includes(q)));
+  return (g || (A.cus ? '' : '<p class="sub">Đang tải đơn từ bot…</p>')) + `<div class="form"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      ${Object.entries(F).map(([k, l]) => { const n = k === 'all' ? src.length : src.filter(x => x.g === k).length; return `<button class="chip ${f === k ? 'on' : ''}" onclick="A.oF='${k}';A.oOpen=null;render()">${l}${n ? `<span class="n ${k === 'todo' ? 'hot' : ''}">${n}</span>` : ''}</button>`; }).join('')}
+      <select class="inp" style="width:auto" aria-label="Nguồn đơn" onchange="A.oS=this.value;render()">${[['', 'Bot và web'], ['bot', 'Chỉ bot'], ['web', 'Chỉ web']].map(([k, l]) => `<option value="${k}" ${sr === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <input class="inp" id="oq" style="flex:1 1 220px" placeholder="Tìm mã đơn, tên, Zalo, email, sản phẩm" value="${esc(A.oQ || '')}" oninput="A.oQ=this.value;clearTimeout(A._oq);A._oq=setTimeout(()=>{render();const i=$('#oq');i&&(i.focus(),i.setSelectionRange(i.value.length,i.value.length))},250)">
+      <button class="btn sm" onclick="A.ordAll=null;cusLoad();render()">Tải lại</button></div></div>
+    <div class="tw ot" style="margin-top:12px"><table><thead><tr><th>Thời gian</th><th>Mã</th><th>Khách</th><th>Sản phẩm · gói</th><th>Tiền</th><th>Trả</th><th>Trạng thái</th><th>Lãi</th></tr></thead><tbody>
+    ${list.slice(0, 300).map(x => { const open = A.oOpen === x.k;
+      return `<tr style="cursor:pointer" onclick="A.oOpen=${open ? 'null' : `'${esc(x.k)}'`};render()"><td class="mono">${ftime(new Date(x.at))}</td><td class="mono"><b>${esc(x.code)}</b> <span class="tag ${x.src === 'bot' ? 'api' : ''}">${x.src === 'bot' ? 'Bot' : 'Web'}</span></td><td>${esc(x.who)}${x.sub ? `<br><small class="mono">${esc(x.sub)}</small>` : ''}</td>
+        <td>${esc(x.pack)}</td><td class="mono">${vnd(x.amt)}</td><td>${x.pay}</td><td><span class="tag ${x.st[1]}">${x.st[0]}</span></td><td class="mono">${!x.sold ? '' : x.cost ? vnd(x.amt - x.cost) : '<span title="Chưa biết giá vốn">?</span>'}</td></tr>
+      ${open ? `<tr><td colspan="8"><div class="acard" style="margin:0">${x.w ? webOpen(x.w) : botOpen(x)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="8"><p class="sub">Không có đơn.</p></td></tr>'}
+    </tbody></table></div><p class="sub">${list.length > 300 ? `Đang hiện 300/${list.length} đơn, gõ tìm để lọc. ` : ''}Bot chỉ giữ đơn 90 ngày gần nhất.</p>`;
 }
 
-// ---------- 7. Báo cáo ----------
-async function loadReport() {
-  const o = A.ordAll ? { data: A.ordAll } : await sb.from('orders').select('*, profiles(email, zalo, phone)').order('created_at', { ascending: false }).limit(1000);
-  if (!A.cus) await cusLoad();
-  A.ordAll = o.data || []; A.rep = 1; render();
-}
+// ---------- 7. Báo cáo: đơn bot + đơn web ----------
+async function loadReport() { if (!A.cus) await cusLoad(); await loadOrdersAll(); }
 function vReport() {
-  if (!A.rep) { loadReport(); return '<p class="sub">Đang tải…</p>'; }
-  const per = A.rP || 'month', now = new Date();
-  const start = per === 'today' ? new Date(now.getFullYear(), now.getMonth(), now.getDate()) : per === '7d' ? new Date(Date.now() - 7 * DAY) : per === 'month' ? new Date(now.getFullYear(), now.getMonth(), 1) : new Date(0);
-  const inP = d => d && toDate(d) >= start;
-  const sold = A.ordAll.filter(o => (o.status === 'done' || o.status === 'processing') && inP(o.paid_at || o.created_at));
-  const cost = o => { const { v } = vById(o.variant_id); return v ? Number(v.cost || 0) : 0; };
-  const rev = sold.reduce((x, o) => x + Number(o.amount), 0), gross = sold.reduce((x, o) => x + Number(o.amount) - cost(o), 0);
-  const viaQr = sold.filter(o => o.pay_method === 'qr').reduce((x, o) => x + Number(o.amount), 0);
-  const topIn = ((A.cus && A.cus.log) || []).filter(l => isNap(l) && l.t >= +start).reduce((x, l) => x + l.a, 0);
-  const by = {}; sold.forEach(o => { const k = o.product_name + ' · ' + o.variant_label; const r = by[k] || (by[k] = { n: 0, rev: 0, gp: 0 }); r.n++; r.rev += Number(o.amount); r.gp += Number(o.amount) - cost(o); });
+  if (!A.ordAll) { if (!A.repL) { A.repL = 1; loadReport().finally(() => { A.repL = 0; render(); }); } return '<p class="sub">Đang tải…</p>'; }
+  const g = cusGate(), per = A.rP || 'month', now = new Date();
+  const start = +(per === 'today' ? new Date(now.getFullYear(), now.getMonth(), now.getDate()) : per === '7d' ? new Date(Date.now() - 7 * DAY) : per === 'month' ? new Date(now.getFullYear(), now.getMonth(), 1) : new Date(0));
+  const inP = allOrders().filter(x => x.sold && x.at >= start), mine = inP.filter(x => x.me), sold = A.rMe ? inP.filter(x => !x.me) : inP, sum = l => l.reduce((s, x) => s + x.amt, 0);
+  const rev = sum(sold), bot = sold.filter(x => x.src === 'bot'), known = sold.filter(x => x.cost), gross = known.reduce((s, x) => s + x.amt - x.cost, 0), unk = sold.length - known.length, wal = sold.filter(x => x.pay === 'Ví');
+  const nap = ((A.cus && A.cus.log) || []).filter(l => isNap(l) && l.t >= start);
+  const by = {}; sold.forEach(x => { const r = by[x.name] || (by[x.name] = { n: 0, rev: 0, gp: 0, u: 0 }); r.n++; r.rev += x.amt; if (x.cost) r.gp += x.amt - x.cost; else r.u++; });
   const top = Object.entries(by).sort((a, b) => b[1].rev - a[1].rev);
-  // sắp hết hạn / mới hết hạn: để nhắc gia hạn
-  const exp = A.ordAll.filter(o => o.status === 'done' && o.expires_at).map(o => ({ o, d: daysLeft(o.expires_at) }));
-  const soon = exp.filter(x => x.d >= 0 && x.d <= 7).sort((a, b) => a.d - b.d), late = exp.filter(x => x.d < 0 && x.d >= -14).sort((a, b) => b.d - a.d);
-  const remind = x => `<tr><td>${esc(oEmail(x.o))}${oZalo(x.o) ? `<br><small class="mono" style="color:var(--dim)">${esc(oZalo(x.o))}</small>` : ''}</td><td>${esc(x.o.product_name)} · ${esc(x.o.variant_label)}</td><td class="mono">${fd(x.o.expires_at)}<br><small style="color:${x.d < 0 ? 'var(--warn)' : 'var(--gold)'}">${x.d < 0 ? 'hết ' + (-x.d) + ' ngày' : x.d === 0 ? 'hết hôm nay' : 'còn ' + x.d + ' ngày'}</small></td>
-    <td><div class="row-act"><button class="btn sm" onclick="copyText(renewMsg(${x.o.id}))">Copy tin nhắc</button>${oZalo(x.o) ? `<a class="btn sm ghost" style="text-decoration:none" target="_blank" rel="noopener" href="https://zalo.me/${esc(String(oZalo(x.o)).replace(/\D/g, ''))}">Zalo</a>` : ''}</div></td></tr>`;
-  return `<div class="form"><div style="display:flex;gap:8px;flex-wrap:wrap">${[['today', 'Hôm nay'], ['7d', '7 ngày'], ['month', 'Tháng này'], ['all', 'Tất cả']].map(([k, l]) => `<button class="chip ${per === k ? 'on' : ''}" onclick="A.rP='${k}';render()">${l}</button>`).join('')}<button class="btn sm" style="margin-left:auto" onclick="A.rep=null;A.ordAll=null;render()">Tải lại</button></div></div>
+  const exp = A.ordAll.filter(o => o.status === 'done' && o.expires_at).map(o => ({ o, d: daysLeft(o.expires_at) })).filter(x => x.d >= -14 && x.d <= 7).sort((a, b) => a.d - b.d);
+  return g + `<div class="form"><div style="display:flex;gap:8px;flex-wrap:wrap">${[['today', 'Hôm nay'], ['7d', '7 ngày'], ['month', 'Tháng này'], ['all', 'Tất cả']].map(([k, l]) => `<button class="chip ${per === k ? 'on' : ''}" onclick="A.rP='${k}';render()">${l}</button>`).join('')}${mine.length ? `<button class="chip ${A.rMe ? 'on' : ''}" aria-pressed="${!!A.rMe}" onclick="A.rMe=!A.rMe;render()">Bỏ đơn từ Telegram của mình<span class="n">${mine.length}</span></button>` : ''}<button class="btn sm" style="margin-left:auto" onclick="A.ordAll=null;A.cus=null;render()">Tải lại</button></div></div>
     <div class="kpis" style="margin:14px 0">
-      <div class="kpi"><small>Doanh thu bán hàng</small><b class="mono">${vnd(rev)}</b><small>${sold.length} đơn · QR ${vnd(viaQr)} · ví ${vnd(rev - viaQr)}</small></div>
-      <div class="kpi"><small>Lãi gộp (bán − giá nhập)</small><b class="mono">${vnd(gross)}</b><small>${rev ? Math.round(gross / rev * 100) : 0}% doanh thu</small></div>
-      <div class="kpi"><small>Khách nạp ví bot</small><b class="mono">${vnd(topIn)}</b></div></div>
+      <div class="kpi"><small>Doanh thu bán hàng</small><b class="mono">${vnd(rev)}</b><small>${sold.length} đơn · trả bằng ví ${vnd(sum(wal))}</small></div>
+      <div class="kpi"><small>Qua bot / qua web</small><b class="mono">${vnd(sum(bot))}</b><small>web ${vnd(rev - sum(bot))} · ${sold.length - bot.length} đơn</small></div>
+      <div class="kpi"><small>Lãi gộp (bán − vốn)</small><b class="mono">${vnd(gross)}</b><small>${unk ? `chưa tính ${unk} đơn không rõ vốn` : 'đủ giá vốn mọi đơn'}</small></div>
+      <div class="kpi"><small>Khách nạp ví bot</small><b class="mono">${vnd(nap.reduce((s, l) => s + l.a, 0))}</b><small>${nap.length} lượt</small></div></div>
     <div class="h2" style="margin:6px 0 8px">Bán chạy <small>theo doanh thu</small></div>
     <div class="tw"><table><thead><tr><th>Sản phẩm · gói</th><th>Số đơn</th><th>Doanh thu</th><th>Lãi gộp</th></tr></thead><tbody>
-      ${top.map(([k, r]) => `<tr><td>${esc(k)}</td><td class="mono">${r.n}</td><td class="mono">${vnd(r.rev)}</td><td class="mono" style="color:${r.gp > 0 ? 'var(--accent-text)' : 'var(--warn)'}">${vnd(r.gp)}</td></tr>`).join('') || '<tr><td colspan="4"><p class="sub">Chưa có đơn trong khoảng này.</p></td></tr>'}</tbody></table></div>
-    <div class="h2" style="margin:20px 0 8px">Sắp hết hạn · nhắc gia hạn <small>${soon.length} đơn trong 7 ngày tới</small></div>
-    <div class="tw"><table><thead><tr><th>Khách</th><th>Sản phẩm</th><th>Hạn dùng</th><th></th></tr></thead><tbody>${soon.map(remind).join('') || '<tr><td colspan="4"><p class="sub">Không có.</p></td></tr>'}</tbody></table></div>
-    <div class="h2" style="margin:20px 0 8px">Mới hết hạn · mời mua lại <small>${late.length} đơn trong 14 ngày qua</small></div>
-    <div class="tw"><table><thead><tr><th>Khách</th><th>Sản phẩm</th><th>Hạn dùng</th><th></th></tr></thead><tbody>${late.map(remind).join('') || '<tr><td colspan="4"><p class="sub">Không có.</p></td></tr>'}</tbody></table></div>
-    <p class="sub" style="margin-top:10px">Lãi gộp tính theo giá nhập hiện tại trong tab Sản phẩm. Doanh thu ở trang này chỉ gồm đơn web, chưa gồm đơn bán qua bot.</p>`;
+      ${top.map(([k, r]) => `<tr><td>${esc(k)}</td><td class="mono">${r.n}</td><td class="mono">${vnd(r.rev)}</td><td class="mono" style="color:${r.gp > 0 ? 'var(--accent-text)' : r.u ? 'inherit' : 'var(--warn)'}">${r.u === r.n ? '?' : vnd(r.gp) + (r.u ? ` <small>(${r.u} đơn không rõ vốn)</small>` : '')}</td></tr>`).join('') || '<tr><td colspan="4"><p class="sub">Chưa có đơn trong khoảng này.</p></td></tr>'}</tbody></table></div>
+    ${exp.length ? `<div class="h2" style="margin:20px 0 8px">Đơn web sắp hết hoặc mới hết hạn <small>${exp.length} đơn</small></div>
+    <div class="tw"><table><thead><tr><th>Khách</th><th>Sản phẩm</th><th>Hạn dùng</th><th></th></tr></thead><tbody>${exp.map(x => `<tr><td>${esc(oEmail(x.o))}</td><td>${esc(x.o.product_name)} · ${esc(x.o.variant_label)}</td><td class="mono">${fd(x.o.expires_at)} <small>${x.d < 0 ? 'hết ' + (-x.d) + ' ngày' : x.d === 0 ? 'hết hôm nay' : 'còn ' + x.d + ' ngày'}</small></td><td><button class="btn sm" onclick="copyText(renewMsg(${x.o.id}))">Copy tin nhắc</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    <p class="sub" style="margin-top:10px">Vốn hàng API là giá lúc mua. Vốn hàng tự bán lấy theo giá nhập hiện tại trong Sản phẩm & giá. Đơn bot chỉ có 90 ngày gần nhất. Khách sắp hết hạn trên bot thì bot tự nhắc.</p>`;
 }
 function renewMsg(id) {
   const o = A.ordAll.find(x => x.id === id); if (!o) return '';
   const d = daysLeft(o.expires_at);
-  return `Chào bạn, gói ${o.product_name} (${o.variant_label}) của bạn ${d < 0 ? 'đã hết hạn ngày ' + fd(o.expires_at) : 'sẽ hết hạn ngày ' + fd(o.expires_at)}. Gia hạn nhanh tại godnc.com/gi (trả bằng ví rẻ hơn), hoặc nhắn shop để được hỗ trợ nhé!`;
+  return `Chào bạn, gói ${o.product_name} (${o.variant_label}) của bạn ${d < 0 ? 'đã hết hạn ngày ' + fd(o.expires_at) : 'sẽ hết hạn ngày ' + fd(o.expires_at)}. Gia hạn nhanh tại godnc.com/gi , hoặc nhắn shop để được hỗ trợ nhé!`;
 }
 
 async function init() {
@@ -504,7 +512,7 @@ const footH = () => { const c = A.cus; return ((A.dv && A.dv.sups) || []).map(s 
   + `<div><span>Ví khách trên bot</span><b class="mono">${c ? vnd(c.sum) : '?'}</b></div><div class="${c && c.bad ? 'hot' : ''}" title="Số dư từng ví phải bằng tổng sổ ví"><span>Đối soát</span><b class="mono">${!c ? '?' : c.bad ? 'lệch ' + c.bad + ' ví' : 'khớp'}</b></div><button class="btn sm" style="margin-top:4px" onclick="dlg();reloadAll()">Tải lại</button>`; };
 // điện thoại: khung như Thay Fam — thanh trên cùng: ô tìm + ↻ + ☰, dưới là 4 tab; mục còn lại ở menu ☰
 const MTAB = [['todo', 'Việc'], ['products', 'Giá'], ['orders', 'Đơn'], ['customers', 'Khách']];
-const MQ = { products: ['pQ', 'Tìm sản phẩm'], orders: ['oQ', 'Tìm mã đơn, email, sản phẩm'], tele: ['gQ', 'Tìm món'], customers: ['cQ', 'Tìm tên, @, Zalo, email'] };
+const MQ = { products: ['pQ', 'Tìm sản phẩm'], orders: ['oQ', 'Tìm mã đơn, tên, email, sản phẩm'], tele: ['gQ', 'Tìm món'], customers: ['cQ', 'Tìm tên, @, Zalo, email'] };
 function mMenu(on) { const s = $('#side'), o = on ?? !s.classList.contains('mopen'); s.classList.toggle('mopen', o); $('#mmn').textContent = o ? '✕' : '☰'; $('#mmn').classList.toggle('on', o); $('#mmn').setAttribute('aria-expanded', o); if (o) window.scrollTo(0, 0); }
 function mSearch(v, enter) {
   if (!MQ[A.tab]) { if (!v.trim()) return; A.pQ = v; tab('products'); return; }
@@ -528,7 +536,7 @@ function render() {
 function tab(k, silent) {
   if (A.ed && Object.keys(A.ed).length && A.tab === 'products' && k !== 'products' && !confirm('Còn giá chưa lưu. Bỏ các thay đổi đó?')) return false;
   if (k !== 'products') A.ed = {};
-  if (k === 'orders' || k === 'report') A.ordAll = null; if (k === 'report') A.rep = null; if ((k === 'customers' || k === 'topups') && !silent) cusLoad();
+  if (k === 'orders' || k === 'report') A.ordAll = null; if (['customers', 'topups', 'orders', 'report'].includes(k) && !silent) cusLoad();
   if (!silent && k !== A.tab) history.pushState(null, '', '#' + k);
   mMenu(false); A.tab = k; if (k === 'new' && !A.wz) wzReset(); if (k === 'tele') { grpDo('get'); proDo('promo_get'); cchDo('ctv_get'); bcDo('bc_get'); } if ((k === 'products' || k === 'sources') && !A.dv) dvLoad(); render(); window.scrollTo(0, 0); return true;
 }
@@ -536,6 +544,7 @@ async function reloadAll() { toast('Đang tải lại…'); await Promise.all([r
 
 // ================= VIỆC CẦN LÀM: trái = tiền chờ xác nhận, phải = đơn cần xử lý =================
 function vTodo() {
+  const bt = botTodo(), bc = bt.filter(o => o.st === 'check'), bp = bt.filter(o => o.st === 'paid');
   const S = A.sf || {}, un = A.orders.filter(o => o.status === 'unpaid' || o.status === 'expired'), pr = A.orders.filter(o => o.status === 'processing'), w = S.waiting || [], is = S.issues || [];
   const sec = (t, n, hint, h) => n ? `<div class="h2">${t} <small>${n}${hint ? ' · ' + hint : ''}</small></div>${h}` : '';
   const money = vNap().replace('style="margin-top:4px"', '')
@@ -543,11 +552,13 @@ function vTodo() {
       <div class="row-act"><button class="btn sm pri" onclick="if(confirm('Đã nhận đủ ${vnd(o.price)}?'))sf('paid',{code:'${esc(o.code)}'},'Đã xác nhận')">Đã nhận tiền</button><button class="btn sm" onclick="if(confirm('Bỏ đơn này?'))sf('drop',{code:'${esc(o.code)}'},'Đã bỏ')">Bỏ</button></div></div></div>`).join(''))
     + sec('Đơn chờ tiền', un.length, 'nội dung chuyển khoản = mã đơn', un.map(o => `<div class="acard"><div class="hd"><div><b class="mono">${esc(o.code)}</b> · <b class="mono">${vnd(o.amount)}</b>${o.status === 'expired' ? ' <span class="tag fixed">quá giờ giữ hàng</span>' : ''}<br><small>${esc(o.product_name)} · ${esc(o.variant_label)} · ${ftime(o.created_at)} · ${who(o.user_id)}</small></div>
       <div class="row-act"><button class="btn sm pri" onclick="markPaid(${o.id})">Đã nhận tiền</button><button class="btn sm" onclick="cancelOrder(${o.id})">Huỷ</button></div></div></div>`).join(''))
+    + sec('Đơn bot chờ xác nhận tiền', bc.length, 'nội dung chuyển khoản = mã đơn', bc.map(botCard).join(''))
     + sec('Khách nạp ví qua bot', napWait().length, 'nội dung chuyển khoản = mã nạp', napWait().map(napCard).join(''))
     + sec('Tiền chưa khớp', A.txs.length, 'khách ghi sai nội dung', A.txs.map(t => `<div class="acard"><b class="mono">${vnd(t.amount)}</b><br><small>"${esc(t.content)}" · ${ftime(t.received_at || t.created_at)} · ref ${esc(t.bank_ref)}</small>
       <div class="act"><input class="inp" id="to-${t.id}" placeholder="Mã đơn GI…" autocomplete="off"><button class="btn sm" onclick="assignTx(${t.id},${t.amount})">Gán</button></div></div>`).join(''));
   const work = sec('Khách báo lỗi', is.length, '', is.map(i => `<div class="acard"><b>${esc(i.product)} · ${esc(i.label)}</b><br><small>${esc(i.shop)} · ${esc(i.code)} · ${esc(i.gi || '')} · ${ftime(i.at)}${i.login ? ' · ' + esc(i.login) : ''}${i.email ? ' · ' + esc(i.email) : ''}</small><p>${esc(i.body)}</p><div class="act"><button class="btn sm pri" onclick="sfIssue(${i.id})">Đã xử lý, trả lời</button></div></div>`).join(''))
-    + sec('Đơn cần giao', pr.length, '', pr.map(o => { const { v } = vById(o.variant_id), kind = v ? v.kind : 'manual', sn = DVV[o.variant_id] ? supName(supIdOf(DVV[o.variant_id].pid)) : '';
+    + sec('Đơn bot chưa giao', bp.length, 'khách đã trả tiền', bp.map(botCard).join(''))
+    + sec('Đơn web cần giao', pr.length, '', pr.map(o => { const { v } = vById(o.variant_id), kind = v ? v.kind : 'manual', sn = DVV[o.variant_id] ? supName(supIdOf(DVV[o.variant_id].pid)) : '';
       const api = o.dv_status === 'fail' ? `<div class="note" style="margin:8px 0 0">${esc(sn || 'Nguồn')}: ${esc((o.admin_note || 'mua lỗi').replace(/^(Nguồn lỗi|ĐV lỗi): /, ''))} <button class="btn sm" onclick="dvRetry(${o.id})">Thử lại</button></div>` : o.dv_status === 'wait' ? `<p class="sub">${esc(sn)} đang kích hoạt, xong tự chuyển Đã giao.</p>` : '';
       return `<div class="acard"><div class="hd"><div><b>${esc(o.product_name)} · ${esc(o.variant_label)}</b><br><small>${esc(o.code)} · ${vnd(o.amount)} · ${o.pay_method === 'wallet' ? 'ví' : 'QR'} · ${ftime(o.paid_at)}${sfFrom(o)}</small>${o.customer_email ? `<br><b class="mono" onclick="copyText(this.textContent)" style="cursor:pointer" title="Bấm để chép">${esc(o.customer_email)}</b>` : ''}</div>${sn ? `<span class="tag api">${esc(sn)}</span>` : `<span class="tag ${kind}">${KIND[kind].short}</span>`}</div>${api}
       <div class="act">${o.customer_email ? `<button class="btn sm pri" onclick="deliver(${o.id},true)">Đã nâng / mời xong</button>` : `<input class="inp" id="dl-${o.id}" placeholder="Tài khoản" autocomplete="off"><input class="inp" id="dp-${o.id}" placeholder="Mật khẩu" autocomplete="off">${kind === 'fixed' ? `<input class="inp" id="de-${o.id}" type="date" aria-label="Hạn dùng">` : ''}<button class="btn sm pri" onclick="deliver(${o.id},false)">Giao</button>`}

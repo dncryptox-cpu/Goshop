@@ -46,7 +46,7 @@ async function list() {
     if (!p.chat) { p.chat = String(o.chat); p.chats.push(p.chat); p.name = o.name || ""; p.first = p.last = o.at || 0; }
     if (o.email && MAIL.test(o.email)) p.emails.push(o.email);
     if (paid && !nap) { p.n++; p.spent += o.got || o.price || 0; }
-    p.orders.push({ ma, pack: o.pack, price: o.got || o.price || 0, st: o.refunded ? "refund" : o.st, at: o.at, email: MAIL.test(o.email || "") ? o.email : "", renew: o.kind === "renew", nap, wal: !!o.wal, err: o.st === "paid" ? o.dv?.err || "" : "" });
+    p.orders.push({ ma, pack: o.pack, price: o.got || o.price || 0, st: o.refunded ? "refund" : o.st, at: o.at, email: MAIL.test(o.email || "") ? o.email : "", renew: o.kind === "renew", nap, wal: !!o.wal, err: o.st === "paid" ? o.dv?.err || "" : "", pid: o.packId || "", qty: o.qty || 1, cost: o.dv?.cost || 0, ytb: o.ytb !== false, note: String(o.note || "").slice(0, 1500) });
   }
   const log: { id: string; t: number; a: number; why: string }[] = []; let bad = 0;
   for (const { key, data } of wal) {
@@ -59,7 +59,7 @@ async function list() {
   const people = Object.values(P);
   for (const p of people) { p.emails = [...new Set(p.emails)]; p.orders.sort((a: any, b: any) => b.at - a.at); }
   log.sort((a, b) => b.t - a.t);
-  return { ok: true, people, log, sum: people.reduce((s, p) => s + p.bal, 0), bad };
+  return { ok: true, me: Deno.env.get("TG_CHAT_ID") || "1134598172", people, log, sum: people.reduce((s, p) => s + p.bal, 0), bad };
 }
 
 Deno.serve(async (req) => {
