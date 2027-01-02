@@ -481,7 +481,7 @@
   /* lịch 30 ngày: trái = lịch, phải = việc của ngày đang chọn */
   .td.wide { max-width:1240px; }
   .cal-w { display:grid; grid-template-columns:minmax(0,1fr) 384px; gap:28px; align-items:start; padding:18px 10px 0; }
-  .cal-sum { display:flex; flex-wrap:wrap; gap:6px 32px; margin-bottom:18px; }
+  .cal-sum { display:flex; flex-wrap:wrap; gap:6px 26px; margin-bottom:18px; }
   .cal-s { display:flex; flex-direction:column; gap:2px; } .cal-s span { font-size:12.5px; color:var(--mute); }
   .cal-s b { font-size:26px; line-height:1.15; font-weight:600; letter-spacing:-.02em; font-variant-numeric:tabular-nums; } .cal-s b small { font-size:13px; font-weight:400; letter-spacing:0; color:var(--mute); margin:0 8px 0 4px; }
   .cal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)) minmax(0,.95fr); gap:5px; }
@@ -2637,7 +2637,7 @@
                 <div>
                   <div class="cal-sum">
                     <template x-for="m in cal.sum" :key="m.t"><div class="cal-s"><span x-text="m.t"></span><b><span style="font:inherit;color:inherit" x-text="m.f"></span><small>fam</small><span style="font:inherit;color:inherit" x-show="m.c != null" x-text="m.c"></span><small x-show="m.c != null">khách</small></b></div></template>
-                    <div class="cal-s"><span>Kho FR sẵn sàng</span><b x-text="frs.length"></b></div>
+                    <div class="cal-s" :title="'30 ngày tới cần ' + cal.fr.need + ' FR cho fam tới hạn còn khách. Chưa tính fam tồn cần thay ngay.'"><span x-text="'Kho FR, cần ' + cal.fr.need"></span><b><span style="font:inherit;color:inherit" x-text="frs.length"></span><small :style="cal.fr.short && 'color:var(--warn)'" x-text="cal.fr.t"></small></b></div>
                   </div>
                   <div style="color:var(--warn);font-size:13px;margin-bottom:10px" x-show="!allFams">Chưa tải đủ fam, số dưới đây còn thiếu.</div>
                   <div class="cal">
@@ -6021,7 +6021,14 @@ function app() {
         cells.push({ ...W, k: 'w' + b.getFullYear() + dm(b), d: a.getDate() + ' – ' + b.getDate(), t: 'Từ ' + dm(a) + ' đến ' + dm(b) });
       }
       const sum = (o, to) => Object.keys(o).reduce((m, n) => m + (+n <= to ? o[n].length : 0), 0);
-      return { cells, x, sum: [['Hôm nay', 0], ['7 ngày tới', 7], ['30 ngày tới', 30]].map(([t, n]) => ({ t, f: sum(F, n), c: hide ? null : sum(C, n) })) };
+      // FR: fam tới hạn mà tới ngày đó vẫn còn khách còn hạn thì mới cần 1 FR; cộng dồn theo ngày xem kho đủ tới đâu
+      const fr = { need: 0, short: null, t: '' };
+      for (let n = 0; n <= 30; n++) {
+        fr.need += (F[n] || []).filter(o => (o.f.customers || []).some(c => { const l = hsdDays(c.hsd); return c.email && !c.kicked && !this.isHuy(c.mailPhu) && (l == null || l >= n); })).length;
+        if (fr.short == null && fr.need > this.frs.length) fr.short = n + 1;
+      }
+      fr.t = !fr.short ? 'đủ 30 ngày' : fr.short === 1 ? 'thiếu ngay hôm nay' : 'đủ tới ' + dm(at(fr.short - 2));
+      return { cells, x, fr, sum: [['Hôm nay', 0], ['7 ngày tới', 7], ['30 ngày tới', 30]].map(([t, n]) => ({ t, f: sum(F, n), c: hide ? null : sum(C, n) })) };
     },
     calN(g) { return g ? g.f.length + g.c.length : 0; },
     // chưa chọn (hoặc ngày đang chọn đã hết việc) → ngày gần nhất còn việc
