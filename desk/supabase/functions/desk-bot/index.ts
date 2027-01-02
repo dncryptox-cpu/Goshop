@@ -317,7 +317,7 @@ async function listOpen() {
   return { late, dueToday, fresh, later, text: (sec("🔴 Quá hạn", late) + sec("📌 Hôm nay", dueToday) + sec("📥 Mới vào / đang làm", fresh)).trim() };
 }
 async function help() {
-  return say(`<b>Desk Inbox</b>\nNhắn bất cứ thứ gì cho bot — chữ, ảnh chụp, file, voice, tin chuyển tiếp — nó lưu vào <a href="${DESK}">godnc.com/desk</a> và tự đặt tiêu đề, loại, hạn.\n\n/homnay — việc shop sáng nay (YTB, Netflix, GPT, GG1, CapCut)\n/viec — xem việc cần xử lý\n/hoi + câu hỏi (hoặc tin bắt đầu bằng ?) — hỏi trợ lý Thay Fam: khách ở fam nào, fam nào cần thay, khách Tuấn sắp hết hạn…\n/xong 12 — đánh dấu mục #12 xong\nđơn nhanh + tin (hoặc /don) — AI đọc đơn, bạn bấm duyệt là ghi sheet Tài chính. Vd: đơn nhanh capcut@1masa.com 60k, cost 40k. Reply vào thẻ để sửa.\n/nhac — xem khách sắp/đã đến hạn bot sẽ nhắc (/nhac gui để gửi ngay; mỗi sáng bot tự gửi) · /lich_&lt;id&gt; xem trò chuyện với khách\n/aikhach — bật/tắt/chạy thử AI tự trả lời khách lẻ\n/tuan — công nợ CTV Tuấn (/tuan clear khi Tuấn trả hết, /tuan help xem hướng dẫn) · /vuong — công nợ CTV Vương (giống /tuan)\n/tf + tin — đưa lệnh đổi mail / gia hạn / đơn mới / hủy vào Thay Fam. Tin có email khách (đổi mail, gia hạn, hủy, mất pre…) tự vào Thay Fam, không vào Desk. Muốn lưu Desk thì gõ /desk + tin.\nHoặc bấm nút ngay dưới mỗi tin xác nhận.`);
+  return say(`<b>Desk Inbox</b>\nNhắn bất cứ thứ gì cho bot — chữ, ảnh chụp, file, voice, tin chuyển tiếp — nó lưu vào <a href="${DESK}">godnc.com/desk</a> và tự đặt tiêu đề, loại, hạn.\n\n/homnay — việc shop sáng nay (YTB, Netflix, GPT, GG1, CapCut)\n/viec — xem việc cần xử lý\n/hoi + câu hỏi (hoặc tin bắt đầu bằng ?) — hỏi trợ lý Thay Fam: khách ở fam nào, fam nào cần thay, khách Tuấn sắp hết hạn…\n/giao SP12345 — giao tay đơn bot khách: gửi tài khoản cho khách\n/xong 12 — đánh dấu mục #12 xong\nđơn nhanh + tin (hoặc /don) — AI đọc đơn, bạn bấm duyệt là ghi sheet Tài chính. Vd: đơn nhanh capcut@1masa.com 60k, cost 40k. Reply vào thẻ để sửa.\n/nhac — xem khách sắp/đã đến hạn bot sẽ nhắc (/nhac gui để gửi ngay; mỗi sáng bot tự gửi) · /lich_&lt;id&gt; xem trò chuyện với khách\n/aikhach — bật/tắt/chạy thử AI tự trả lời khách lẻ\n/tuan — công nợ CTV Tuấn (/tuan clear khi Tuấn trả hết, /tuan help xem hướng dẫn) · /vuong — công nợ CTV Vương (giống /tuan)\n/tf + tin — đưa lệnh đổi mail / gia hạn / đơn mới / hủy vào Thay Fam. Tin có email khách (đổi mail, gia hạn, hủy, mất pre…) tự vào Thay Fam, không vào Desk. Muốn lưu Desk thì gõ /desk + tin.\nHoặc bấm nút ngay dưới mỗi tin xác nhận.`);
 }
 async function setStatus(id: number, patch: any) {
   if (patch.status) patch.done_at = patch.status === "done" ? new Date().toISOString() : null;
@@ -1259,6 +1259,7 @@ const STK_API = "https://admin.shoptaikhoanvn.com/api/v1/agent";
 const stkBase = (s: Sup) => (s.base || STK_API).replace(/\/(docs|openapi\.json).*$/, "").replace(/\/+$/, "");
 const stkMem: Record<string, { t: string; exp: number }> = {}, stkBusy: Record<string, Promise<{ t?: string; err?: string }>> = {};
 const stkErr = (r: { status: number; j: any }) => { const m = String(r.j?.error?.message || r.j?.message || r.j?.detail?.[0]?.msg || "HTTP " + r.status).slice(0, 160);
+  const fl = /charge ([\d.]+) breaches floor \(balance (-?[\d.]+)/i.exec(m); if (fl) return `ví Agent không đủ tiền: cần ${money(+fl[1])}, còn ${money(+fl[2])}`;
   return /pending activation/i.test(m) ? "tài khoản Agent chưa được duyệt" : /invalid credentials/i.test(m) ? "sai tài khoản hoặc mật khẩu" : r.status === 429 ? "gọi quá nhanh, nguồn bắt chờ" : m; };
 async function stkToken(s: Sup, key: string, bad = ""): Promise<{ t?: string; err?: string }> {
   const fp = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stkBase(s) + "\n" + key)))].slice(0, 12).map((x) => x.toString(16).padStart(2, "0")).join(""), live = (m?: { t: string; exp: number }) => !!m && m.t !== bad && m.exp > Date.now() + 3600e3;
@@ -1530,7 +1531,8 @@ async function twinDo(act: string, key: string): Promise<{ ok: boolean; msg?: st
 }
 async function sameRun(list: DvProd[], err: Record<string, string>) {
   const dv = await dvCfg(); if (!dv.same?.length) return;
-  const pr = (await docGet<{ list?: { done?: number; items?: { pid?: string }[] }[] }>("grp_promo", {})).list || [], hold = new Set(pr.filter((p) => !p.done).flatMap((p) => (p.items || []).map((i) => i.pid || "")));
+  const pr = (await docGet<{ list?: { done?: number; items?: { pid?: string; setM?: number }[] }[] }>("grp_promo", {})).list || [];
+  const hold = new Set(pr.filter((p) => !p.done).flatMap((p) => (p.items || []).filter((i) => i.pid && i.setM != null).map((i) => i.pid!)));   // chỉ giữ món đang đổi giá thật; bài đăng bảng giá (không setM, không ngày hết) từng khoá nhóm mãi, vốn tăng kéo giá bán tăng theo
   const { dirty, moves } = samePlan(dv, list, err, Date.now(), hold); if (!dirty) return;
   await docPut("dv_cfg", dv);
   for (const { g, from, to, was } of moves) {
@@ -1588,8 +1590,8 @@ async function dvFulfill(cfg: CusCfg, x: string, how: string, attempt = 0) {
   if (r.later) d.q = 0;
   if (!r.ok) {
     o.st = "paid"; await cusPut(doc);
-    await say(`⚠️ <b>Đơn ${esc(x)} chưa mua được bên ${src}</b>\n${esc(o.pack)} · khách đã trả ${money(paid)} (${esc(how)})\nKhách: ${whoOf(o)}\nLỗi: ${esc(d.err)}${bal != null ? `\nVí ${src}: ${money(bal)}` : ""}${r.unsure ? stk ? UNSURE_STK : UNSURE : ""}\n\nNạp ví nguồn rồi bấm Thử lại, hoặc hoàn tiền vào ví khách.`,
-      { reply_markup: { inline_keyboard: [[{ text: "🔁 Thử lại", callback_data: `dv:re:${x}` }, { text: "↩️ Hoàn vào ví khách", callback_data: `dv:rf:${x}` }], [{ text: "✅ Đã giao tay", callback_data: `cg:${x}` }]] } });
+    await say(`⚠️ <b>Đơn ${esc(x)} chưa mua được bên ${src}</b>\n${esc(o.pack)} · khách đã trả ${money(paid)} (${esc(how)})\nKhách: ${whoOf(o)}\nLỗi: ${esc(d.err)}${bal != null ? `\nVí ${src}: ${money(bal)}` : ""}${r.unsure ? stk ? UNSURE_STK : UNSURE : ""}\n\nNạp ví nguồn rồi bấm Thử lại, bấm Giao tay để gửi tài khoản có sẵn cho khách, hoặc hoàn tiền vào ví khách.`,
+      { reply_markup: { inline_keyboard: [[{ text: "🔁 Thử lại", callback_data: `dv:re:${x}` }, { text: "↩️ Hoàn vào ví khách", callback_data: `dv:rf:${x}` }], [{ text: "📦 Giao tay", callback_data: `cg:${x}` }]] } });
     if (attempt === 0 && !d.qn) await csay(o.chat, T(cfg, "pay_ok", { ma: x, gia: money(paid) }));
     return { ok: false, error: d.err };
   }
@@ -1598,7 +1600,7 @@ async function dvFulfill(cfg: CusCfg, x: string, how: string, attempt = 0) {
     if (stk) { o.note = lines.join("\n").slice(0, 1500); d.keep = 1; d.q = Date.now(); await cusPut(doc); d.q = 0; }   // cất tài khoản trước khi gửi khách
     const s = await gsay(cfg, o.chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${accs.map((a, i) => (accs.length > 1 ? `<b>#${i + 1}</b>\n` : "") + dvFmt(a)).join("\n\n")}\n\nCảm ơn bạn!`);
     o.st = s.ok ? "done" : "paid"; o.note = lines.join("\n").slice(0, 1500); d.wait = 0; await cusPut(doc);
-    await say(`🤖 <b>Đã giao qua ${src}</b> · ${esc(o.pack)} · đơn ${esc(x)}\nKhách trả ${money(paid)} (${esc(how)})${lai}${stk && accs[0].expiryText ? `\nHạn tài khoản: <b>${esc(accs[0].expiryText)}</b>` : ""}\nKhách: ${whoOf(o)}${low}${s.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay:\n<code>" + esc(o.note) + "</code>"}`, s.ok ? {} : { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } });
+    await say(`🤖 <b>Đã giao qua ${src}</b> · ${esc(o.pack)} · đơn ${esc(x)}\nKhách trả ${money(paid)} (${esc(how)})${lai}${stk && accs[0].expiryText ? `\nHạn tài khoản: <b>${esc(accs[0].expiryText)}</b>` : ""}\nKhách: ${whoOf(o)}${low}${s.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay:\n<code>" + esc(o.note) + "</code>"}`, s.ok ? {} : { reply_markup: { inline_keyboard: [[{ text: "📦 Giao tay", callback_data: `cg:${x}` }]] } });
     return { ok: true, msg: "Đã giao" };
   }
   // nâng cấp chính chủ / slot: nguồn kích hoạt sau → cron tra trạng thái
@@ -1624,7 +1626,7 @@ async function dvPoll() {
       await say(`🤖 <b>Đã giao qua ${src}</b> · ${esc(o.pack)} · đơn ${esc(x)}${m.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay:\n" + it.accs.map(dvFmt).join("\n")}`); continue;
     }
     if (/complet|deliver|success|done|finish/i.test(s)) {
-      if (o.type === "cap") { upd[x] = { st: s, wait: 0 }; await say(`ℹ️ Đơn ${src} <code>${esc(o.dv!.code!)}</code> (${esc(x)}) đã xong nhưng API không trả tài khoản — lấy bên ${src}, gửi khách rồi bấm Đã giao.`, { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } }); continue; }
+      if (o.type === "cap") { upd[x] = { st: s, wait: 0 }; await say(`ℹ️ Đơn ${src} <code>${esc(o.dv!.code!)}</code> (${esc(x)}) đã xong nhưng API không trả tài khoản — lấy bên ${src}, rồi bấm Giao tay để bot gửi khách.`, { reply_markup: { inline_keyboard: [[{ text: "📦 Giao tay", callback_data: `cg:${x}` }]] } }); continue; }
       const m = await gsay(cfg, o.chat, T(cfg, "cc_done", { goi: o.pack, email: o.email }));
       upd[x] = { st: s, wait: 0, st2: m.ok ? "done" : "paid" };
       await say(`✅ ${src} đã kích hoạt ${esc(o.pack)} cho <code>${esc(o.email)}</code> (đơn ${esc(x)})${m.ok ? " — đã nhắn khách." : " — ⚠️ không nhắn được khách."}`);
@@ -1801,7 +1803,7 @@ async function walTopup(cfg: CusCfg, doc: CusDoc, chat: number, from: any, amt: 
 }
 
 type CusSub = { chat: number; name: string; at: number; pending: boolean; kind?: "report" | "order" | "renew" | "mail"; to?: string };
-type CusOrder = { chat: number; name: string; email: string; pack: string; packId?: string; ytb?: boolean; months: number; price: number; kind: "new" | "renew"; at: number; st: "wait" | "check" | "paid" | "done" | "cancel"; note?: string; got?: number; auto?: boolean; qty?: number; zalo?: string; user?: string; type?: string; mid?: number; nf?: number; wal?: number; refunded?: number; dv?: { try?: number; code?: string; cost?: number; st?: string; err?: string; wait?: number; late?: number; keep?: number; q?: number; qn?: number; rid?: string } };
+type CusOrder = { chat: number; name: string; email: string; pack: string; packId?: string; ytb?: boolean; months: number; price: number; kind: "new" | "renew"; at: number; st: "wait" | "check" | "paid" | "done" | "cancel"; note?: string; got?: number; auto?: boolean; qty?: number; zalo?: string; user?: string; type?: string; mid?: number; hmid?: number; nf?: number; wal?: number; refunded?: number; dv?: { try?: number; code?: string; cost?: number; st?: string; err?: string; wait?: number; late?: number; keep?: number; q?: number; qn?: number; rid?: string } };
 type CusUser = { name: string; at: number; user?: string; zalo?: string; first?: number; noZalo?: boolean; n?: number; emails?: string[]; last?: string };
 type CusDoc = { nag?: Record<string, { at: number; n: number; last?: number; lr?: number; pinged?: boolean }>; subs: Record<string, CusSub>; rate: Record<string, { day: string; emails: string[] }>; state: Record<string, { step: string; pack?: string; kind?: string; email?: string; qty?: number; emails?: string[]; line?: string; at: number }>; orders: Record<string, CusOrder>; wait: Record<string, number[]>; users: Record<string, CusUser>; pays: { id: string; at: number; amt: number; content: string; ma: string; res: string }[] };
 async function cusGet(): Promise<CusDoc> {
@@ -2086,7 +2088,7 @@ async function cusMarkPaid(cfg: CusCfg, doc: CusDoc, x: string, auto: boolean, v
       const body = accs.map((a, i) => (accs.length > 1 ? `<b>#${i + 1}</b>\n` : "") + fmtAcc(a)).join("\n\n");
       const r = await gsay(cfg, chat, `${T(cfg, "delivered_auto", { ma: x, goi: o.pack })}\n\n${body}${accs.length < n ? `\n\n⚠️ Còn thiếu ${n - accs.length} tài khoản — shop sẽ gửi sớm.` : ""}\n\nCảm ơn bạn!`);
       o.st = r.ok && accs.length === n ? "done" : "paid"; o.note = accs.join("\n").slice(0, 1500); await cusPut(doc);
-      await say(`🤖 <b>Đã tự giao ${esc(o.pack)}</b> · đơn ${esc(x)} · ${money(o.got || o.price)}\nKhách: ${whoOf(o)} · ${how}\nKho còn ${list.length}${list.length <= 2 ? " ⚠️ sắp hết" : ""}${accs.length < n ? `\n⚠️ Thiếu ${n - accs.length} tài khoản — giao tay.` : ""}${r.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay."}`, accs.length < n || !r.ok ? { reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao", callback_data: `cg:${x}` }]] } } : {});
+      await say(`🤖 <b>Đã tự giao ${esc(o.pack)}</b> · đơn ${esc(x)} · ${money(o.got || o.price)}\nKhách: ${whoOf(o)} · ${how}\nKho còn ${list.length}${list.length <= 2 ? " ⚠️ sắp hết" : ""}${accs.length < n ? `\n⚠️ Thiếu ${n - accs.length} tài khoản — giao tay.` : ""}${r.ok ? "" : "\n⚠️ Không nhắn được khách — giao tay."}`, accs.length < n || !r.ok ? { reply_markup: { inline_keyboard: [[{ text: "📦 Giao tay", callback_data: `cg:${x}` }]] } } : {});
       return;
     }
   }
@@ -2095,7 +2097,7 @@ async function cusMarkPaid(cfg: CusCfg, doc: CusDoc, x: string, auto: boolean, v
   if (pk?.auto) low = "\n⚠️ <b>Kho hết tài khoản</b> — khách đã trả tiền, giao tay.";
   if (o.ytb === false) {
     o.st = "paid"; await cusPut(doc);
-    await say(`💰 <b>Đơn ${esc(o.pack)} ${esc(x)}</b> — ${how}\nNhận hàng: <code>${esc(o.email)}</code> · <b>${money(o.price)}</b>\nKhách: ${whoOf(o)}${pk && pk.stock != null ? ` · còn ${pk.stock}` : ""}${low}\n\n${o.type === "cc" ? "Mời / kích hoạt cho email trên rồi bấm \"Đã kích hoạt\"." : "Giao hàng rồi bấm \"Đã giao\" (hoặc gửi kèm thông tin ở tab Bot khách)."}`, { reply_markup: { inline_keyboard: [[{ text: o.type === "cc" ? "✅ Đã kích hoạt" : "✅ Đã giao", callback_data: `cg:${x}` }], [{ text: "Mở tab Bot khách", url: "https://godnc.com/thayfam/" }]] } });
+    await say(`💰 <b>Đơn ${esc(o.pack)} ${esc(x)}</b> — ${how}\nNhận hàng: <code>${esc(o.email)}</code> · <b>${money(o.price)}</b>\nKhách: ${whoOf(o)}${pk && pk.stock != null ? ` · còn ${pk.stock}` : ""}${low}\n\n${o.type === "cc" ? "Mời / kích hoạt cho email trên rồi bấm \"Đã kích hoạt\"." : "Bấm \"Giao tay\" rồi dán tài khoản, bot gửi khách."}`, { reply_markup: { inline_keyboard: [[{ text: o.type === "cc" ? "✅ Đã kích hoạt" : "📦 Giao tay", callback_data: `cg:${x}` }], [{ text: "Mở tab Bot khách", url: "https://godnc.com/thayfam/" }]] } });
     return csay(chat, T(cfg, via === "tự động" ? "paid_auto" : "pay_ok", { ma: x, gia: money(o.got || o.price) }));
   }
   const line = o.kind === "renew"
@@ -3215,6 +3217,31 @@ async function cusDeliver(ma: string, note = "") {
   const r = await gsay(cfg, o.chat, msg);
   if (!r.ok) return { ok: false, error: "không nhắn được khách: " + (r.description || "") };
   o.st = "done"; o.note = note.trim().slice(0, 500); await cusPut(doc);
+  return { ok: true };
+}
+/* GIAO TAY trên @goshopassistantbot: bấm 📦 Giao tay (hoặc gõ /giao SP12345) → bot hỏi → DNC reply bằng tài khoản → bot gửi khách.
+   Mã đơn nằm ngay trong tin hỏi nên không cần nhớ trạng thái. Đơn đã giao vẫn gửi được (gửi bổ sung). Đơn chính chủ (cc) không cần tài khoản: bấm là báo khách. */
+const HAND = /^📦 Giao tay đơn ([A-Z]{2}\d+)/;
+const handBad = (o: CusOrder | undefined, ma: string) => !o ? "không thấy đơn " + ma : o.refunded || o.st === "cancel" ? "đơn đã huỷ / hoàn tiền" : o.st === "wait" || o.st === "check" ? "đơn chưa xác nhận tiền, bấm xác nhận nhận tiền trước" : "";
+async function handAsk(ma: string, card?: number): Promise<string> {
+  const doc = await cusGet(), o = doc.orders[ma], bad = handBad(o, ma); if (bad) return bad;
+  if (card && o.hmid !== card) { o.hmid = card; await cusPut(doc); }
+  await say(`📦 <b>Giao tay đơn ${esc(ma)}</b>${o.st === "done" ? " (đã giao, gửi bổ sung)" : ""}\n${esc(o.pack)}${(o.qty || 1) > 1 ? ` × ${o.qty}` : ""}\nKhách: ${whoOf(o)}\n\nReply tin này bằng tài khoản, bot gửi khách ngay:\n<code>mail|mật khẩu|2FA hoặc ghi chú</code>\nNhiều tài khoản: mỗi dòng 1 cái. Gõ chữ thường cũng được.`,
+    { reply_markup: { force_reply: true, input_field_placeholder: "mail|mật khẩu|2FA" } });
+  return "";
+}
+async function handSend(ma: string, raw: string): Promise<{ ok: boolean; error?: string }> {
+  const note = raw.trim(); if (!note) return { ok: false, error: "chưa có nội dung. Chỉ nhận chữ, không nhận ảnh / file" };
+  if (note.length > 1500) return { ok: false, error: "dài quá 1.500 ký tự, chia làm nhiều tin" };
+  const o0 = (await cusGet()).orders[ma], bad = handBad(o0, ma); if (bad) return { ok: false, error: bad };
+  const cfg = await cusCfg(undefined, false), again = o0.st === "done", L = note.split(/\r?\n/).map((l) => l.trim()).filter(Boolean), acc = L.every((l) => l.includes("|"));
+  const body = acc ? L.map((l, i) => (L.length > 1 ? `<b>#${i + 1}</b>\n` : "") + fmtAcc(l)).join("\n\n") : esc(note);
+  const r = await gsay(cfg, o0.chat, `${T(cfg, "delivered_auto", { ma, goi: o0.pack })}\n\n${body}\n\nCảm ơn bạn!`);
+  if (!r.ok) return { ok: false, error: "không nhắn được khách: " + (r.description || "") + ". Gửi khách qua Zalo" };
+  const doc = await cusGet(), o = doc.orders[ma];
+  if (o) { o.st = "done"; o.note = (again && o.note ? o.note + "\n" : "") + note; o.note = o.note.slice(-1500); if (o.dv) { o.dv.wait = 0; o.dv.q = 0; } await cusPut(doc); }
+  if (o0.hmid) await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: o0.hmid, reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao tay, bot đã gửi khách", callback_data: "noop" }]] } }).catch(() => {});
+  await say(`✅ <b>Đã gửi khách</b> đơn ${esc(ma)} · ${esc(o0.pack)}\nKhách: ${whoOf(o0)}\n\n${body}`);
   return { ok: true };
 }
 /* ---------- Giới thiệu shop, không spam (desk_docs cus_promo) ----------
@@ -4515,9 +4542,24 @@ async function handle(u: any) {
       return;
     }
     if (String(q.data || "").startsWith("cg:")) {
-      const ma = String(q.data).slice(3), r = await cusDeliver(ma);
+      const ma = String(q.data).slice(3), o = (await cusGet()).orders[ma];
+      if (o && o.type !== "cc") {   // cần tài khoản: hỏi DNC, giữ nguyên các nút khác (Thử lại / Hoàn)
+        const e = await handAsk(ma, q.message.message_id);
+        await tg("answerCallbackQuery", { callback_query_id: q.id, text: e || "Reply tin vừa gửi bằng tài khoản" });
+        if (!e && o.st !== "done") { const rows = (q.message.reply_markup?.inline_keyboard || []).filter((w: any[]) => !w.some((b) => /^c[gx]:/.test(b.callback_data || "")));
+          await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [...rows, [{ text: "📦 Giao tay", callback_data: `cg:${ma}` }, { text: "Đã gửi qua Zalo", callback_data: `cx:${ma}` }]] } }).catch(() => {}); }
+        return;
+      }
+      const r = await cusDeliver(ma);
       await tg("answerCallbackQuery", { callback_query_id: q.id, text: r.ok ? "Đã nhắn khách" : r.error });
       if (r.ok) await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao — đã nhắn khách", callback_data: "noop" }]] } });
+      return;
+    }
+    if (String(q.data || "").startsWith("cx:")) {   // đã gửi tài khoản ngoài bot: chỉ đóng đơn + báo khách
+      const ma = String(q.data).slice(3), o = (await cusGet()).orders[ma], bad = handBad(o, ma), r: { ok: boolean; error?: string } = bad ? { ok: false, error: bad } : await cusDeliver(ma, "Thông tin tài khoản shop đã gửi bạn qua Zalo.");
+      if (!bad && !r.ok && /không nhắn được/.test(r.error || "")) { const d = await cusGet(); d.orders[ma].st = "done"; d.orders[ma].note = "giao qua Zalo"; await cusPut(d); r.ok = true; }   // khách chặn bot: vẫn đóng đơn
+      await tg("answerCallbackQuery", { callback_query_id: q.id, text: r.ok ? "Đã đóng đơn, đã nhắn khách" : r.error });
+      if (r.ok) await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: "✅ Đã giao qua Zalo", callback_data: "noop" }]] } }).catch(() => {});
       return;
     }
     if (String(q.data || "").startsWith("ta:")) { const [, aa, aid] = String(q.data).split(":"); return taCallback(q, aa, aid); }
@@ -4554,6 +4596,14 @@ async function handle(u: any) {
     return;
   }
   const text = (m.text || "").trim();
+  // giao đơn tay: reply tin hỏi, hoặc /giao SP12345 [tài khoản]
+  const hr = m.reply_to_message?.from?.is_bot ? HAND.exec(m.reply_to_message.text || "") : null, hg = text.match(/^\/giao(?:@\w+)?(?:\s+([A-Za-z]{2}\d+))?\s*([\s\S]*)$/i);
+  if (hg || hr) {
+    const ma = (hg ? hg[1] || "" : hr![1]).toUpperCase(), body = hg ? hg[2] : text;
+    if (!ma) return say("Gõ <code>/giao SP12345</code> rồi reply bằng tài khoản.");
+    const e = hg && !body.trim() ? await handAsk(ma) : (await handSend(ma, body)).error;
+    return e ? say(`⚠️ Đơn ${esc(ma)}: ${esc(e)}.`) : undefined;
+  }
   if (/^\/(start|help)\b/i.test(text)) return help();
   if (/^\/(viec|việc|list)\b/i.test(text)) {
     const L = await listOpen();

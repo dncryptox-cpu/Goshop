@@ -37,3 +37,8 @@ Mỗi nhóm luôn chỉ bán 1 mã. `samePlan` chạy mỗi lần đọc lại h
 Web GI và web CTV: cả nhóm dùng chung 1 gói mang mã đầu tiên (`ids[0]`), đổi nguồn không mất giá riêng của CTV. Đơn web đang chờ nhớ nguồn đã đặt ở `gi_src`.
 
 **Tự tìm món trùng chưa ghép** (`twinFind`, chạy sau mỗi lần đọc lại hàng): cùng hãng, loại gói, số lượng, thời hạn xấp xỉ, bảo hành không kém hẳn; bên kia rẻ hơn từ 1.000đ hoặc bên đang bán hết hàng. Nhắn DNC kèm nút Ghép / Bỏ qua, mỗi cặp chỉ 1 lần (`same_seen`), tối đa 3 tin 1 lượt. Không tự ghép.
+
+Khuyến mãi chỉ giữ giá nhóm khi món có `setM` (đổi giá thật). Bài đăng bảng giá không có `setM` thì không khoá (lỗi 02/01/2027: nhóm CapCut bị khoá từ 27/12, vốn 23.900đ lên 45.000đ kéo giá bán 85.000đ lên 106.100đ).
+
+## Giao tay (`handAsk` / `handSend`)
+Bấm 📦 Giao tay ở tin báo đơn, hoặc `/giao SP12345`, rồi reply bằng tài khoản; bot gửi khách và đóng đơn. Đơn đã giao vẫn gửi bổ sung được. "Đã gửi qua Zalo" = chỉ đóng đơn + báo khách.
