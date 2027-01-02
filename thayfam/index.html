@@ -426,8 +426,11 @@
   .memo-b textarea { width:100%; box-sizing:border-box; font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--soft); color:var(--ink); resize:vertical; }
   .memo-err { font-size:12px; color:var(--bad); padding-top:4px; }
   .memo-l { max-height:240px; overflow:auto; margin-top:4px; }
-  .memo-i { display:flex; gap:6px; align-items:flex-start; padding:5px 2px; border-top:1px solid var(--line); font-size:13px; cursor:pointer; }
-  .memo-i input { margin-top:3px; }
+  .memo-i { display:flex; gap:6px; align-items:flex-start; padding:5px 2px; border-top:1px solid var(--line); font-size:13px; }
+  .memo-i input { margin-top:3px; cursor:pointer; }
+  .memo-a { display:flex; flex:none; } .memo-a button { border:0; background:none; color:var(--mute); font-size:14px; line-height:1; min-width:28px; height:28px; border-radius:6px; cursor:pointer; }
+  .memo-a button:hover { background:var(--chip); color:var(--ink); }
+  .memo-eb, .memo-un { display:flex; gap:6px; align-items:center; padding-top:4px; font-size:12px; }
   .memo-dt { font-size:12px; padding:6px 2px 2px; }
   .memo-i.done { cursor:default; align-items:center; } .memo-i.done .memo-t { text-decoration:line-through; color:var(--mute); }
   .memo-t { display:block; white-space:pre-wrap; word-break:break-word; } .memo-m { display:block; font-size:11px; }
@@ -595,16 +598,25 @@
         <div class="memo-b" x-show="memoOpen">
           <textarea rows="2" x-model="memoText" placeholder="Gõ việc cần nhớ, Enter để lưu" @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); addMemo(); }" :disabled="memoBusy"></textarea>
           <div class="memo-err" x-show="memoErr" x-text="memoErr"></div>
+          <div class="memo-un" x-show="memoDel"><span class="grow">Đã xoá ghi chú</span><button type="button" class="btn xs" @click="undoMemo()">Hoàn tác</button></div>
           <div class="memo-l">
             <template x-for="n in memos()" :key="n.id">
-              <label class="memo-i"><input type="checkbox" @change="doneMemo(n)" :disabled="n._busy"><span class="grow"><span class="memo-t" x-text="n.text"></span><span class="mute memo-m" x-text="n.pending ? 'đang lưu…' : n.time"></span></span></label>
+              <div class="memo-i">
+                <input type="checkbox" title="Xong" aria-label="Đánh dấu xong" @change="doneMemo(n)" :disabled="!!(n._busy || n.pending)" x-show="memoEd.id !== n.id">
+                <span class="grow" x-show="memoEd.id !== n.id"><span class="memo-t" x-text="n.text"></span><span class="mute memo-m" x-text="n.pending || n._busy ? 'đang lưu…' : n.time"></span></span>
+                <span class="memo-a" x-show="memoEd.id !== n.id && !n.pending"><button type="button" @click="editMemo(n, $el)" :disabled="!!n._busy" title="Sửa" aria-label="Sửa ghi chú">✎</button><button type="button" @click="delMemo(n)" :disabled="!!n._busy" title="Xoá" aria-label="Xoá ghi chú">✕</button></span>
+                <template x-if="memoEd.id === n.id">
+                  <div class="grow"><textarea rows="3" x-model="memoEd.text" aria-label="Sửa ghi chú" @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); saveMemo(n); }" @keydown.escape.stop="memoEd = { id: '', text: '' }"></textarea>
+                    <div class="memo-eb"><button type="button" class="btn xs pri" @click="saveMemo(n)" :disabled="!memoEd.text.trim()">Lưu</button><button type="button" class="btn xs" @click="memoEd = { id: '', text: '' }">Huỷ</button></div></div>
+                </template>
+              </div>
             </template>
             <div class="mute" style="font-size:12px;padding:4px 2px" x-show="!memos().length" x-text="notesLoading ? 'Đang tải…' : 'Chưa có ghi chú.'"></div>
           </div>
           <button class="lnk memo-dt" x-show="memosDone().length" @click="memoShowDone=!memoShowDone" x-text="(memoShowDone ? '▾ ' : '▸ ') + 'Đã xong (' + memosDone().length + ')'"></button>
           <div class="memo-l" x-show="memoShowDone">
             <template x-for="n in memosDone().slice(0, 20)" :key="'d' + n.id">
-              <div class="memo-i done"><span class="grow"><span class="memo-t" x-text="n.text"></span><span class="mute memo-m" x-text="'xong ' + (n.doneAt || '')"></span></span><button class="btn xs" @click="noteOp('reopen', n.id)" :disabled="noteBusy" title="Đưa lại vào danh sách">Mở lại</button></div>
+              <div class="memo-i done"><span class="grow"><span class="memo-t" x-text="n.text"></span><span class="mute memo-m" x-text="'xong ' + (n.doneAt || '')"></span></span><button class="btn xs" @click="noteOp('reopen', n.id)" :disabled="noteBusy" title="Đưa lại vào danh sách">Mở lại</button><span class="memo-a"><button type="button" @click="delMemo(n)" :disabled="!!n._busy" title="Xoá" aria-label="Xoá ghi chú">✕</button></span></div>
             </template>
           </div>
         </div>
@@ -658,7 +670,7 @@
                             <div class="row" style="gap:6px;margin-top:6px">
                               <span class="grow" style="font-size:13px">HSD mới <b x-text="ghPreview(c)"></b></span>
                               <button class="btn xs" @click="c.gh=null">Huỷ</button>
-                              <button class="btn xs pri" :disabled="c.gh.busy" @click="doGh(c)" x-text="c.gh.busy ? 'Đang ghi…' : (c.gh.confirm ? 'Bấm lần nữa' : 'Ghi gia hạn')"></button>
+                              <button class="btn xs pri" :disabled="!!(c.gh.busy)" @click="doGh(c)" x-text="c.gh.busy ? 'Đang ghi…' : (c.gh.confirm ? 'Bấm lần nữa' : 'Ghi gia hạn')"></button>
                             </div>
                           </div>
                         </template>
@@ -903,7 +915,7 @@
         </div>
         <div class="card" x-show="me.role==='admin' && ta.items.some(a => a.st==='wait')" style="padding:10px 12px;margin-bottom:12px;border:2px solid var(--acc)">
           <div class="row"><b>👥 Tuấn tự làm — chờ duyệt (<span x-text="ta.items.filter(a => a.st==='wait').length"></span>)</b><span class="grow"></span>
-            <button class="btn pri sm" @click="taOkAll()" :disabled="ta.busy" x-text="ta.cf ? 'Bấm lần nữa: duyệt hết' : 'Duyệt hết'"></button></div>
+            <button class="btn pri sm" @click="taOkAll()" :disabled="!!(ta.busy)" x-text="ta.cf ? 'Bấm lần nữa: duyệt hết' : 'Duyệt hết'"></button></div>
           <div class="err" x-show="ta.err" x-text="ta.err" style="margin-top:6px"></div>
           <template x-for="a in ta.items.filter(a => a.st==='wait')" :key="a.id">
             <div class="row" style="gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px">
@@ -1357,7 +1369,7 @@
                 </div>
                 <div class="mono ellip" x-text="f.email"></div>
                 <div class="mute" style="font-size:13px">
-                  Renew <span x-show="!f.rw" x-text="f.renew || '—'"></span><button class="btn xs" x-show="!f.rw && (me.role === 'admin' || me.role === 'nhanvien')" style="margin-left:4px;padding:0 6px" title="Sửa ngày renew" @click="f.rw = { iso: isoOf(f.renew), busy: false }">✎ sửa</button><span x-show="f.rw" style="display:inline-flex;gap:4px;align-items:center"><input type="date" :value="f.rw && f.rw.iso" @change="f.rw.iso = $event.target.value" style="padding:1px 4px;font-size:13px"><button class="btn xs" style="color:var(--ok)" @click="saveRenew(f)" :disabled="f.rw && f.rw.busy" x-text="f.rw && f.rw.busy ? '…' : 'Lưu'"></button><button class="btn xs" @click="f.rw = null">Huỷ</button></span>
+                  Renew <span x-show="!f.rw" x-text="f.renew || '—'"></span><button class="btn xs" x-show="!f.rw && (me.role === 'admin' || me.role === 'nhanvien')" style="margin-left:4px;padding:0 6px" title="Sửa ngày renew" @click="f.rw = { iso: isoOf(f.renew), busy: false }">✎ sửa</button><span x-show="f.rw" style="display:inline-flex;gap:4px;align-items:center"><input type="date" :value="f.rw && f.rw.iso" @change="f.rw.iso = $event.target.value" style="padding:1px 4px;font-size:13px"><button class="btn xs" style="color:var(--ok)" @click="saveRenew(f)" :disabled="!!(f.rw && f.rw.busy)" x-text="f.rw && f.rw.busy ? '…' : 'Lưu'"></button><button class="btn xs" @click="f.rw = null">Huỷ</button></span>
                   <span class="badge" :class="stClass(f.status)" style="margin-left:4px" x-text="f.status || '—'"></span>
                   <span class="badge bad" style="margin-left:4px" x-show="f.blockedUntil" x-text="'⛔ chặn mời đến ' + f.blockedUntil"></span>
                 </div>
@@ -1374,7 +1386,7 @@
                 <span x-show="ccOf(f)" x-text="ccOf(f) ? (ccOf(f).fam ? ' Cậu Chuột đã mời (' + ccOf(f).famAt + ')' + (ccOf(f).fam.indexOf('@') > 0 ? ', chủ fam ' + ccOf(f).fam + ' — chưa nhập vào sheet.' : '.') : ' Gửi Cậu Chuột ' + ccOf(f).at + ' — CHƯA MỜI, chờ Cậu Chuột báo.') : ''"></span>
                 <span x-show="!ccOf(f) && ccOwnerLot(f)" x-text="ccOwnerLot(f) ? ' Cậu Chuột báo chủ fam ' + ccOwnerLot(f).fam + '.' : ''"></span>
                 <button class="btn xs" x-show="ccOf(f)" style="margin-left:6px" @click="view='main'; mob='cmd'; tabL='cc'; ccQ = f.rn; once('notes')">Mở lô</button>
-                <button class="btn xs pri" x-show="ccOwnerLot(f)" style="margin-left:6px" @click="ccOwnerBtn(f.rn, ccOwnerLot(f).fam)" :disabled="ccF('own_' + f.rn).busy" x-text="ccF('own_' + f.rn).busy ? 'Đang ghi…' : (ccF('own_' + f.rn).cf ? 'Bấm lần nữa để ghi' : 'Ghi chủ fam vào ' + f.rn)"></button>
+                <button class="btn xs pri" x-show="ccOwnerLot(f)" style="margin-left:6px" @click="ccOwnerBtn(f.rn, ccOwnerLot(f).fam)" :disabled="!!(ccF('own_' + f.rn).busy)" x-text="ccF('own_' + f.rn).busy ? 'Đang ghi…' : (ccF('own_' + f.rn).cf ? 'Bấm lần nữa để ghi' : 'Ghi chủ fam vào ' + f.rn)"></button>
                 <div x-show="ccF('own_' + f.rn).err" style="margin-top:6px;color:var(--bad)" x-text="ccF('own_' + f.rn).err"></div>
               </div>
             </template>
@@ -1422,7 +1434,7 @@
                     <label style="font-size:12px">2FA (secret, trống = không có)<input type="text" class="mono" x-model="f.fi.twofa" placeholder="abcd efgh ijkl mnop …" style="width:100%"></label>
                     <label style="font-size:12px">Ngày Renew<input type="date" x-model="f.fi.iso" style="width:100%"></label>
                     <label style="font-size:12px" x-show="can('setNguon')">Nguồn nhập<input type="text" list="srcL" x-model="f.fi.src" placeholder="vd: Hapee" style="width:100%"></label>
-                    <div style="display:flex;gap:6px"><button class="btn sm pri" @click="saveFamInfo(f)" :disabled="f.fi.busy" x-text="f.fi.busy ? 'Đang lưu…' : 'Lưu'"></button><button class="btn sm" @click="f.fi = null" :disabled="f.fi.busy">Huỷ</button></div>
+                    <div style="display:flex;gap:6px"><button class="btn sm pri" @click="saveFamInfo(f)" :disabled="!!(f.fi.busy)" x-text="f.fi.busy ? 'Đang lưu…' : 'Lưu'"></button><button class="btn sm" @click="f.fi = null" :disabled="!!(f.fi.busy)">Huỷ</button></div>
                     <div style="grid-column:1/-1;font-size:12px;color:var(--bad)" x-show="f.fi.err" x-text="f.fi.err"></div>
                   </div></template>
                   <button class="btn sm" style="margin-left:8px" x-show="can('markJoined') && f.customers.length" @click="f.check = !f.check; f.mark = {}" x-text="f.check ? 'Đóng kiểm tra' : 'Kiểm tra fam'"></button>
@@ -1569,7 +1581,7 @@
                             <div class="row" style="gap:6px">
                               <span class="grow" style="font-size:13px">HSD <span x-text="c.hsd"></span> → <b x-text="ghPreview(c)"></b> <span class="mute" x-text="'· ' + (c.gh.product==='YoutubePlus' ? 'YoutubePlus' : 'Youtube') + '-' + c.gh.months"></span></span>
                               <button class="btn sm" @click="c.gh=null">Huỷ</button>
-                              <button class="btn sm pri" :disabled="c.gh.busy" @click="doGh(c)" x-text="c.gh.busy ? 'Đang ghi…' : (c.gh.confirm ? 'Bấm lần nữa để ghi' : 'Ghi gia hạn')"></button>
+                              <button class="btn sm pri" :disabled="!!(c.gh.busy)" @click="doGh(c)" x-text="c.gh.busy ? 'Đang ghi…' : (c.gh.confirm ? 'Bấm lần nữa để ghi' : 'Ghi gia hạn')"></button>
                             </div>
                             <div class="mute" style="font-size:12px;margin-top:4px">Ghi Kho TK bản sao (Ngày mua / Số tháng), thêm 1 dòng "Gia hạn" vào Tài chính Goshop.</div>
                           </div>
@@ -1585,7 +1597,7 @@
                         <div class="row" style="gap:6px">
                           <span class="mute grow" style="font-size:12.5px" x-text="f.bk ? (bkMails(f).length + ' mail · ' + (f.slots || []).filter(x => !x.email).length + ' slot trống') : ''"></span>
                           <button class="btn sm" @click="f.bk = null" :disabled="!!(f.bk && f.bk.busy)">Huỷ</button>
-                          <button class="btn sm pri" @click="bulkMove(f)" :disabled="!!(f.bk && f.bk.busy) || !(f.bk && bkMails(f).length)" x-text="f.bk && f.bk.busy ? f.bk.busy : 'Điền & chuyển vào'"></button>
+                          <button class="btn sm pri" @click="bulkMove(f)" :disabled="f.bk && f.bk.busy) || !(f.bk && bkMails(f).length" x-text="f.bk && f.bk.busy ? f.bk.busy : 'Điền & chuyển vào'"></button>
                         </div>
                         <div class="err" style="margin:0" x-show="f.bk && f.bk.err" x-text="(f.bk || {}).err"></div>
                       </div>
@@ -1720,7 +1732,7 @@
         <div class="card" x-show="ccOwnerTodo().length" style="padding:10px 12px;border-color:color-mix(in srgb,var(--warn) 45%,transparent)">
           <div class="row" style="gap:8px;flex-wrap:wrap">
             <span class="grow" style="color:var(--warn);font-size:13.5px"><b x-text="ccOwnerTodo().length + ' fam Cậu Chuột đã báo chủ fam nhưng chưa ghi vào Kho TK'"></b>: <span x-text="ccOwnerTodo().map(l => l.code).join(', ')"></span></span>
-            <button class="btn sm pri" @click="ccOwnerAll()" :disabled="ccF('own__all').busy" x-text="ccF('own__all').busy ? (ccF('own__all').step || 'Đang ghi…') : (ccF('own__all').cf ? 'Bấm lần nữa: ghi hết' : 'Ghi chủ fam cho tất cả')"></button>
+            <button class="btn sm pri" @click="ccOwnerAll()" :disabled="!!(ccF('own__all').busy)" x-text="ccF('own__all').busy ? (ccF('own__all').step || 'Đang ghi…') : (ccF('own__all').cf ? 'Bấm lần nữa: ghi hết' : 'Ghi chủ fam cho tất cả')"></button>
           </div>
           <div class="err" style="margin:6px 0 0" x-show="ccF('own__all').err" x-text="ccF('own__all').err"></div>
         </div>
@@ -1737,12 +1749,12 @@
             </div>
             <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px" x-show="l.open && !l.fam && !/^CC\d+$/.test(l.code)">
               <input type="text" x-model="ccF(l.code).email" @keydown.enter="ccAttach(l)" placeholder="Mail chủ fam (nếu Cậu Chuột gửi)…" style="flex:1;min-width:220px;padding:6px 9px">
-              <button class="btn sm pri" @click="ccAttach(l)" :disabled="ccF(l.code).busy" x-text="ccF(l.code).busy ? 'Đang ghi…' : (ccF(l.code).cf ? 'Bấm lần nữa: báo bot + khách' : '✓ Cậu Chuột đã mời')"></button>
+              <button class="btn sm pri" @click="ccAttach(l)" :disabled="!!(ccF(l.code).busy)" x-text="ccF(l.code).busy ? 'Đang ghi…' : (ccF(l.code).cf ? 'Bấm lần nữa: báo bot + khách' : '✓ Cậu Chuột đã mời')"></button>
               <div class="err" style="width:100%;margin:0" x-show="ccF(l.code).err" x-text="ccF(l.code).err"></div>
             </div>
             <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px" x-show="l.fam.indexOf('@') > 0 && noOwner((allFams || []).find(x => x.rn === l.code))">
               <span class="badge warn" x-text="l.code + ' chưa có chủ trong Kho TK'"></span>
-              <button class="btn sm pri" @click="ccOwnerBtn(l.code, l.fam)" :disabled="ccF('own_' + l.code).busy" x-text="ccF('own_' + l.code).busy ? 'Đang ghi…' : (ccF('own_' + l.code).cf ? 'Bấm lần nữa để ghi' : 'Ghi chủ fam ' + l.fam + ' vào ' + l.code)"></button>
+              <button class="btn sm pri" @click="ccOwnerBtn(l.code, l.fam)" :disabled="!!(ccF('own_' + l.code).busy)" x-text="ccF('own_' + l.code).busy ? 'Đang ghi…' : (ccF('own_' + l.code).cf ? 'Bấm lần nữa để ghi' : 'Ghi chủ fam ' + l.fam + ' vào ' + l.code)"></button>
               <div class="err" style="width:100%;margin:0" x-show="ccF('own_' + l.code).err" x-text="ccF('own_' + l.code).err"></div>
             </div>
             <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
@@ -1945,7 +1957,7 @@
                 </div>
                 <div class="mono ellip" x-text="f.email"></div>
                 <div class="mute" style="font-size:13px">
-                  Renew <span x-show="!f.rw" x-text="f.renew || '—'"></span><button class="btn xs" x-show="!f.rw && (me.role === 'admin' || me.role === 'nhanvien')" style="margin-left:4px;padding:0 6px" title="Sửa ngày renew" @click="f.rw = { iso: isoOf(f.renew), busy: false }">✎ sửa</button><span x-show="f.rw" style="display:inline-flex;gap:4px;align-items:center"><input type="date" :value="f.rw && f.rw.iso" @change="f.rw.iso = $event.target.value" style="padding:1px 4px;font-size:13px"><button class="btn xs" style="color:var(--ok)" @click="saveRenew(f)" :disabled="f.rw && f.rw.busy" x-text="f.rw && f.rw.busy ? '…' : 'Lưu'"></button><button class="btn xs" @click="f.rw = null">Huỷ</button></span>
+                  Renew <span x-show="!f.rw" x-text="f.renew || '—'"></span><button class="btn xs" x-show="!f.rw && (me.role === 'admin' || me.role === 'nhanvien')" style="margin-left:4px;padding:0 6px" title="Sửa ngày renew" @click="f.rw = { iso: isoOf(f.renew), busy: false }">✎ sửa</button><span x-show="f.rw" style="display:inline-flex;gap:4px;align-items:center"><input type="date" :value="f.rw && f.rw.iso" @change="f.rw.iso = $event.target.value" style="padding:1px 4px;font-size:13px"><button class="btn xs" style="color:var(--ok)" @click="saveRenew(f)" :disabled="!!(f.rw && f.rw.busy)" x-text="f.rw && f.rw.busy ? '…' : 'Lưu'"></button><button class="btn xs" @click="f.rw = null">Huỷ</button></span>
                   <span class="badge" :class="stClass(f.status)" style="margin-left:4px" x-text="f.status || '—'"></span>
                   <span class="badge bad" style="margin-left:4px" x-show="f.blockedUntil" x-text="'⛔ chặn mời đến ' + f.blockedUntil"></span>
                 </div>
@@ -1962,7 +1974,7 @@
                 <span x-show="ccOf(f)" x-text="ccOf(f) ? (ccOf(f).fam ? ' Cậu Chuột đã mời (' + ccOf(f).famAt + ')' + (ccOf(f).fam.indexOf('@') > 0 ? ', chủ fam ' + ccOf(f).fam + ' — chưa nhập vào sheet.' : '.') : ' Gửi Cậu Chuột ' + ccOf(f).at + ' — CHƯA MỜI, chờ Cậu Chuột báo.') : ''"></span>
                 <span x-show="!ccOf(f) && ccOwnerLot(f)" x-text="ccOwnerLot(f) ? ' Cậu Chuột báo chủ fam ' + ccOwnerLot(f).fam + '.' : ''"></span>
                 <button class="btn xs" x-show="ccOf(f)" style="margin-left:6px" @click="view='main'; mob='cmd'; tabL='cc'; ccQ = f.rn; once('notes')">Mở lô</button>
-                <button class="btn xs pri" x-show="ccOwnerLot(f)" style="margin-left:6px" @click="ccOwnerBtn(f.rn, ccOwnerLot(f).fam)" :disabled="ccF('own_' + f.rn).busy" x-text="ccF('own_' + f.rn).busy ? 'Đang ghi…' : (ccF('own_' + f.rn).cf ? 'Bấm lần nữa để ghi' : 'Ghi chủ fam vào ' + f.rn)"></button>
+                <button class="btn xs pri" x-show="ccOwnerLot(f)" style="margin-left:6px" @click="ccOwnerBtn(f.rn, ccOwnerLot(f).fam)" :disabled="!!(ccF('own_' + f.rn).busy)" x-text="ccF('own_' + f.rn).busy ? 'Đang ghi…' : (ccF('own_' + f.rn).cf ? 'Bấm lần nữa để ghi' : 'Ghi chủ fam vào ' + f.rn)"></button>
                 <div x-show="ccF('own_' + f.rn).err" style="margin-top:6px;color:var(--bad)" x-text="ccF('own_' + f.rn).err"></div>
               </div>
             </template>
@@ -2010,7 +2022,7 @@
                     <label style="font-size:12px">2FA (secret, trống = không có)<input type="text" class="mono" x-model="f.fi.twofa" placeholder="abcd efgh ijkl mnop …" style="width:100%"></label>
                     <label style="font-size:12px">Ngày Renew<input type="date" x-model="f.fi.iso" style="width:100%"></label>
                     <label style="font-size:12px" x-show="can('setNguon')">Nguồn nhập<input type="text" list="srcL" x-model="f.fi.src" placeholder="vd: Hapee" style="width:100%"></label>
-                    <div style="display:flex;gap:6px"><button class="btn sm pri" @click="saveFamInfo(f)" :disabled="f.fi.busy" x-text="f.fi.busy ? 'Đang lưu…' : 'Lưu'"></button><button class="btn sm" @click="f.fi = null" :disabled="f.fi.busy">Huỷ</button></div>
+                    <div style="display:flex;gap:6px"><button class="btn sm pri" @click="saveFamInfo(f)" :disabled="!!(f.fi.busy)" x-text="f.fi.busy ? 'Đang lưu…' : 'Lưu'"></button><button class="btn sm" @click="f.fi = null" :disabled="!!(f.fi.busy)">Huỷ</button></div>
                     <div style="grid-column:1/-1;font-size:12px;color:var(--bad)" x-show="f.fi.err" x-text="f.fi.err"></div>
                   </div></template>
                   <button class="btn sm" style="margin-left:8px" x-show="can('markJoined') && f.customers.length" @click="f.check = !f.check; f.mark = {}" x-text="f.check ? 'Đóng kiểm tra' : 'Kiểm tra fam'"></button>
@@ -2157,7 +2169,7 @@
                             <div class="row" style="gap:6px">
                               <span class="grow" style="font-size:13px">HSD <span x-text="c.hsd"></span> → <b x-text="ghPreview(c)"></b> <span class="mute" x-text="'· ' + (c.gh.product==='YoutubePlus' ? 'YoutubePlus' : 'Youtube') + '-' + c.gh.months"></span></span>
                               <button class="btn sm" @click="c.gh=null">Huỷ</button>
-                              <button class="btn sm pri" :disabled="c.gh.busy" @click="doGh(c)" x-text="c.gh.busy ? 'Đang ghi…' : (c.gh.confirm ? 'Bấm lần nữa để ghi' : 'Ghi gia hạn')"></button>
+                              <button class="btn sm pri" :disabled="!!(c.gh.busy)" @click="doGh(c)" x-text="c.gh.busy ? 'Đang ghi…' : (c.gh.confirm ? 'Bấm lần nữa để ghi' : 'Ghi gia hạn')"></button>
                             </div>
                             <div class="mute" style="font-size:12px;margin-top:4px">Ghi Kho TK bản sao (Ngày mua / Số tháng), thêm 1 dòng "Gia hạn" vào Tài chính Goshop.</div>
                           </div>
@@ -2173,7 +2185,7 @@
                         <div class="row" style="gap:6px">
                           <span class="mute grow" style="font-size:12.5px" x-text="f.bk ? (bkMails(f).length + ' mail · ' + (f.slots || []).filter(x => !x.email).length + ' slot trống') : ''"></span>
                           <button class="btn sm" @click="f.bk = null" :disabled="!!(f.bk && f.bk.busy)">Huỷ</button>
-                          <button class="btn sm pri" @click="bulkMove(f)" :disabled="!!(f.bk && f.bk.busy) || !(f.bk && bkMails(f).length)" x-text="f.bk && f.bk.busy ? f.bk.busy : 'Điền & chuyển vào'"></button>
+                          <button class="btn sm pri" @click="bulkMove(f)" :disabled="f.bk && f.bk.busy) || !(f.bk && bkMails(f).length" x-text="f.bk && f.bk.busy ? f.bk.busy : 'Điền & chuyển vào'"></button>
                         </div>
                         <div class="err" style="margin:0" x-show="f.bk && f.bk.err" x-text="(f.bk || {}).err"></div>
                       </div>
@@ -2336,7 +2348,7 @@
                   <div style="padding:8px 0;border-top:1px solid var(--line)">
                     <label class="row" style="gap:8px;cursor:pointer;font-size:13px"><input type="radio" :name="'mg' + m.bare.row + '_' + m.data.row" value="bare" x-model="m.keep" :disabled="!!m.done">
                       <span class="grow"><b x-text="m.bare.rn"></b> dòng <span x-text="m.bare.row"></span> · <span class="mono cp" @click.prevent.stop="copy(m.bare.email, 'Đã copy email')" x-text="m.bare.email"></span> <span class="badge warn" x-show="!m.bare.hsd">thiếu data</span><span class="mute" x-show="m.phu">· mail phụ <span class="mono cp" @click.prevent.stop="copy(m.bare.mailPhu, 'Đã copy mail phụ')" x-text="m.bare.mailPhu"></span> (mail cũ)</span><span class="mute" x-show="m.bare.hsd" x-text="'· HSD ' + m.bare.hsd + ' · CTV ' + (m.bare.ctv || '—') + (m.bare.mailPhu ? ' · mail phụ ' + m.bare.mailPhu : '')"></span></span></label>
-                    <label class="row" style="gap:8px;cursor:pointer;font-size:13px;margin-top:4px"><input type="radio" :name="'mg' + m.bare.row + '_' + m.data.row" value="data" x-model="m.keep" :disabled="!!m.done || m.data.arch || m.data.dead">
+                    <label class="row" style="gap:8px;cursor:pointer;font-size:13px;margin-top:4px"><input type="radio" :name="'mg' + m.bare.row + '_' + m.data.row" value="data" x-model="m.keep" :disabled="!!(!!m.done || m.data.arch || m.data.dead)">
                       <span class="grow"><b x-text="m.data.rn"></b> dòng <span x-text="m.data.row"></span> · <span class="mono cp" @click.prevent.stop="copy(m.data.email, 'Đã copy email')" x-text="m.data.email"></span> <span class="mute" x-text="'· HSD ' + m.data.hsd + ' · CTV ' + (m.data.ctv || '—') + ' · mail phụ ' + m.data.mailPhu + (m.data.arch ? ' · đang ở vùng lưu (không có slot)' : '') + (m.data.dead ? ' · fam ' + (m.data.status || 'không hoạt động') : '') + (m.same ? ' · cùng email' : '')"></span></span></label>
                     <div class="row" style="gap:8px;margin-top:6px;font-size:13px" x-show="m.both && !m.done">
                       <span class="mute">1 khách chiếm 2 slot. Lấy HSD:</span>
@@ -2345,7 +2357,7 @@
                     </div>
                     <div class="row" style="gap:8px;margin-top:6px">
                       <span class="grow" style="font-size:12px" :style="m.done ? 'color:var(--ok)' : ''" x-text="m.done || (m.keep ? (m.both ? 'Giữ slot đã chọn với HSD đã chọn, dòng kia xoá trắng.' : (m.phu && m.keep === 'bare' ? m.bare.email + ' giữ nguyên ở ' + m.bare.rn + ', nhận Ngày mua / Số tháng / HSD ' + m.data.hsd + ' của ' + m.data.email + '; dòng ' + m.data.rn + ' xoá trắng.' : '')) : (m.phu ? 'Đã đổi mail ở sheet. Chọn giữ slot ' + m.bare.rn + ' để lấy HSD từ mail cũ.' : 'Chưa chọn giữ slot nào'))"></span>
-                      <button class="btn sm pri" x-show="!m.done" @click="doMerge(m)" :disabled="!m.keep || m.busy" x-text="m.busy ? 'Đang gộp…' : (m.confirm ? 'Bấm lần nữa để gộp' : 'Gộp')"></button>
+                      <button class="btn sm pri" x-show="!m.done" @click="doMerge(m)" :disabled="!!(!m.keep || m.busy)" x-text="m.busy ? 'Đang gộp…' : (m.confirm ? 'Bấm lần nữa để gộp' : 'Gộp')"></button>
                     </div>
                   </div>
                 </template>
@@ -2492,7 +2504,7 @@
           </template>
         </div>
         <div class="row" x-show="filteredRenewals().length" style="margin-bottom:8px;gap:6px;flex-wrap:wrap"><button class="btn sm" x-show="can('sendMail')" @click="filteredRenewals().forEach(r => { if (!mailSel[lcm(r.email)]) toggleMail(r.email, r.rn, r.hsd) })">✉ Chọn tất cả đang hiện</button>
-          <button class="btn sm" x-show="me.role==='admin' && ctvKey(ctvFilter)" :disabled="gh.busy" @click="ghSendNow(ctvKey(ctvFilter))" :title="'Gửi list gia hạn của ' + ctvFilter + ' vào nhóm Telegram (bot tự gửi mỗi sáng 8h)'" x-text="gh.busy ? 'Đang gửi…' : '📤 Gửi list vào nhóm ' + ctvFilter"></button>
+          <button class="btn sm" x-show="me.role==='admin' && ctvKey(ctvFilter)" :disabled="!!(gh.busy)" @click="ghSendNow(ctvKey(ctvFilter))" :title="'Gửi list gia hạn của ' + ctvFilter + ' vào nhóm Telegram (bot tự gửi mỗi sáng 8h)'" x-text="gh.busy ? 'Đang gửi…' : '📤 Gửi list vào nhóm ' + ctvFilter"></button>
           <span class="mute" style="font-size:12.5px" x-show="gh.msg" x-text="gh.msg"></span></div>
         <template x-if="filteredRenewals().length===0"><div class="empty">Không có khách cần nhắc.</div></template>
         <template x-for="r in filteredRenewals()" :key="r.rn + r.email">
@@ -2527,7 +2539,7 @@
                 <div class="row">
                   <div class="grow" style="font-size:14px">HSD mới ≈ <b x-text="ghPreview(r)"></b> <span class="mute" style="font-size:12px" x-text="'· ' + (r.gh.product==='YoutubePlus' ? 'YoutubePlus' : 'Youtube') + '-' + r.gh.months + ' · giá theo tab PRICE'"></span></div>
                   <button class="btn sm" @click="r.gh=null">Huỷ</button>
-                  <button class="btn sm pri" :disabled="r.gh.busy" @click="doGh(r)" x-text="r.gh.busy ? 'Đang ghi…' : (r.gh.confirm ? 'Bấm lần nữa để ghi' : 'Ghi gia hạn')"></button>
+                  <button class="btn sm pri" :disabled="!!(r.gh.busy)" @click="doGh(r)" x-text="r.gh.busy ? 'Đang ghi…' : (r.gh.confirm ? 'Bấm lần nữa để ghi' : 'Ghi gia hạn')"></button>
                 </div>
                 <div class="mute" style="font-size:12px;margin-top:6px">Ghi Kho TK bản sao (Ngày mua / Số tháng) và thêm 1 dòng "Gia hạn" vào Tài chính Goshop. Hoàn tác ở tab Lịch sử.</div>
               </div>
@@ -2683,7 +2695,7 @@
                     <label>MKP<input type="text" class="mono" x-model="tdFi[x.f.rn].mkp"></label>
                     <label>Ngày renew<input type="date" x-model="tdFi[x.f.rn].iso"></label>
                     <label x-show="can('setNguon')">Nguồn nhập<input type="text" list="srcL" x-model="tdFi[x.f.rn].src" placeholder="vd: Hapee"></label>
-                    <div class="f"><button class="btn sm pri" :disabled="tdFi[x.f.rn].busy" @click="todoFiSave(x.f)" x-text="tdFi[x.f.rn].busy ? 'Đang lưu…' : 'Lưu'"></button><button class="btn sm" :disabled="tdFi[x.f.rn].busy" @click="todoFi(x.f)">Huỷ</button><a class="mute" href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">Trang cài 2FA ↗</a><span style="color:var(--bad)" x-text="tdFi[x.f.rn].err"></span></div>
+                    <div class="f"><button class="btn sm pri" :disabled="!!(tdFi[x.f.rn].busy)" @click="todoFiSave(x.f)" x-text="tdFi[x.f.rn].busy ? 'Đang lưu…' : 'Lưu'"></button><button class="btn sm" :disabled="!!(tdFi[x.f.rn].busy)" @click="todoFi(x.f)">Huỷ</button><a class="mute" href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">Trang cài 2FA ↗</a><span style="color:var(--bad)" x-text="tdFi[x.f.rn].err"></span></div>
                   </div>
                 </template>
                         </div>
@@ -2759,7 +2771,7 @@
                     <label>MKP<input type="text" class="mono" x-model="tdFi[x.f.rn].mkp"></label>
                     <label>Ngày renew<input type="date" x-model="tdFi[x.f.rn].iso"></label>
                     <label x-show="can('setNguon')">Nguồn nhập<input type="text" list="srcL" x-model="tdFi[x.f.rn].src" placeholder="vd: Hapee"></label>
-                    <div class="f"><button class="btn sm pri" :disabled="tdFi[x.f.rn].busy" @click="todoFiSave(x.f)" x-text="tdFi[x.f.rn].busy ? 'Đang lưu…' : 'Lưu'"></button><button class="btn sm" :disabled="tdFi[x.f.rn].busy" @click="todoFi(x.f)">Huỷ</button><a class="mute" href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">Trang cài 2FA ↗</a><span style="color:var(--bad)" x-text="tdFi[x.f.rn].err"></span></div>
+                    <div class="f"><button class="btn sm pri" :disabled="!!(tdFi[x.f.rn].busy)" @click="todoFiSave(x.f)" x-text="tdFi[x.f.rn].busy ? 'Đang lưu…' : 'Lưu'"></button><button class="btn sm" :disabled="!!(tdFi[x.f.rn].busy)" @click="todoFi(x.f)">Huỷ</button><a class="mute" href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">Trang cài 2FA ↗</a><span style="color:var(--bad)" x-text="tdFi[x.f.rn].err"></span></div>
                   </div>
                 </template>
               </div>
@@ -2808,7 +2820,7 @@
                 <a x-show="bot.d.bot" :href="'https://t.me/' + bot.d.bot" target="_blank">mở</a>
                 · Webhook: <b :class="bot.d.hook && bot.d.hook.ok ? 'okc' : 'bad'" x-text="bot.d.hook && bot.d.hook.ok ? 'đang chạy' : 'chưa cài'"></b>
                 <span class="mute" x-show="bot.d.hook && bot.d.hook.err" x-text="' · lỗi gần nhất: ' + (bot.d.hook || {}).err"></span>
-                <button class="btn sm" :class="!(bot.d.hook && bot.d.hook.ok) && 'pri'" @click="botCall('setup')" :disabled="bot.saving" x-text="bot.d.hook && bot.d.hook.ok ? 'Cài lại' : 'Bật bot'"></button>
+                <button class="btn sm" :class="!(bot.d.hook && bot.d.hook.ok) && 'pri'" @click="botCall('setup')" :disabled="!!(bot.saving)" x-text="bot.d.hook && bot.d.hook.ok ? 'Cài lại' : 'Bật bot'"></button>
                 <button class="btn sm" @click="botCopyLink()" x-show="bot.d.bot">Copy link gửi khách</button>
               </div>
               <div class="mute" style="font-size:13px;margin-top:6px" x-show="bot.d.waiting.length" x-text="'Đang chờ bot nhắn lại: ' + bot.d.waiting.map(w => w.email + (w.kind === 'order' ? ' (đơn mới)' : w.kind === 'renew' ? ' (gia hạn)' : '')).join(', ')"></div>
@@ -2931,9 +2943,9 @@
                   <td class="mono" x-text="o.email"></td><td x-text="o.pack"></td>
                   <td x-text="Number(o.price).toLocaleString('vi-VN') + 'đ'"></td><td x-text="!o.ytb ? 'SP khác' : o.kind === 'renew' ? 'gia hạn' : 'mới'"></td>
                   <td><span x-text="({ wait: 'chờ CK', check: 'khách báo đã CK', paid: 'đã nhận tiền', done: 'xong', cancel: 'huỷ' })[o.st] || o.st"></span>
-                    <button class="btn sm pri" x-show="o.st === 'check'" @click="botCall('confirm', { ma: o.ma, paid: true })" :disabled="bot.saving">Đã nhận tiền</button>
-                    <button class="btn sm" x-show="o.st === 'check'" @click="botCall('confirm', { ma: o.ma, paid: false })" :disabled="bot.saving">Chưa nhận</button>
-                    <button class="btn sm pri" x-show="!o.ytb && o.st === 'paid'" @click="botDeliver(o)" :disabled="bot.saving">Đã giao</button></td>
+                    <button class="btn sm pri" x-show="o.st === 'check'" @click="botCall('confirm', { ma: o.ma, paid: true })" :disabled="!!(bot.saving)">Đã nhận tiền</button>
+                    <button class="btn sm" x-show="o.st === 'check'" @click="botCall('confirm', { ma: o.ma, paid: false })" :disabled="!!(bot.saving)">Chưa nhận</button>
+                    <button class="btn sm pri" x-show="!o.ytb && o.st === 'paid'" @click="botDeliver(o)" :disabled="!!(bot.saving)">Đã giao</button></td>
                   <td x-text="new Date(o.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })"></td>
                 </tr></template>
               </tbody></table></div>
@@ -2975,7 +2987,7 @@
               </table></div>
             </div>
 
-            <div class="botsave"><span class="err" x-show="bot.err" x-text="'⚠️ ' + bot.err" style="margin:0"></span><span class="mute" x-text="bot.msg"></span><button class="btn pri" @click="botCall('set')" :disabled="bot.saving" x-text="bot.saving ? 'Đang lưu…' : 'Lưu'"></button></div>
+            <div class="botsave"><span class="err" x-show="bot.err" x-text="'⚠️ ' + bot.err" style="margin:0"></span><span class="mute" x-text="bot.msg"></span><button class="btn pri" @click="botCall('set')" :disabled="!!(bot.saving)" x-text="bot.saving ? 'Đang lưu…' : 'Lưu'"></button></div>
           </div>
         </template>
       </section>
@@ -3007,7 +3019,7 @@
           <textarea x-ref="frInTxt" rows="5" class="mono" style="width:100%;font-size:14px" x-model="frIn.text" @input.debounce.300ms="frInParse()" placeholder="abc123@gmail.com 0912345678 abcd efgh ijkl mnop qrst uvwx yz23 4567"></textarea>
           <div class="row" style="gap:8px;margin-top:8px;align-items:center">
             <label class="btn sm" style="cursor:pointer">📷 Chọn ảnh<input type="file" accept="image/*" hidden @change="frInPick($event)"></label>
-            <button class="btn sm" x-show="frIn.text.trim() && !frIn.rows.length" @click="frInAi()" :disabled="frIn.busy">🤖 Đọc bằng AI</button>
+            <button class="btn sm" x-show="frIn.text.trim() && !frIn.rows.length" @click="frInAi()" :disabled="!!(frIn.busy)">🤖 Đọc bằng AI</button>
             <span class="mute" style="font-size:13px" x-show="frIn.busy">AI đang đọc…</span>
             <span class="grow"></span>
             <button class="btn sm" x-show="frIn.text || frIn.img || frIn.rows.length" @click="frInReset()">Xoá hết</button>
@@ -3020,15 +3032,15 @@
           <div class="row" style="align-items:center;margin-bottom:8px"><b x-text="frIn.rows.length + ' tài khoản đọc được'"></b><span class="grow"></span><span class="mute" style="font-size:12px">Sửa trực tiếp nếu AI đọc sai</span></div>
           <div class="row" x-show="can('setNguon')" style="gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:13px">
             <b>Nguồn nhập</b>
-            <input type="text" list="srcL" x-model="frIn.src" @input="frInSrc(frIn.src)" placeholder="mua của ai, vd: Hapee" style="width:200px;font-size:13px;padding:5px 7px" :disabled="frIn.saving">
-            <template x-for="n in srcNames().slice(0, 5)" :key="n"><button class="btn xs" :class="frIn.src === n && 'pri'" @click="frInSrc(n)" :disabled="frIn.saving" x-text="n"></button></template>
+            <input type="text" list="srcL" x-model="frIn.src" @input="frInSrc(frIn.src)" placeholder="mua của ai, vd: Hapee" style="width:200px;font-size:13px;padding:5px 7px" :disabled="!!(frIn.saving)">
+            <template x-for="n in srcNames().slice(0, 5)" :key="n"><button class="btn xs" :class="frIn.src === n && 'pri'" @click="frInSrc(n)" :disabled="!!(frIn.saving)" x-text="n"></button></template>
             <span class="mute" style="font-size:12px">áp cho cả danh sách, dòng nào khác thì sửa ở cột Nguồn</span>
           </div>
           <div class="frin-t" :class="!can('setNguon') && 'nosrc'">
             <div class="frin-r frin-hd mute"><span></span><span>Email</span><span>Pass</span><span>2FA secret</span><span class="sr">Nguồn nhập</span><span>Trạng thái</span></div>
             <template x-for="(r, i) in frIn.rows" :key="i">
               <div class="frin-r" :class="r.st === 'ok' && 'done'">
-                <input type="checkbox" x-model="r.on" :disabled="r.st === 'ok' || frIn.saving">
+                <input type="checkbox" x-model="r.on" :disabled="!!(r.st === 'ok' || frIn.saving)">
                 <input type="text" class="mono" x-model="r.email" @input="frInCheck()" :disabled="r.st === 'ok'">
                 <input type="text" class="mono" x-model="r.pass" @input="frInCheck()" :disabled="r.st === 'ok'">
                 <input type="text" class="mono" x-model="r.twofa" placeholder="trống = cài 2FA sau" @input="frInCheck()" :disabled="r.st === 'ok'">
@@ -3184,7 +3196,7 @@
         <template x-if="swap.fr && !swap.fr.twofa && !swap.noFr && (!swap.fr.ccTwofa || swap.editTwofa)">
           <div style="margin-top:10px">
             <div style="font-size:13px;margin-bottom:6px"><b>FR này chưa có 2FA.</b> Vào tài khoản → Bảo mật → Xác minh 2 bước → Ứng dụng xác thực → "Không quét được?" → dán secret vào đây. Mã 6 số ở trên tự hiện để nhập lại cho Google.</div>
-            <input type="text" x-model="swap.newTwofa" @input="tickOtp()" placeholder="vd: abcd efgh ijkl mnop qrst uvwx yz23 4567" style="width:100%" class="mono" :disabled="swap.later2fa">
+            <input type="text" x-model="swap.newTwofa" @input="tickOtp()" placeholder="vd: abcd efgh ijkl mnop qrst uvwx yz23 4567" style="width:100%" class="mono" :disabled="!!(swap.later2fa)">
             <div style="font-size:12px;margin-top:4px" :style="twofaOk() ? 'color:var(--ok)' : (swap.later2fa ? 'color:var(--warn)' : 'color:var(--mute)')" x-text="twofaOk() ? 'Khi bấm Hoàn tất, secret sẽ được ghi vào FamRenew cột H của ' + swap.fr.fr + ' và vào bản sao Kho TK.' : (swap.later2fa ? 'Sẽ gắn ' + swap.fr.fr + ' chưa có 2FA và tạo ghi chú nhắc cài 2FA (FamRenew cột H).' : 'Nhập secret, hoặc tick cài 2FA sau.')"></div>
             <label style="display:block;margin-top:6px;font-size:13px" x-show="!twofaOk()"><input type="checkbox" x-model="swap.later2fa"> Chưa cài 2FA — cài sau (vẫn gắn FR, ghi chú nhắc cài 2FA)</label>
             <a href="#" class="mute" style="font-size:12px" x-show="swap.fr.ccTwofa" @click.prevent="swap.newTwofa = swap.fr.ccTwofa; swap.editTwofa = false">↺ Dùng lại 2FA Cậu Chuột</a>
@@ -3431,7 +3443,7 @@ function app() {
     cmdText: '', cmdF: '', cmdQ: '', cmdCards: [], qOpen: [], qDone: [], qLoading: false, _cusCache: {},
     hasUpdate: false, canInstall: false, installHelp: false,
     tu: { email: '', st: '', info: {}, months: 6, plus: false, slots: [], si: 0, otp: '', busy: false, msg: '', err: '', acts: [] }, ta: { items: [], busy: false, cf: false, err: '' }, isApp: false, _slotsStale: false, _reviewStale: false,
-    _allLoading: false, tdL: [], tdQ: '', tdF: lsGet('tf_td') === 'all' ? '' : 'lich', cal: null, calSel: '', tdFi: {}, tdDel: '', tdGone: {}, tdHide: { empty: true }, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, gh: { st: {}, busy: false, msg: '', at: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false,
+    _allLoading: false, tdL: [], tdQ: '', tdF: lsGet('tf_td') === 'all' ? '' : 'lich', cal: null, calSel: '', tdFi: {}, tdDel: '', tdGone: {}, tdHide: { empty: true }, memoOpen: lsGet('tf_memo_open') !== '0', fp: { rn: '', email: '', code: '', left: 0 }, gh: { st: {}, busy: false, msg: '', at: 0 }, memoText: '', memoBusy: false, memoErr: '', memoShowDone: false, memoEd: { id: '', text: '' }, memoDel: null,
     mob: lsGet('tf_mob') === 'cmd' ? 'cmd' : 'rn', mMenu: false, _mY: {},
     view: 'main', tabL: 'cmd', tab: (['due', 'report', 'renew', 'slots', 'week'].includes(lsGet('tf_tabR')) ? lsGet('tf_tabR') : 'due'), ahead: 2, dueDay: '', dueCtv: '', emBusy: '', emCf: false, syncInfo: '', mpQ: '', loading: false, error: '', lastDone: '', lastCopy: '', lastCopyFor: '', notify: null,
     slots: [], slotMin: 0, slotRn: '', slotsLoading: false, slotsLoaded: false, slotFilter: '', slotLimit: 6, slotPendingH: 24, slotOtp: {}, mv: {}, wq: [], wqFail: [], wqOpen: false, wqRun: false, wPending: 0, wRetry: null, em: {}, pick: { row: null, list: [] }, allFams: null, allArch: null, archHits: [], allStale: false, wk: null, wkLoading: false, wkCtv: '', wkHideDone: false, mp: { items: [], loading: false, loaded: false }, mailSel: {}, mailLog: {}, mailFrom: '', mailInfo: '', mailOpen: false, mailSubject: '', mailBody: '', mailBusy: false, mailConfirm: false, mailErr: '',
@@ -5898,8 +5910,8 @@ function app() {
     },
     famOf(rn) { const k = String(rn || '').toUpperCase(); return [this.allFams || [], this.due || [], this.results || []].flat().find(f => f && String(f.rn).toUpperCase() === k) || null; },
     // ===== Ghi chú làm sau (góc trái dưới): lưu vào sheet ghi chú qua action 'note' (rn = MEMO), xong = notes/done =====
-    memos() { return (this.notes || []).filter(n => n.rn === 'MEMO' && n.status === 'Mở' && !n._gone).sort((a, b) => (+b.id || 0) - (+a.id || 0)); },
-    memosDone() { return (this.notes || []).filter(n => n.rn === 'MEMO' && (n.status !== 'Mở' || n._gone)).sort((a, b) => (+b.id || 0) - (+a.id || 0)); },
+    memos() { return (this.notes || []).filter(n => n.rn === 'MEMO' && n.status === 'Mở' && !n._gone && !n._del).sort((a, b) => (+b.id || 0) - (+a.id || 0)); },
+    memosDone() { return (this.notes || []).filter(n => n.rn === 'MEMO' && !n._del && (n.status !== 'Mở' || n._gone)).sort((a, b) => (+b.id || 0) - (+a.id || 0)); },
     async addMemo() {
       const t = this.memoText.trim(); if (!t || this.memoBusy) return;
       this.memoBusy = true; this.memoErr = '';
@@ -5918,6 +5930,28 @@ function app() {
       catch (e) { n._gone = false; this.memoErr = e.message; }
       n._busy = false;
     },
+    editMemo(n, el) {
+      this.memoEd = { id: n.id, text: n.text }; const box = el.closest('.memo-i');
+      this.$nextTick(() => { const t = box.querySelector('textarea'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } });
+    },
+    async saveMemo(n) {
+      const t = this.memoEd.text.trim(), old = n.text; if (!t || n._busy) return;
+      this.memoEd = { id: '', text: '' }; if (t === old) return;
+      n.text = t; n._busy = true; this.memoErr = '';
+      try { const d = await this.api({ action: 'notes', op: 'edit', id: n.id, text: t }); if ((d.items.find(x => x.id === n.id) || {}).text === old) throw new Error('server chưa cập nhật bản mới'); this.notes = d.items; this.openNotes = d.open; }
+      catch (e) { n.text = old; this.memoEd = { id: n.id, text: t }; this.memoErr = 'Chưa lưu được: ' + e.message; }
+      n._busy = false;
+    },
+    async delMemo(n) {
+      if (n.pending || n._busy) return;
+      n._busy = true; n._del = true; this.memoErr = ''; const u = { id: n.id, op: n.status === 'Mở' ? 'reopen' : 'done' };
+      try {
+        const d = await this.api({ action: 'notes', op: 'del', id: n.id }); if (d.items.some(x => x.id === n.id)) throw new Error('server chưa cập nhật bản mới'); this.notes = d.items; this.openNotes = d.open;
+        this.memoDel = u; clearTimeout(this._mdT); this._mdT = setTimeout(() => this.memoDel = null, 10000);
+      } catch (e) { n._del = false; this.memoErr = 'Chưa xoá được: ' + e.message; }
+      n._busy = false;
+    },
+    async undoMemo() { const u = this.memoDel; if (!u) return; this.memoDel = null; await this.noteOp(u.op, u.id); },
     async loadNotes() {
       this.notesLoading = true;
       try { const d = await this.api({ action: 'notes', op: 'list' }); this.notes = d.items; this.openNotes = d.open; }
